@@ -51,14 +51,15 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		}
 	}
 
-	// Watch collection roots (recursively for bundle/tree).
+	// Watch collection roots (recursively for bundle/tree), rooted at s.canonRoot so
+	// symlinked vault roots (e.g. macOS /var -> /private/var) still reject internal symlinks cleanly.
 	for _, colName := range s.cfg.CollectionOrder {
 		col := s.cfg.Collections[colName]
 		if col.Layout == config.LayoutSingleFile {
-			addDir(filepath.Dir(filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(col.Path))))
+			addDir(filepath.Dir(filepath.Join(s.canonRoot, filepath.FromSlash(col.Path))))
 			continue
 		}
-		colRoot := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(col.Path))
+		colRoot := filepath.Join(s.canonRoot, filepath.FromSlash(col.Path))
 		if col.Layout == config.LayoutFlat {
 			addDir(colRoot)
 			continue
@@ -73,7 +74,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 			if d.Name() == ".git" {
 				return filepath.SkipDir
 			}
-			rel, err := filepath.Rel(s.cfg.VaultRoot, p)
+			rel, err := filepath.Rel(s.canonRoot, p)
 			if err == nil && rel != "." {
 				relSlash := filepath.ToSlash(rel)
 				if s.cfg.Scope.Mode == config.ScopeBlock && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
@@ -89,7 +90,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 	styleSet := make(map[string]bool)
 	for _, cssRel := range s.cfg.Serve.StylesheetPaths() {
 		styleSet[cssRel] = true
-		addDir(filepath.Dir(filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(cssRel))))
+		addDir(filepath.Dir(filepath.Join(s.canonRoot, filepath.FromSlash(cssRel))))
 	}
 
 	go func() {
@@ -101,9 +102,12 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		pending := make(map[string]bool)
 
 		isRelevant := func(absPath string) (string, bool) {
-			rel, err := filepath.Rel(s.cfg.VaultRoot, absPath)
-			if err != nil {
-				return "", false
+			rel, err := filepath.Rel(s.canonRoot, absPath)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				rel, err = filepath.Rel(s.cfg.VaultRoot, absPath)
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					return "", false
+				}
 			}
 			relSlash := filepath.ToSlash(rel)
 			if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {

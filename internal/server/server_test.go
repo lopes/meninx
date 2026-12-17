@@ -439,6 +439,78 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 	}
 }
 
+// TestWatcherSymlinkedVaultRoot reproduces macOS (/var -> /private/var) where VaultRoot
+// passes through a symlinked parent directory while fsnotify watches canonical paths.
+func TestWatcherSymlinkedVaultRoot(t *testing.T) {
+	realBase := t.TempDir()
+	realVault := filepath.Join(realBase, "real-vault")
+	if err := os.MkdirAll(filepath.Join(realVault, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSrvFile(t, realVault, "notes/sample-note.md", "---\ntitle: Initial\n---\nHello.\n")
+
+	linkBase := t.TempDir()
+	symVault := filepath.Join(linkBase, "sym-vault")
+	if err := os.Symlink(realVault, symVault); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**"] }
+collections:
+  notes: { path: "notes", layout: "flat" }
+`), symVault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.StartWatcher(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	sseCtx, sseCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/events", nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	eventCh := make(chan string, 4)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "data:") {
+				eventCh <- line
+			}
+		}
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	writeSrvFile(t, realVault, "notes/sample-note.md", "---\ntitle: Updated\n---\nUpdated.\n")
+
+	select {
+	case ev := <-eventCh:
+		if !strings.Contains(ev, "/doc/notes/sample-note") {
+			t.Fatalf("unexpected SSE event: %q", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for SSE reload on symlinked vault root")
+	}
+}
+
 func TestPerformanceColdCheck1000SyntheticNotesUnder50ms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping 1000-doc perf test in short mode")
