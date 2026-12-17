@@ -1,0 +1,170 @@
+package render
+
+import (
+	"bytes"
+	"strings"
+
+	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	highlighting "github.com/yuin/goldmark-highlighting/v2"
+	"github.com/yuin/goldmark/parser"
+	gmhtml "github.com/yuin/goldmark/renderer/html"
+	"github.com/yuin/goldmark/text"
+
+	"github.com/lopes/meninx/internal/vault"
+)
+
+// TOCItem represents a heading entry extracted from the Goldmark AST.
+type TOCItem struct {
+	ID    string `json:"id"`
+	Level int    `json:"level"`
+	Text  string `json:"text"`
+}
+
+// Options configures a single Markdown-to-HTML render call.
+type Options struct {
+	AllowUnsafeHTML bool
+	ResolveLink     func(rawTarget string, isWikilink bool) (href string, ok bool)
+	ResolveImage    func(rawTarget string) (src string, ok bool)
+}
+
+// Result holds rendered HTML and extracted TOC headings.
+type Result struct {
+	HTML string
+	TOC  []TOCItem
+}
+
+var (
+	safeMD   = newGoldmark(false)
+	unsafeMD = newGoldmark(true)
+)
+
+func newGoldmark(allowUnsafe bool) goldmark.Markdown {
+	opts := []goldmark.Option{
+		goldmark.WithExtensions(
+			extension.GFM,
+			extension.Footnote,
+			vault.WikilinkExtension{},
+			mathExtension{},
+			mermaidExtension{},
+			alertExtension{},
+			highlighting.NewHighlighting(
+				highlighting.WithFormatOptions(
+					chromahtml.WithClasses(true),
+				),
+			),
+		),
+		goldmark.WithParserOptions(
+			parser.WithAutoHeadingID(),
+		),
+	}
+	if allowUnsafe {
+		opts = append(opts, goldmark.WithRendererOptions(gmhtml.WithUnsafe()))
+	}
+	return goldmark.New(opts...)
+}
+
+// Render converts Markdown body into semantic HTML plus a scroll-spy TOC.
+func Render(body string, opts Options) (Result, error) {
+	md := safeMD
+	if opts.AllowUnsafeHTML {
+		md = unsafeMD
+	}
+
+	src := []byte(body)
+	doc := md.Parser().Parse(text.NewReader(src))
+
+	var toc []TOCItem
+	var wikilinks []*vault.WikilinkNode
+
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch node := n.(type) {
+		case *ast.Heading:
+			idVal, _ := node.AttributeString("id")
+			var idStr string
+			switch v := idVal.(type) {
+			case []byte:
+				idStr = string(v)
+			case string:
+				idStr = v
+			}
+			toc = append(toc, TOCItem{
+				ID:    idStr,
+				Level: node.Level,
+				Text:  extractHeadingText(node, src),
+			})
+		case *ast.Link:
+			if opts.ResolveLink != nil {
+				raw := string(node.Destination)
+				if href, ok := opts.ResolveLink(raw, false); ok && href != "" {
+					node.Destination = []byte(href)
+				}
+			}
+		case *ast.Image:
+			if opts.ResolveImage != nil {
+				raw := string(node.Destination)
+				if resolved, ok := opts.ResolveImage(raw); ok && resolved != "" {
+					node.Destination = []byte(resolved)
+				}
+			}
+		case *vault.WikilinkNode:
+			wikilinks = append(wikilinks, node)
+		}
+		return ast.WalkContinue, nil
+	})
+
+	// Replace WikilinkNode instances with standard ast.Link (or plain text if unresolved).
+	for _, wn := range wikilinks {
+		parent := wn.Parent()
+		if parent == nil {
+			continue
+		}
+		if opts.ResolveLink != nil {
+			if href, ok := opts.ResolveLink(wn.Target, true); ok && href != "" {
+				link := ast.NewLink()
+				link.Destination = []byte(href)
+				link.AppendChild(link, ast.NewString([]byte(wn.Label)))
+				parent.ReplaceChild(parent, wn, link)
+				continue
+			}
+		}
+		parent.ReplaceChild(parent, wn, ast.NewString([]byte("[["+wn.Label+"]]")))
+	}
+
+	var buf bytes.Buffer
+	if err := md.Renderer().Render(&buf, src, doc); err != nil {
+		return Result{}, err
+	}
+	return Result{
+		HTML: buf.String(),
+		TOC:  toc,
+	}, nil
+}
+
+func extractHeadingText(h *ast.Heading, src []byte) string {
+	var b strings.Builder
+	_ = ast.Walk(h, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch t := n.(type) {
+		case *ast.Text:
+			b.Write(t.Segment.Value(src))
+			if t.SoftLineBreak() || t.HardLineBreak() {
+				b.WriteByte(' ')
+			}
+		case *ast.String:
+			b.Write(t.Value)
+		case *vault.WikilinkNode:
+			b.WriteString(t.Label)
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return strings.TrimSpace(b.String())
+}

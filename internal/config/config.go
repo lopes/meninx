@@ -1,0 +1,1059 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
+	"gopkg.in/yaml.v3"
+)
+
+// Source identifies which precedence tier produced the active configuration.
+type Source string
+
+const (
+	SourceFlag     Source = "flag"
+	SourceEnv      Source = "env"
+	SourceRepo     Source = "repo"
+	SourceXDG      Source = "xdg"
+	SourceDefaults Source = "defaults"
+)
+
+// ScopeMode controls how scope.patterns admit files.
+type ScopeMode string
+
+const (
+	ScopeAllow ScopeMode = "allow"
+	ScopeBlock ScopeMode = "block"
+)
+
+// LayoutType defines a collection's directory structure.
+type LayoutType string
+
+const (
+	LayoutFlat       LayoutType = "flat"
+	LayoutBundle     LayoutType = "bundle"
+	LayoutTree       LayoutType = "tree"
+	LayoutSingleFile LayoutType = "single_file"
+)
+
+const (
+	DefaultPort          = 1313
+	DefaultTagDelimiter  = ":"
+	DefaultIndexFile     = "index.md"
+	DefaultCollectionKey = "default"
+)
+
+// DefaultBlockPatterns are used in zero-config mode.
+var DefaultBlockPatterns = []string{
+	".git/**",
+	".config/**",
+	".cache/**",
+	"node_modules/**",
+	".*/**",
+	"**/.*/**",
+}
+
+// LoadOptions configures 5-tier config discovery.
+type LoadOptions struct {
+	StartDir   string
+	ConfigPath string
+	Env        func(string) string
+}
+
+// Config is the top-level typed Meninx configuration.
+type Config struct {
+	Version     int                          `yaml:"version"`
+	Scope       ScopeConfig                  `yaml:"scope"`
+	Tags        TagsConfig                   `yaml:"tags"`
+	Serve       ServeConfig                  `yaml:"serve"`
+	Collections map[string]*CollectionConfig `yaml:"collections"`
+
+	// Runtime metadata (not serialized from YAML).
+	Source          Source   `yaml:"-"`
+	ConfigPath      string   `yaml:"-"`
+	VaultRoot       string   `yaml:"-"`
+	CollectionOrder []string `yaml:"-"`
+
+	// Ownership order: single_file first, then longest path descending.
+	ownershipOrder []*CollectionConfig
+}
+
+type ScopeConfig struct {
+	Mode     ScopeMode `yaml:"mode"`
+	Patterns []string  `yaml:"patterns"`
+}
+
+type TagsConfig struct {
+	Delimiter      string `yaml:"delimiter"`
+	InlineHashtags bool   `yaml:"inline_hashtags"`
+}
+
+type ServeConfig struct {
+	Port            int       `yaml:"port"`
+	Stylesheets     *[]string `yaml:"stylesheets"`
+	AllowUnsafeHTML bool      `yaml:"allow_unsafe_html"`
+}
+
+// UsesDefaultTheme reports true only when serve.stylesheets was omitted.
+func (s ServeConfig) UsesDefaultTheme() bool {
+	return s.Stylesheets == nil
+}
+
+// StylesheetPaths returns configured user stylesheets (nil if default theme is active,
+// non-nil empty slice if explicitly set to [] for bare HTML).
+func (s ServeConfig) StylesheetPaths() []string {
+	if s.Stylesheets == nil {
+		return nil
+	}
+	out := make([]string, len(*s.Stylesheets))
+	copy(out, *s.Stylesheets)
+	return out
+}
+
+type CollectionConfig struct {
+	Name                    string           `yaml:"-"`
+	Path                    string           `yaml:"path"`
+	Layout                  LayoutType       `yaml:"layout"`
+	MaxDepth                int              `yaml:"max_depth"`
+	IndexFile               string           `yaml:"index_file"`
+	URLPrefix               string           `yaml:"url_prefix"`
+	AllowAuxiliaryMDPattern string           `yaml:"allow_auxiliary_md_pattern"`
+	ForbiddenExtensions     []string         `yaml:"forbidden_extensions"`
+	Template                string           `yaml:"template"`
+	DefaultSlug             string           `yaml:"default_slug"`
+	StrictOverrides         bool             `yaml:"strict_overrides"`
+	RequiredFiles           []string         `yaml:"required_files"`
+	AllowUnsafeHTML         *bool            `yaml:"allow_unsafe_html"`
+	CountListSection        string           `yaml:"count_list_section"`
+	Rules                   RulesConfig      `yaml:"rules"`
+	Overrides               []OverrideConfig `yaml:"overrides"`
+
+	AuxMDRe *regexp.Regexp `yaml:"-"`
+}
+
+type OverrideConfig struct {
+	Match    string      `yaml:"match"`
+	Template string      `yaml:"template"`
+	Rules    RulesConfig `yaml:"rules"`
+}
+
+type RulesConfig struct {
+	Slug        SlugRules        `yaml:"slug"`
+	Frontmatter FrontmatterRules `yaml:"frontmatter"`
+	Tags        TagRules         `yaml:"tags"`
+	WordCount   WordCountRules   `yaml:"word_count"`
+	Headings    HeadingRules     `yaml:"headings"`
+	Entries     EntryRules       `yaml:"entries"`
+	Links       LinkRules        `yaml:"links"`
+	Assets      AssetRules       `yaml:"assets"`
+	Orphans     OrphanRules      `yaml:"orphans"`
+	Markers     MarkerRules      `yaml:"markers"`
+}
+
+type SlugRules struct {
+	Pattern   string `yaml:"pattern"`
+	MaxLength *int   `yaml:"max_length"`
+}
+
+type FrontmatterRules struct {
+	Required        []string          `yaml:"required"`
+	MaxLength       map[string]int    `yaml:"max_length"`
+	Equals          map[string]string `yaml:"equals"`
+	MatchSlug       string            `yaml:"match_slug"`
+	MatchSlugGroups map[string]int    `yaml:"match_slug_groups"`
+	DraftField      string            `yaml:"draft_field"`
+}
+
+type TagRules struct {
+	Pattern       string   `yaml:"pattern"`
+	AllowedValues []string `yaml:"allowed_values"`
+	WorkflowTags  []string `yaml:"workflow_tags"`
+	Min           *int     `yaml:"min"`
+	Max           *int     `yaml:"max"`
+}
+
+type WordCountRules struct {
+	Min             *int     `yaml:"min"`
+	Max             *int     `yaml:"max"`
+	TargetMax       *int     `yaml:"target_max"`
+	ExcludeSections []string `yaml:"exclude_sections"`
+}
+
+type HeadingRules struct {
+	Required          []string `yaml:"required"`
+	RequiredPatterns  []string `yaml:"required_patterns"`
+	Forbidden         []string `yaml:"forbidden"`
+	ForbiddenPatterns []string `yaml:"forbidden_patterns"`
+}
+
+type EntryRules struct {
+	HeadingPattern       string `yaml:"heading_pattern"`
+	DateGroup            *int   `yaml:"date_group"`
+	TitleGroup           *int   `yaml:"title_group"`
+	ValidateCalendarDate *bool  `yaml:"validate_calendar_date"`
+	RequirePeriodMatch   *bool  `yaml:"require_period_match"`
+	Order                string `yaml:"order"`
+	SubheadingsMinLevel  *int   `yaml:"subheadings_min_level"`
+	InlineTagsPrefix     string `yaml:"inline_tags_prefix"`
+}
+
+func (e EntryRules) Enabled() bool {
+	return e.HeadingPattern != ""
+}
+
+type LinkRules struct {
+	Style                string   `yaml:"style"`
+	AllowParentTraversal *bool    `yaml:"allow_parent_traversal"`
+	AllowSelf            *bool    `yaml:"allow_self"`
+	RequireMDTarget      *bool    `yaml:"require_md_target"`
+	AllowedTargets       []string `yaml:"allowed_targets"`
+	IgnorePrefixes       []string `yaml:"ignore_prefixes"`
+}
+
+type AssetRules struct {
+	MatchExtensions   []string `yaml:"match_extensions"`
+	Required          []string `yaml:"required"`
+	AllowedExtensions []string `yaml:"allowed_extensions"`
+	MaxBytes          *int64   `yaml:"max_bytes"`
+	MaxNameLength     *int     `yaml:"max_name_length"`
+	DraftSkip         []string `yaml:"draft_skip"`
+}
+
+func (a AssetRules) Enabled() bool {
+	return len(a.MatchExtensions) > 0 || len(a.Required) > 0 ||
+		len(a.AllowedExtensions) > 0 || a.MaxBytes != nil || a.MaxNameLength != nil
+}
+
+type OrphanRules struct {
+	Warn       *bool    `yaml:"warn"`
+	ExemptTags []string `yaml:"exempt_tags"`
+}
+
+type MarkerRules struct {
+	Track []string `yaml:"track"`
+}
+
+// Load resolves configuration via strict 5-tier first-match precedence.
+func Load(opts LoadOptions) (*Config, error) {
+	env := opts.Env
+	if env == nil {
+		env = os.Getenv
+	}
+	startDir := opts.StartDir
+	if startDir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("resolve working directory: %w", err)
+		}
+		startDir = wd
+	}
+	absStart, err := filepath.Abs(startDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve start directory %q: %w", startDir, err)
+	}
+
+	// Tier 1: CLI --config flag.
+	if opts.ConfigPath != "" {
+		cfg, err := loadFile(opts.ConfigPath, absStart)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Source = SourceFlag
+		return cfg, nil
+	}
+
+	// Tier 2: $MENINX_CONFIG environment variable.
+	if envPath := strings.TrimSpace(env("MENINX_CONFIG")); envPath != "" {
+		cfg, err := loadFile(envPath, absStart)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Source = SourceEnv
+		return cfg, nil
+	}
+
+	// Tier 3: Repo-local config (walking up to nearest .git root inclusive).
+	if repoCfgPath, repoRoot, found := discoverRepoConfig(absStart); found {
+		cfg, err := loadFile(repoCfgPath, repoRoot)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Source = SourceRepo
+		return cfg, nil
+	}
+
+	// Tier 4: User-global XDG config.
+	if xdgPath := resolveXDGConfigPath(env); xdgPath != "" {
+		if fileExists(xdgPath) {
+			cfg, err := loadFile(xdgPath, absStart)
+			if err != nil {
+				return nil, err
+			}
+			cfg.Source = SourceXDG
+			return cfg, nil
+		}
+	}
+
+	// Tier 5: Zero-config defaults.
+	cfg := DefaultConfig(absStart)
+	cfg.Source = SourceDefaults
+	return cfg, nil
+}
+
+// DefaultConfig returns the built-in zero-config fallback configuration.
+func DefaultConfig(vaultRoot string) *Config {
+	patterns := make([]string, len(DefaultBlockPatterns))
+	copy(patterns, DefaultBlockPatterns)
+	cfg := &Config{
+		Version: 1,
+		Scope: ScopeConfig{
+			Mode:     ScopeBlock,
+			Patterns: patterns,
+		},
+		Tags: TagsConfig{
+			Delimiter:      DefaultTagDelimiter,
+			InlineHashtags: false,
+		},
+		Serve: ServeConfig{
+			Port:            DefaultPort,
+			Stylesheets:     nil, // Omitted -> embedded light/dark default theme
+			AllowUnsafeHTML: false,
+		},
+		Collections: map[string]*CollectionConfig{
+			DefaultCollectionKey: {
+				Name:   DefaultCollectionKey,
+				Path:   ".",
+				Layout: LayoutTree,
+			},
+		},
+		Source:          SourceDefaults,
+		VaultRoot:       vaultRoot,
+		CollectionOrder: []string{DefaultCollectionKey},
+	}
+	_ = cfg.finalizeAndValidate()
+	return cfg
+}
+
+func loadFile(cfgPath, vaultRoot string) (*Config, error) {
+	absCfg, err := filepath.Abs(cfgPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve config path %q: %w", cfgPath, err)
+	}
+	data, err := os.ReadFile(absCfg)
+	if err != nil {
+		return nil, fmt.Errorf("read config %q: %w", absCfg, err)
+	}
+	cfg, err := Parse(data, vaultRoot)
+	if err != nil {
+		return nil, fmt.Errorf("parse config %q: %w", absCfg, err)
+	}
+	cfg.ConfigPath = absCfg
+	return cfg, nil
+}
+
+// Parse decodes and validates YAML configuration bytes.
+func Parse(data []byte, vaultRoot string) (*Config, error) {
+	var cfg Config
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	cfg.VaultRoot = vaultRoot
+	cfg.CollectionOrder = extractCollectionOrder(data)
+	if err := cfg.finalizeAndValidate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func extractCollectionOrder(data []byte) []string {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil || len(root.Content) == 0 {
+		return nil
+	}
+	doc := root.Content[0]
+	if doc.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value == "collections" && doc.Content[i+1].Kind == yaml.MappingNode {
+			colMap := doc.Content[i+1]
+			order := make([]string, 0, len(colMap.Content)/2)
+			for j := 0; j+1 < len(colMap.Content); j += 2 {
+				order = append(order, colMap.Content[j].Value)
+			}
+			return order
+		}
+	}
+	return nil
+}
+
+func discoverRepoConfig(startDir string) (cfgPath, root string, found bool) {
+	gitRoot := findGitRoot(startDir)
+	candidates := []string{
+		filepath.Join(".config", "meninx", "config.yaml"),
+		".meninx.yaml",
+		"meninx.yaml",
+	}
+
+	dir := startDir
+	for {
+		for _, rel := range candidates {
+			p := filepath.Join(dir, rel)
+			if fileExists(p) {
+				return p, dir, true
+			}
+		}
+		if gitRoot == "" || dir == gitRoot {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", "", false
+}
+
+func findGitRoot(startDir string) string {
+	dir := startDir
+	for {
+		gitPath := filepath.Join(dir, ".git")
+		if _, err := os.Stat(gitPath); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+func resolveXDGConfigPath(env func(string) string) string {
+	if xdg := strings.TrimSpace(env("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "meninx", "config.yaml")
+	}
+	if home := strings.TrimSpace(env("HOME")); home != "" {
+		return filepath.Join(home, ".config", "meninx", "config.yaml")
+	}
+	return ""
+}
+
+func fileExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
+}
+
+func (c *Config) finalizeAndValidate() error {
+	if c.Version == 0 {
+		c.Version = 1
+	}
+	if c.Version != 1 {
+		return fmt.Errorf("unsupported config version %d (only version 1 is supported)", c.Version)
+	}
+
+	if c.Scope.Mode == "" {
+		c.Scope.Mode = ScopeBlock
+	}
+	if c.Scope.Mode != ScopeAllow && c.Scope.Mode != ScopeBlock {
+		return fmt.Errorf("invalid scope.mode %q: must be %q or %q", c.Scope.Mode, ScopeAllow, ScopeBlock)
+	}
+	for _, pat := range c.Scope.Patterns {
+		if _, err := doublestar.Match(pat, "probe.md"); err != nil {
+			return fmt.Errorf("invalid scope pattern %q: %w", pat, err)
+		}
+	}
+
+	if c.Tags.Delimiter == "" {
+		c.Tags.Delimiter = DefaultTagDelimiter
+	}
+	if c.Serve.Port == 0 {
+		c.Serve.Port = DefaultPort
+	}
+	if c.Serve.Port < 1 || c.Serve.Port > 65535 {
+		return fmt.Errorf("invalid serve.port %d: must be between 1 and 65535", c.Serve.Port)
+	}
+	if c.Serve.Stylesheets != nil {
+		cleaned := make([]string, 0, len(*c.Serve.Stylesheets))
+		for _, s := range *c.Serve.Stylesheets {
+			cleaned = append(cleaned, normalizeVaultPath(s))
+		}
+		c.Serve.Stylesheets = &cleaned
+	}
+
+	if len(c.Collections) == 0 {
+		c.Collections = map[string]*CollectionConfig{
+			DefaultCollectionKey: {
+				Name:   DefaultCollectionKey,
+				Path:   ".",
+				Layout: LayoutTree,
+			},
+		}
+	}
+
+	// Ensure deterministic CollectionOrder covering all keys.
+	seenOrder := make(map[string]bool, len(c.Collections))
+	validOrder := make([]string, 0, len(c.Collections))
+	for _, name := range c.CollectionOrder {
+		if _, ok := c.Collections[name]; ok && !seenOrder[name] {
+			seenOrder[name] = true
+			validOrder = append(validOrder, name)
+		}
+	}
+	var remaining []string
+	for name := range c.Collections {
+		if !seenOrder[name] {
+			remaining = append(remaining, name)
+		}
+	}
+	sort.Strings(remaining)
+	c.CollectionOrder = append(validOrder, remaining...)
+
+	for _, name := range c.CollectionOrder {
+		col := c.Collections[name]
+		if col == nil {
+			return fmt.Errorf("collection %q is empty", name)
+		}
+		col.Name = name
+		if col.Path == "" {
+			col.Path = "."
+		}
+		col.Path = normalizeVaultPath(col.Path)
+		if col.Layout == "" {
+			col.Layout = LayoutTree
+		}
+		switch col.Layout {
+		case LayoutFlat, LayoutBundle, LayoutTree, LayoutSingleFile:
+		default:
+			return fmt.Errorf("collection %q has invalid layout %q", name, col.Layout)
+		}
+		if col.Layout == LayoutBundle && col.IndexFile == "" {
+			col.IndexFile = DefaultIndexFile
+		}
+		if col.Template != "" {
+			col.Template = normalizeVaultPath(col.Template)
+		}
+		if col.URLPrefix != "" {
+			if !strings.HasPrefix(col.URLPrefix, "/") {
+				col.URLPrefix = "/" + col.URLPrefix
+			}
+			if !strings.HasSuffix(col.URLPrefix, "/") {
+				col.URLPrefix += "/"
+			}
+		}
+		if col.AllowAuxiliaryMDPattern != "" {
+			re, err := regexp.Compile(col.AllowAuxiliaryMDPattern)
+			if err != nil {
+				return fmt.Errorf("collection %q invalid allow_auxiliary_md_pattern: %w", name, err)
+			}
+			col.AuxMDRe = re
+		}
+		for i, ext := range col.ForbiddenExtensions {
+			ext = strings.ToLower(strings.TrimSpace(ext))
+			if ext != "" && !strings.HasPrefix(ext, ".") {
+				ext = "." + ext
+			}
+			col.ForbiddenExtensions[i] = ext
+		}
+		if err := validateRules(name, col.Rules); err != nil {
+			return err
+		}
+		for i := range col.Overrides {
+			ov := &col.Overrides[i]
+			if ov.Match == "" {
+				return fmt.Errorf("collection %q override[%d] missing match glob", name, i)
+			}
+			if _, err := doublestar.Match(ov.Match, "probe.md"); err != nil {
+				return fmt.Errorf("collection %q override[%d] invalid match glob %q: %w", name, i, ov.Match, err)
+			}
+			if ov.Template != "" {
+				ov.Template = normalizeVaultPath(ov.Template)
+			}
+			if err := validateRules(fmt.Sprintf("%s.override[%d]", name, i), ov.Rules); err != nil {
+				return err
+			}
+		}
+
+		// Fail fast if scope.mode == allow and a declared collection falls outside scope.patterns.
+		if c.Scope.Mode == ScopeAllow {
+			if !c.collectionCoveredByAllowScope(col) {
+				return fmt.Errorf("collection %q (path %q) falls outside scope.patterns in allow mode", name, col.Path)
+			}
+		}
+	}
+
+	c.buildOwnershipOrder()
+	return nil
+}
+
+func validateRules(ctx string, r RulesConfig) error {
+	if r.Slug.Pattern != "" {
+		if _, err := regexp.Compile(r.Slug.Pattern); err != nil {
+			return fmt.Errorf("%s: invalid slug.pattern: %w", ctx, err)
+		}
+	}
+	if r.Tags.Pattern != "" {
+		if _, err := regexp.Compile(r.Tags.Pattern); err != nil {
+			return fmt.Errorf("%s: invalid tags.pattern: %w", ctx, err)
+		}
+	}
+	for _, pat := range r.Headings.RequiredPatterns {
+		if _, err := regexp.Compile(pat); err != nil {
+			return fmt.Errorf("%s: invalid headings.required_patterns %q: %w", ctx, pat, err)
+		}
+	}
+	for _, pat := range r.Headings.ForbiddenPatterns {
+		if _, err := regexp.Compile(pat); err != nil {
+			return fmt.Errorf("%s: invalid headings.forbidden_patterns %q: %w", ctx, pat, err)
+		}
+	}
+	if r.Entries.HeadingPattern != "" {
+		if _, err := regexp.Compile(r.Entries.HeadingPattern); err != nil {
+			return fmt.Errorf("%s: invalid entries.heading_pattern: %w", ctx, err)
+		}
+	}
+	if r.Entries.Order != "" && r.Entries.Order != "asc" && r.Entries.Order != "desc" {
+		return fmt.Errorf("%s: invalid entries.order %q: must be asc or desc", ctx, r.Entries.Order)
+	}
+	if r.Links.Style != "" && r.Links.Style != "markdown_only" && r.Links.Style != "permissive" {
+		return fmt.Errorf("%s: invalid links.style %q", ctx, r.Links.Style)
+	}
+	for _, pat := range r.Orphans.ExemptTags {
+		if _, err := doublestar.Match(pat, "probe:tag"); err != nil {
+			return fmt.Errorf("%s: invalid orphans.exempt_tags glob %q: %w", ctx, pat, err)
+		}
+	}
+	for _, pat := range r.Markers.Track {
+		if _, err := regexp.Compile(pat); err != nil {
+			return fmt.Errorf("%s: invalid markers.track regex %q: %w", ctx, pat, err)
+		}
+	}
+	for _, skip := range r.Assets.DraftSkip {
+		switch skip {
+		case "required", "allowed_extensions", "max_bytes", "max_name_length":
+		default:
+			return fmt.Errorf("%s: invalid assets.draft_skip value %q", ctx, skip)
+		}
+	}
+	return nil
+}
+
+func (c *Config) collectionCoveredByAllowScope(col *CollectionConfig) bool {
+	var probe string
+	switch col.Layout {
+	case LayoutSingleFile:
+		probe = col.Path
+	case LayoutBundle:
+		idx := col.IndexFile
+		if idx == "" {
+			idx = DefaultIndexFile
+		}
+		if col.Path == "." {
+			probe = "_probe/" + idx
+		} else {
+			probe = col.Path + "/_probe/" + idx
+		}
+	default:
+		if col.Path == "." {
+			probe = "_probe.md"
+		} else {
+			probe = col.Path + "/_probe.md"
+		}
+	}
+	return c.ScopeAdmits(probe)
+}
+
+// ScopeAdmits checks whether a vault-relative POSIX path is admitted by scope rules.
+// .git/** is always excluded internally regardless of mode.
+func (c *Config) ScopeAdmits(relPath string) bool {
+	rel := normalizeVaultPath(relPath)
+	if rel == ".git" || strings.HasPrefix(rel, ".git/") {
+		return false
+	}
+	matched := false
+	for _, pat := range c.Scope.Patterns {
+		ok, err := doublestar.Match(pat, rel)
+		if err == nil && ok {
+			matched = true
+			break
+		}
+	}
+	if c.Scope.Mode == ScopeAllow {
+		return matched
+	}
+	return !matched
+}
+
+func (c *Config) buildOwnershipOrder() {
+	cols := make([]*CollectionConfig, 0, len(c.Collections))
+	for _, col := range c.Collections {
+		cols = append(cols, col)
+	}
+	sort.Slice(cols, func(i, j int) bool {
+		// single_file exact matches always rank before directory prefixes.
+		si := cols[i].Layout == LayoutSingleFile
+		sj := cols[j].Layout == LayoutSingleFile
+		if si != sj {
+			return si
+		}
+		li := pathPriority(cols[i].Path)
+		lj := pathPriority(cols[j].Path)
+		if li != lj {
+			return li > lj
+		}
+		return cols[i].Name < cols[j].Name
+	})
+	c.ownershipOrder = cols
+}
+
+func pathPriority(p string) int {
+	if p == "." || p == "" {
+		return 0
+	}
+	return len(p)
+}
+
+// OwnerCollection returns the collection owning relPath by longest-path precedence.
+func (c *Config) OwnerCollection(relPath string) *CollectionConfig {
+	rel := normalizeVaultPath(relPath)
+	for _, col := range c.ownershipOrder {
+		if col.Layout == LayoutSingleFile {
+			if rel == col.Path {
+				return col
+			}
+			continue
+		}
+		if col.Path == "." {
+			return col
+		}
+		if rel == col.Path || strings.HasPrefix(rel, col.Path+"/") {
+			return col
+		}
+	}
+	return nil
+}
+
+// ChildCollections returns declared collections nested directly or indirectly under colName.
+func (c *Config) ChildCollections(colName string) []*CollectionConfig {
+	parent, ok := c.Collections[colName]
+	if !ok || parent.Layout == LayoutSingleFile {
+		return nil
+	}
+	var children []*CollectionConfig
+	for _, name := range c.CollectionOrder {
+		if name == colName {
+			continue
+		}
+		child := c.Collections[name]
+		if parent.Path == "." {
+			if child.Path != "." {
+				children = append(children, child)
+			}
+			continue
+		}
+		if strings.HasPrefix(child.Path, parent.Path+"/") {
+			children = append(children, child)
+		}
+	}
+	return children
+}
+
+// EffectiveAllowUnsafeHTML resolves allow_unsafe_html for a collection (falling back to serve).
+func (c *Config) EffectiveAllowUnsafeHTML(col *CollectionConfig) bool {
+	if col != nil && col.AllowUnsafeHTML != nil {
+		return *col.AllowUnsafeHTML
+	}
+	return c.Serve.AllowUnsafeHTML
+}
+
+// MatchesAnyOverride reports whether relToCollection matches at least one override glob.
+func (col *CollectionConfig) MatchesAnyOverride(relToCollection string) bool {
+	rel := normalizeVaultPath(relToCollection)
+	for _, ov := range col.Overrides {
+		if ok, err := doublestar.Match(ov.Match, rel); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// EffectiveTemplate returns the first matching override template, falling back to collection template.
+func (col *CollectionConfig) EffectiveTemplate(relToCollection string) string {
+	rel := normalizeVaultPath(relToCollection)
+	for _, ov := range col.Overrides {
+		if ov.Template == "" {
+			continue
+		}
+		if ok, err := doublestar.Match(ov.Match, rel); err == nil && ok {
+			return ov.Template
+		}
+	}
+	return col.Template
+}
+
+// EffectiveRules returns a deep-merged RulesConfig combining base rules and matching overrides.
+func (col *CollectionConfig) EffectiveRules(relToCollection string) RulesConfig {
+	merged := cloneRules(col.Rules)
+	rel := normalizeVaultPath(relToCollection)
+	for _, ov := range col.Overrides {
+		if ok, err := doublestar.Match(ov.Match, rel); err == nil && ok {
+			merged = mergeRules(merged, ov.Rules)
+		}
+	}
+	return merged
+}
+
+func cloneRules(r RulesConfig) RulesConfig {
+	out := r
+	out.Slug.MaxLength = cloneIntPtr(r.Slug.MaxLength)
+
+	out.Frontmatter.Required = slices.Clone(r.Frontmatter.Required)
+	out.Frontmatter.MaxLength = cloneMap(r.Frontmatter.MaxLength)
+	out.Frontmatter.Equals = cloneMap(r.Frontmatter.Equals)
+	out.Frontmatter.MatchSlugGroups = cloneMap(r.Frontmatter.MatchSlugGroups)
+
+	out.Tags.AllowedValues = slices.Clone(r.Tags.AllowedValues)
+	out.Tags.WorkflowTags = slices.Clone(r.Tags.WorkflowTags)
+	out.Tags.Min = cloneIntPtr(r.Tags.Min)
+	out.Tags.Max = cloneIntPtr(r.Tags.Max)
+
+	out.WordCount.Min = cloneIntPtr(r.WordCount.Min)
+	out.WordCount.Max = cloneIntPtr(r.WordCount.Max)
+	out.WordCount.TargetMax = cloneIntPtr(r.WordCount.TargetMax)
+	out.WordCount.ExcludeSections = slices.Clone(r.WordCount.ExcludeSections)
+
+	out.Headings.Required = slices.Clone(r.Headings.Required)
+	out.Headings.RequiredPatterns = slices.Clone(r.Headings.RequiredPatterns)
+	out.Headings.Forbidden = slices.Clone(r.Headings.Forbidden)
+	out.Headings.ForbiddenPatterns = slices.Clone(r.Headings.ForbiddenPatterns)
+
+	out.Entries.DateGroup = cloneIntPtr(r.Entries.DateGroup)
+	out.Entries.TitleGroup = cloneIntPtr(r.Entries.TitleGroup)
+	out.Entries.ValidateCalendarDate = cloneBoolPtr(r.Entries.ValidateCalendarDate)
+	out.Entries.RequirePeriodMatch = cloneBoolPtr(r.Entries.RequirePeriodMatch)
+	out.Entries.SubheadingsMinLevel = cloneIntPtr(r.Entries.SubheadingsMinLevel)
+
+	out.Links.AllowParentTraversal = cloneBoolPtr(r.Links.AllowParentTraversal)
+	out.Links.AllowSelf = cloneBoolPtr(r.Links.AllowSelf)
+	out.Links.RequireMDTarget = cloneBoolPtr(r.Links.RequireMDTarget)
+	out.Links.AllowedTargets = slices.Clone(r.Links.AllowedTargets)
+	out.Links.IgnorePrefixes = slices.Clone(r.Links.IgnorePrefixes)
+
+	out.Assets.MatchExtensions = slices.Clone(r.Assets.MatchExtensions)
+	out.Assets.Required = slices.Clone(r.Assets.Required)
+	out.Assets.AllowedExtensions = slices.Clone(r.Assets.AllowedExtensions)
+	out.Assets.MaxBytes = cloneInt64Ptr(r.Assets.MaxBytes)
+	out.Assets.MaxNameLength = cloneIntPtr(r.Assets.MaxNameLength)
+	out.Assets.DraftSkip = slices.Clone(r.Assets.DraftSkip)
+
+	out.Orphans.Warn = cloneBoolPtr(r.Orphans.Warn)
+	out.Orphans.ExemptTags = slices.Clone(r.Orphans.ExemptTags)
+
+	out.Markers.Track = slices.Clone(r.Markers.Track)
+	return out
+}
+
+func mergeRules(base, ov RulesConfig) RulesConfig {
+	out := cloneRules(base)
+
+	if ov.Slug.Pattern != "" {
+		out.Slug.Pattern = ov.Slug.Pattern
+	}
+	if ov.Slug.MaxLength != nil {
+		out.Slug.MaxLength = cloneIntPtr(ov.Slug.MaxLength)
+	}
+
+	out.Frontmatter.Required = unionStrings(out.Frontmatter.Required, ov.Frontmatter.Required)
+	out.Frontmatter.MaxLength = mergeMap(out.Frontmatter.MaxLength, ov.Frontmatter.MaxLength)
+	out.Frontmatter.Equals = mergeMap(out.Frontmatter.Equals, ov.Frontmatter.Equals)
+	out.Frontmatter.MatchSlugGroups = mergeMap(out.Frontmatter.MatchSlugGroups, ov.Frontmatter.MatchSlugGroups)
+	if ov.Frontmatter.MatchSlug != "" {
+		out.Frontmatter.MatchSlug = ov.Frontmatter.MatchSlug
+	}
+	if ov.Frontmatter.DraftField != "" {
+		out.Frontmatter.DraftField = ov.Frontmatter.DraftField
+	}
+
+	if ov.Tags.Pattern != "" {
+		out.Tags.Pattern = ov.Tags.Pattern
+	}
+	if len(ov.Tags.AllowedValues) > 0 {
+		out.Tags.AllowedValues = slices.Clone(ov.Tags.AllowedValues)
+	}
+	out.Tags.WorkflowTags = unionStrings(out.Tags.WorkflowTags, ov.Tags.WorkflowTags)
+	if ov.Tags.Min != nil {
+		out.Tags.Min = cloneIntPtr(ov.Tags.Min)
+	}
+	if ov.Tags.Max != nil {
+		out.Tags.Max = cloneIntPtr(ov.Tags.Max)
+	}
+
+	if ov.WordCount.Min != nil {
+		out.WordCount.Min = cloneIntPtr(ov.WordCount.Min)
+	}
+	if ov.WordCount.Max != nil {
+		out.WordCount.Max = cloneIntPtr(ov.WordCount.Max)
+	}
+	if ov.WordCount.TargetMax != nil {
+		out.WordCount.TargetMax = cloneIntPtr(ov.WordCount.TargetMax)
+	}
+	out.WordCount.ExcludeSections = unionStrings(out.WordCount.ExcludeSections, ov.WordCount.ExcludeSections)
+
+	out.Headings.Required = unionStrings(out.Headings.Required, ov.Headings.Required)
+	out.Headings.RequiredPatterns = unionStrings(out.Headings.RequiredPatterns, ov.Headings.RequiredPatterns)
+	out.Headings.Forbidden = unionStrings(out.Headings.Forbidden, ov.Headings.Forbidden)
+	out.Headings.ForbiddenPatterns = unionStrings(out.Headings.ForbiddenPatterns, ov.Headings.ForbiddenPatterns)
+
+	if ov.Entries.HeadingPattern != "" {
+		out.Entries.HeadingPattern = ov.Entries.HeadingPattern
+	}
+	if ov.Entries.DateGroup != nil {
+		out.Entries.DateGroup = cloneIntPtr(ov.Entries.DateGroup)
+	}
+	if ov.Entries.TitleGroup != nil {
+		out.Entries.TitleGroup = cloneIntPtr(ov.Entries.TitleGroup)
+	}
+	if ov.Entries.ValidateCalendarDate != nil {
+		out.Entries.ValidateCalendarDate = cloneBoolPtr(ov.Entries.ValidateCalendarDate)
+	}
+	if ov.Entries.RequirePeriodMatch != nil {
+		out.Entries.RequirePeriodMatch = cloneBoolPtr(ov.Entries.RequirePeriodMatch)
+	}
+	if ov.Entries.Order != "" {
+		out.Entries.Order = ov.Entries.Order
+	}
+	if ov.Entries.SubheadingsMinLevel != nil {
+		out.Entries.SubheadingsMinLevel = cloneIntPtr(ov.Entries.SubheadingsMinLevel)
+	}
+	if ov.Entries.InlineTagsPrefix != "" {
+		out.Entries.InlineTagsPrefix = ov.Entries.InlineTagsPrefix
+	}
+
+	if ov.Links.Style != "" {
+		out.Links.Style = ov.Links.Style
+	}
+	if ov.Links.AllowParentTraversal != nil {
+		out.Links.AllowParentTraversal = cloneBoolPtr(ov.Links.AllowParentTraversal)
+	}
+	if ov.Links.AllowSelf != nil {
+		out.Links.AllowSelf = cloneBoolPtr(ov.Links.AllowSelf)
+	}
+	if ov.Links.RequireMDTarget != nil {
+		out.Links.RequireMDTarget = cloneBoolPtr(ov.Links.RequireMDTarget)
+	}
+	if len(ov.Links.AllowedTargets) > 0 {
+		out.Links.AllowedTargets = slices.Clone(ov.Links.AllowedTargets)
+	}
+	out.Links.IgnorePrefixes = unionStrings(out.Links.IgnorePrefixes, ov.Links.IgnorePrefixes)
+
+	if len(ov.Assets.MatchExtensions) > 0 {
+		out.Assets.MatchExtensions = slices.Clone(ov.Assets.MatchExtensions)
+	}
+	out.Assets.Required = unionStrings(out.Assets.Required, ov.Assets.Required)
+	if len(ov.Assets.AllowedExtensions) > 0 {
+		out.Assets.AllowedExtensions = slices.Clone(ov.Assets.AllowedExtensions)
+	}
+	if ov.Assets.MaxBytes != nil {
+		out.Assets.MaxBytes = cloneInt64Ptr(ov.Assets.MaxBytes)
+	}
+	if ov.Assets.MaxNameLength != nil {
+		out.Assets.MaxNameLength = cloneIntPtr(ov.Assets.MaxNameLength)
+	}
+	if len(ov.Assets.DraftSkip) > 0 {
+		out.Assets.DraftSkip = slices.Clone(ov.Assets.DraftSkip)
+	}
+
+	if ov.Orphans.Warn != nil {
+		out.Orphans.Warn = cloneBoolPtr(ov.Orphans.Warn)
+	}
+	out.Orphans.ExemptTags = unionStrings(out.Orphans.ExemptTags, ov.Orphans.ExemptTags)
+
+	out.Markers.Track = unionStrings(out.Markers.Track, ov.Markers.Track)
+
+	return out
+}
+
+func unionStrings(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	out := slices.Clone(a)
+	for _, s := range b {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func cloneMap[K comparable, V any](m map[K]V) map[K]V {
+	if m == nil {
+		return nil
+	}
+	out := make(map[K]V, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func mergeMap[K comparable, V any](base, ov map[K]V) map[K]V {
+	if len(ov) == 0 {
+		return base
+	}
+	out := cloneMap(base)
+	if out == nil {
+		out = make(map[K]V, len(ov))
+	}
+	for k, v := range ov {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneInt64Ptr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func normalizeVaultPath(p string) string {
+	p = filepath.ToSlash(strings.TrimSpace(p))
+	p = strings.TrimPrefix(p, "./")
+	p = path.Clean(p)
+	if p == "/" {
+		return "."
+	}
+	return strings.TrimPrefix(p, "/")
+}

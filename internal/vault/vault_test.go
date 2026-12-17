@@ -1,0 +1,351 @@
+package vault
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/lopes/meninx/internal/config"
+)
+
+func writeVaultFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", full, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", full, err)
+	}
+}
+
+func TestFrontmatterParsingAndScalarCoercion(t *testing.T) {
+	raw := []byte("---\ntitle: \"Synthetic Checkpoint\"\nperiod: 2026-Q1\nyear: 2026\nquarter: 1\nupdated: 2026-03-15\ndraft: true\ntags:\n  - alpha:beta\n  - status:draft\n---\n\nBody text here.\n")
+
+	fm, body, offset, err := ParseFrontmatter(raw)
+	if err != nil {
+		t.Fatalf("ParseFrontmatter failed: %v", err)
+	}
+	if offset != 12 {
+		t.Fatalf("BodyLineOffset = %d, want 12", offset)
+	}
+	if body != "\nBody text here.\n" {
+		t.Fatalf("unexpected body: %q", body)
+	}
+
+	checks := map[string]string{
+		"title":   "Synthetic Checkpoint",
+		"period":  "2026-Q1",
+		"year":    "2026",
+		"quarter": "1",
+		"updated": "2026-03-15",
+		"draft":   "true",
+	}
+	for k, want := range checks {
+		got, ok := CoerceScalar(fm[k])
+		if !ok || got != want {
+			t.Fatalf("CoerceScalar(%q) = (%q, %v), want (%q, true)", k, got, ok, want)
+		}
+	}
+
+	tags := ExtractYAMLTags(fm["tags"])
+	if !slices.Equal(tags, []string{"alpha:beta", "status:draft"}) {
+		t.Fatalf("ExtractYAMLTags = %#v", tags)
+	}
+}
+
+func TestFrontmatterInlineTagsAndNoFrontmatter(t *testing.T) {
+	raw := []byte("---\ntitle: Inline Tags\ntags: [one:two, three:four]\n---\nHello world.\n")
+	fm, _, _, err := ParseFrontmatter(raw)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if got := ExtractYAMLTags(fm["tags"]); !slices.Equal(got, []string{"one:two", "three:four"}) {
+		t.Fatalf("tags = %#v", got)
+	}
+
+	// File without frontmatter must succeed with nil map.
+	fm2, body2, offset2, err := ParseFrontmatter([]byte("# Just a heading\n\nParagraph.\n"))
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if fm2 != nil || offset2 != 1 || body2 != "# Just a heading\n\nParagraph.\n" {
+		t.Fatalf("unexpected no-frontmatter parse: fm=%v offset=%d body=%q", fm2, offset2, body2)
+	}
+}
+
+func TestGoldmarkASTExtractionIgnoresCodeImagesAndFootnoteLinks(t *testing.T) {
+	md := `## Intro
+
+Regular link to [Note One](/notes/note-one.md#sec) and sibling [Note Two](note-two.md).
+Angle link [Angle](<spaced note.md>).
+External [Example](https://example.com/page) and [Mail](mailto:test@example.com) and [Anchor](#intro).
+Image should be ignored: ![Diagram](diagram.webp).
+Footnote-style link MUST NOT be mistaken for wikilink: [[1](https://example.com/ref)].
+Real wikilink: [[target-slug]] and aliased [[alpha_beta_gamma|Display Label]].
+Inline code ignored: ` + "`[Fake](/notes/fake.md)` `[[fake-wiki]]` `[TODO: ignored]`" + `.
+
+` + "```bash\n# Not a heading\n## Also not a heading\n[FakeCode](/notes/fake-code.md)\n[[fake-code-wiki]]\n[VERIFY: ignored in code]\n```" + `
+
+Marker outside code: [VERIFY: check synthetic metric].
+
+## Queue
+- First item
+- Second item
+  - Nested item
+
+## Sources
+- [Source Link](/posts/sample-post/index.md)
+`
+	astInfo := ExtractMarkdownAST(md, 1, []string{`\[VERIFY:[^\]]*\]`, `\[TODO:[^\]]*\]`}, false)
+
+	// Headings: must NOT include # comments from fenced code block.
+	var gotHeadings []string
+	for _, h := range astInfo.Headings {
+		gotHeadings = append(gotHeadings, h.Raw)
+	}
+	wantHeadings := []string{"## Intro", "## Queue", "## Sources"}
+	if !slices.Equal(gotHeadings, wantHeadings) {
+		t.Fatalf("Headings = %#v, want %#v", gotHeadings, wantHeadings)
+	}
+
+	// Links: ast.Link + Wikilinks only; NO ast.Image, NO code spans/blocks, NO footnote false wikilinks.
+	var gotLinks []string
+	var gotWiki []string
+	for _, l := range astInfo.Links {
+		if l.IsWikilink {
+			gotWiki = append(gotWiki, l.Target)
+		} else {
+			gotLinks = append(gotLinks, l.RawTarget)
+		}
+	}
+	wantLinks := []string{
+		"/notes/note-one.md#sec",
+		"note-two.md",
+		"spaced note.md",
+		"https://example.com/page",
+		"mailto:test@example.com",
+		"#intro",
+		"https://example.com/ref",
+		"/posts/sample-post/index.md",
+	}
+	if !slices.Equal(gotLinks, wantLinks) {
+		t.Fatalf("Markdown links = %#v, want %#v", gotLinks, wantLinks)
+	}
+	wantWiki := []string{"target-slug", "alpha_beta_gamma"}
+	if !slices.Equal(gotWiki, wantWiki) {
+		t.Fatalf("Wikilinks = %#v, want %#v", gotWiki, wantWiki)
+	}
+
+	// Markers: only outside code spans/blocks.
+	if len(astInfo.Markers) != 1 || astInfo.Markers[0].Text != "[VERIFY: check synthetic metric]" {
+		t.Fatalf("Markers = %#v, want single VERIFY marker", astInfo.Markers)
+	}
+
+	// List section count for "## Queue".
+	if got := astInfo.SectionListItems["## Queue"]; got != 3 {
+		t.Fatalf("SectionListItems[## Queue] = %d, want 3", got)
+	}
+
+	// Word count with exclude_sections: "## Sources" excluded.
+	wcAll := CountProseWords("## Intro\n\none two three four\n\n## Sources\n\nfive six seven\n", nil)
+	wcExcl := CountProseWords("## Intro\n\none two three four\n\n## Sources\n\nfive six seven\n", []string{"## Sources"})
+	if wcAll != 11 || wcExcl != 6 {
+		t.Fatalf("CountProseWords all=%d excl=%d, want 11 and 6", wcAll, wcExcl)
+	}
+}
+
+func TestEntriesParserValidationAndInlineTags(t *testing.T) {
+	trueVal := true
+	dateGrp := 1
+	titleGrp := 2
+	minLevel := 3
+	rules := config.EntryRules{
+		HeadingPattern:       `^## (20\d{2}-\d{2}-\d{2})(?: — (.+))?$`,
+		DateGroup:            &dateGrp,
+		TitleGroup:           &titleGrp,
+		ValidateCalendarDate: &trueVal,
+		RequirePeriodMatch:   &trueVal,
+		Order:                "asc",
+		SubheadingsMinLevel:  &minLevel,
+		InlineTagsPrefix:     "tags:",
+	}
+
+	t.Run("valid chronological entries with inline tags and code fence", func(t *testing.T) {
+		body := `## 2026-12-01 — First synthetic log
+tags: engineering:go, homelab
+
+Checked synthetic packet filter at 192.0.2.10 [NOTE].
+See [sample note](/notes/sample-note.md).
+
+` + "```markdown\n## 2099-99-99 — Fake heading in code block\n```" + `
+
+### Details
+Subheading level 3 is allowed.
+
+## 2026-12-01 — Same day second entry
+No inline tags here.
+
+## 2026-12-16
+Body without title.
+`
+		entries, issues := ParseEntries(body, "2026-12", "journal", "journal/2026-12.md", rules, []string{`\[(NOTE|TODO|VERIFY)(?::[^\]]*)?\]`})
+		if len(issues) != 0 {
+			t.Fatalf("expected 0 entry issues, got %+v", issues)
+		}
+		if len(entries) != 3 {
+			t.Fatalf("len(entries) = %d, want 3", len(entries))
+		}
+		if entries[0].Date != "2026-12-01" || entries[0].Title != "First synthetic log" {
+			t.Fatalf("unexpected entry[0]: %+v", entries[0])
+		}
+		if !slices.Equal(entries[0].Tags, []string{"engineering:go", "homelab"}) {
+			t.Fatalf("entry[0].Tags = %#v", entries[0].Tags)
+		}
+		if !slices.Equal(entries[0].Markers, []string{"[NOTE]"}) {
+			t.Fatalf("entry[0].Markers = %#v", entries[0].Markers)
+		}
+		if !slices.Equal(entries[0].Links, []string{"/notes/sample-note.md"}) {
+			t.Fatalf("entry[0].Links = %#v", entries[0].Links)
+		}
+		if entries[2].Date != "2026-12-16" || entries[2].Title != "" {
+			t.Fatalf("unexpected entry[2]: %+v", entries[2])
+		}
+	})
+
+	t.Run("detects bad calendar date, period mismatch, bad order, and non-entry H2", func(t *testing.T) {
+		body := `## 2026-12-15 — Mid month
+First entry.
+
+## 2026-12-10 — Out of order
+Earlier date violates asc.
+
+## 2026-02-30 — Invalid date
+Not a real calendar day.
+
+## 2026-11-20 — Wrong period
+Wrong month for 2026-12.
+
+## Random Non-Entry Heading
+Should fail subheadings_min_level: 3.
+`
+		_, issues := ParseEntries(body, "2026-12", "journal", "journal/2026-12.md", rules, nil)
+		if len(issues) < 4 {
+			t.Fatalf("expected >= 4 entry issues (order, calendar date, period, non-entry H2), got %+v", issues)
+		}
+	})
+}
+
+func TestLoadVaultScopeLayoutsAndNestedCollections(t *testing.T) {
+	root := t.TempDir()
+	cfgYAML := `
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "notes/**"
+    - "posts/**"
+    - "career/**"
+    - "inbox.md"
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+  posts:
+    path: "posts"
+    layout: "bundle"
+    index_file: "index.md"
+    allow_auxiliary_md_pattern: "^_.*\\.md$"
+    forbidden_extensions: [".qmd"]
+  career:
+    path: "career"
+    layout: "flat"
+    required_files: ["plan.md"]
+  checkpoints:
+    path: "career/checkpoints"
+    layout: "flat"
+  inbox:
+    path: "inbox.md"
+    layout: "single_file"
+    count_list_section: "## Queue"
+`
+	cfg, err := config.Parse([]byte(cfgYAML), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+
+	// Out-of-scope file must be ignored completely.
+	writeVaultFile(t, root, "README.md", "# Ignored readme\n")
+	writeVaultFile(t, root, ".git/HEAD", "ref: refs/heads/main\n")
+
+	// Flat collection with valid file + non-md file (ignored) + undeclared subdir (layout issue).
+	writeVaultFile(t, root, "notes/sample-note.md", "---\ntitle: Sample Note\ntags: [eng:go]\n---\nHello.\n")
+	writeVaultFile(t, root, "notes/scratch.txt", "ignored non-md")
+	writeVaultFile(t, root, "notes/stray-dir/bad.md", "---\ntitle: Bad\n---\n")
+
+	// Bundle collection with valid bundle + auxiliary _notes.md + companion asset + invalid extra md + forbidden .qmd + loose root md + missing index dir.
+	writeVaultFile(t, root, "posts/hello-world/index.md", "---\ntitle: Hello\ndraft: true\n---\nBody.\n")
+	writeVaultFile(t, root, "posts/hello-world/_notes.md", "auxiliary draft notes")
+	writeVaultFile(t, root, "posts/hello-world/og.webp", "SYNTHETIC_WEBP_BYTES")
+	writeVaultFile(t, root, "posts/hello-world/extra.md", "disallowed extra md")
+	writeVaultFile(t, root, "posts/hello-world/legacy.qmd", "forbidden qmd")
+	writeVaultFile(t, root, "posts/loose.md", "disallowed loose root md")
+	writeVaultFile(t, root, "posts/empty-bundle/photo.webp", "missing index.md")
+
+	// Nested flat collection: career/checkpoints is allowed under career; career/stray is rejected.
+	writeVaultFile(t, root, "career/plan.md", "---\ntitle: Plan\n---\nPlan body.\n")
+	writeVaultFile(t, root, "career/checkpoints/2026-Q1.md", "---\ntitle: 2026 Q1\nperiod: 2026-Q1\n---\nCheckpoint.\n")
+	writeVaultFile(t, root, "career/stray/nope.md", "bad subdir")
+
+	// Single file collection.
+	writeVaultFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n## Queue\n- Item one\n- Item two\n")
+
+	v, err := Load(cfg)
+	if err != nil {
+		t.Fatalf("vault.Load: %v", err)
+	}
+
+	// Verify ownership & loaded docs.
+	if _, ok := v.ByRelPath["README.md"]; ok {
+		t.Fatalf("README.md should be excluded by allow scope")
+	}
+	if doc := v.ByRelPath["career/checkpoints/2026-Q1.md"]; doc == nil || doc.Collection != "checkpoints" {
+		t.Fatalf("expected checkpoints ownership, got %+v", doc)
+	}
+	if doc := v.ByRelPath["career/plan.md"]; doc == nil || doc.Collection != "career" {
+		t.Fatalf("expected career ownership, got %+v", doc)
+	}
+	if doc := v.ByRelPath["posts/hello-world/index.md"]; doc == nil || doc.Slug != "hello-world" || len(doc.BundleFiles) != 1 || doc.BundleFiles[0].Name != "og.webp" {
+		t.Fatalf("unexpected bundle doc: %+v", doc)
+	}
+	if _, ok := v.ByRelPath["posts/hello-world/_notes.md"]; ok {
+		t.Fatalf("auxiliary _notes.md must not be indexed as a document")
+	}
+	if doc := v.ByRelPath["inbox.md"]; doc == nil || doc.ListSectionCount != 2 {
+		t.Fatalf("expected inbox ListSectionCount=2, got %+v", doc)
+	}
+
+	// Expect layout issues for: notes/stray-dir, posts/hello-world/extra.md, posts/hello-world/legacy.qmd,
+	// posts/loose.md, posts/empty-bundle, career/stray.
+	// career/checkpoints must NOT produce a layout issue on career!
+	var issuePaths []string
+	for _, iss := range v.LayoutIssues {
+		issuePaths = append(issuePaths, iss.Path)
+	}
+	for _, want := range []string{
+		"notes/stray-dir",
+		"posts/hello-world/extra.md",
+		"posts/hello-world/legacy.qmd",
+		"posts/loose.md",
+		"posts/empty-bundle",
+		"career/stray",
+	} {
+		if !slices.Contains(issuePaths, want) {
+			t.Fatalf("missing expected layout issue for %q; got %#v", want, v.LayoutIssues)
+		}
+	}
+	if slices.Contains(issuePaths, "career/checkpoints") {
+		t.Fatalf("declared child collection career/checkpoints must not be flagged as stray subdir")
+	}
+}
