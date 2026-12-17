@@ -261,6 +261,28 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 			t.Fatalf("unexpected new --dry-run output:\n%s", out.String())
 		}
 	})
+
+	t.Run("serve --dry-run resolves vault root, collection dir, doc file, and zero-config folder", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"serve", "notes/alpha-note.md", "--dry-run"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("serve --dry-run failed: code=%d stderr=%s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "http://127.0.0.1:1313/doc/notes/alpha-note") || !strings.Contains(out.String(), "theme: default") {
+			t.Fatalf("unexpected serve --dry-run output:\n%s", out.String())
+		}
+
+		// Zero-config plain folder works with default theme.
+		plain := t.TempDir()
+		writeCLITestFile(t, plain, "hello.md", "# Hello Plain Folder\n\nSynthetic content.\n")
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"serve", plain, "--port", "1414", "--dry-run"}, &out, &errBuf, t.TempDir()); code != 0 {
+			t.Fatalf("zero-config serve --dry-run failed: code=%d stderr=%s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "http://127.0.0.1:1414/") || !strings.Contains(out.String(), "config: defaults") || !strings.Contains(out.String(), "theme: default") {
+			t.Fatalf("unexpected zero-config serve output:\n%s", out.String())
+		}
+	})
 }
 
 func TestCLICheckStagedSemantics(t *testing.T) {

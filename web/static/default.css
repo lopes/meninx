@@ -1,0 +1,99 @@
+/* Meninx built-in light modern default theme (~100 lines).
+   Loaded ONLY when serve.stylesheets is omitted in config. */
+
+:root {
+  --mx-bg: #ffffff;
+  --mx-surface: #f8f9fa;
+  --mx-border: #e5e7eb;
+  --mx-text: #18181b;
+  --mx-muted: #6b7280;
+  --mx-accent: #0f62fe;
+  --mx-code-bg: #f4f4f5;
+  --mx-note: #0f62fe;
+  --mx-tip: #15803d;
+  --mx-important: #7c3aed;
+  --mx-warning: #b45309;
+  --mx-caution: #b91c1c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mx-bg: #111214;
+    --mx-surface: #18191c;
+    --mx-border: #2a2c32;
+    --mx-text: #e4e4e7;
+    --mx-muted: #9ca3af;
+    --mx-accent: #60a5fa;
+    --mx-code-bg: #1c1d22;
+    --mx-note: #60a5fa;
+    --mx-tip: #4ade80;
+    --mx-important: #c084fc;
+    --mx-warning: #fbbf24;
+    --mx-caution: #f87171;
+  }
+}
+
+html[data-theme="dark"] {
+  --mx-bg: #111214;
+  --mx-surface: #18191c;
+  --mx-border: #2a2c32;
+  --mx-text: #e4e4e7;
+  --mx-muted: #9ca3af;
+  --mx-accent: #60a5fa;
+  --mx-code-bg: #1c1d22;
+  --mx-note: #60a5fa;
+  --mx-tip: #4ade80;
+  --mx-important: #c084fc;
+  --mx-warning: #fbbf24;
+  --mx-caution: #f87171;
+}
+
+body {
+  margin: 0;
+  background: var(--mx-bg);
+  color: var(--mx-text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--mx-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -0.015em; margin-top: 1.6em; margin-bottom: 0.5em; }
+h1 { font-size: 1.9rem; margin-top: 0.25rem; }
+h2 { font-size: 1.35rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--mx-border); }
+p, ul, ol { margin-top: 0; margin-bottom: 1rem; }
+img { max-width: 100%; height: auto; }
+hr { border: 0; border-top: 1px solid var(--mx-border); margin: 1.5rem 0; }
+blockquote { margin: 1.2rem 0; padding: 0.2rem 1rem; border-left: 3px solid var(--mx-border); color: var(--mx-muted); }
+
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }
+code { background: var(--mx-code-bg); padding: 0.12em 0.35em; border-radius: 3px; }
+pre { background: var(--mx-code-bg); border: 1px solid var(--mx-border); padding: 0.85rem 1rem; border-radius: 5px; overflow-x: auto; }
+pre code { background: none; padding: 0; }
+pre.mermaid { background: transparent; border: none; text-align: center; }
+
+table { width: 100%; border-collapse: collapse; margin: 1.2rem 0; font-size: 0.94rem; }
+th, td { border-bottom: 1px solid var(--mx-border); padding: 0.5rem 0.65rem; text-align: left; vertical-align: top; }
+th { font-weight: 600; border-bottom-width: 2px; }
+
+.callout { margin: 1.2rem 0; padding: 0.75rem 1rem; border: 1px solid var(--mx-border); border-left-width: 3px; background: var(--mx-surface); border-radius: 4px; }
+.callout-header { font-weight: 600; font-size: 0.9rem; margin-bottom: 0.3rem; }
+.callout-body > :last-child { margin-bottom: 0; }
+.callout-note { border-left-color: var(--mx-note); } .callout-note .callout-header { color: var(--mx-note); }
+.callout-tip { border-left-color: var(--mx-tip); } .callout-tip .callout-header { color: var(--mx-tip); }
+.callout-important { border-left-color: var(--mx-important); } .callout-important .callout-header { color: var(--mx-important); }
+.callout-warning { border-left-color: var(--mx-warning); } .callout-warning .callout-header { color: var(--mx-warning); }
+.callout-caution { border-left-color: var(--mx-caution); } .callout-caution .callout-header { color: var(--mx-caution); }
+
+/* Minimal Chroma CSS classes for light/dark readability */
+.chroma .k, .chroma .kd, .chroma .kn, .chroma .kt { color: #cf222e; }
+.chroma .s, .chroma .s1, .chroma .s2 { color: #0a3069; }
+.chroma .c, .chroma .c1, .chroma .cm { color: #6b7280; font-style: italic; }
+.chroma .nf, .chroma .nc { color: #6639ba; }
+.chroma .m, .chroma .mi, .chroma .mf { color: #0550ae; }
+html[data-theme="dark"] .chroma .k, html[data-theme="dark"] .chroma .kd, html[data-theme="dark"] .chroma .kn, html[data-theme="dark"] .chroma .kt { color: #ff7b72; }
+html[data-theme="dark"] .chroma .s, html[data-theme="dark"] .chroma .s1, html[data-theme="dark"] .chroma .s2 { color: #a5d6ff; }
+html[data-theme="dark"] .chroma .nf, html[data-theme="dark"] .chroma .nc { color: #d2a8ff; }
+html[data-theme="dark"] .chroma .m, html[data-theme="dark"] .chroma .mi, html[data-theme="dark"] .chroma .mf { color: #79c0ff; }

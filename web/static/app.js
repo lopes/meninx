@@ -1,0 +1,250 @@
+(function () {
+  'use strict';
+
+  // 1. Theme toggle (synced with html[data-theme="dark"] / "light" and prefers-color-scheme).
+  var htmlEl = document.documentElement;
+  var savedTheme = localStorage.getItem('meninx-theme');
+  if (savedTheme === 'dark' || savedTheme === 'light') {
+    htmlEl.setAttribute('data-theme', savedTheme);
+  } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    htmlEl.setAttribute('data-theme', 'dark');
+  }
+
+  var themeBtn = document.getElementById('meninx-theme-toggle');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      var next = htmlEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      htmlEl.setAttribute('data-theme', next);
+      localStorage.setItem('meninx-theme', next);
+      renderMermaidDiagrams();
+    });
+  }
+
+  // 2. Auto-follow toggle (persisted in localStorage).
+  var followBtn = document.getElementById('meninx-follow-toggle');
+  var isAutoFollow = function () {
+    return localStorage.getItem('meninx-autofollow') === '1';
+  };
+  var syncFollowBtn = function () {
+    if (!followBtn) return;
+    var active = isAutoFollow();
+    followBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    followBtn.textContent = active ? 'Follow: On' : 'Follow: Off';
+  };
+  syncFollowBtn();
+  if (followBtn) {
+    followBtn.addEventListener('click', function () {
+      localStorage.setItem('meninx-autofollow', isAutoFollow() ? '0' : '1');
+      syncFollowBtn();
+    });
+  }
+
+  // 3. Server-Sent Events live-reload.
+  if (window.EventSource) {
+    try {
+      var es = new EventSource('/events');
+      es.addEventListener('reload', function (ev) {
+        var data = {};
+        try { data = JSON.parse(ev.data || '{}'); } catch (_) {}
+        if (isAutoFollow() && data.url && data.url !== window.location.pathname) {
+          window.location.assign(data.url);
+          return;
+        }
+        window.location.reload();
+      });
+    } catch (_) {}
+  }
+
+  // 4. Global instant search modal (Cmd+K / Ctrl+K / "/").
+  var dialog = document.getElementById('meninx-search-dialog');
+  var openSearchBtn = document.getElementById('meninx-open-search');
+  var input = document.getElementById('meninx-search-input');
+  var entriesChk = document.getElementById('meninx-search-entries');
+  var regexChk = document.getElementById('meninx-search-regex');
+  var resultsEl = document.getElementById('meninx-search-results');
+  var debounceTimer = null;
+  var selectedIdx = -1;
+
+  function openSearch() {
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+
+  if (openSearchBtn) {
+    openSearchBtn.addEventListener('click', openSearch);
+  }
+  if (dialog) {
+    dialog.addEventListener('click', function (e) {
+      if (e.target === dialog) dialog.close();
+    });
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openSearch();
+      return;
+    }
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      var tag = (document.activeElement && document.activeElement.tagName) || '';
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        e.preventDefault();
+        openSearch();
+      }
+    }
+  });
+
+  function renderSearchResults(items) {
+    if (!resultsEl) return;
+    resultsEl.textContent = '';
+    selectedIdx = -1;
+    if (!items || items.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'meninx-doc-meta';
+      empty.textContent = 'No matches.';
+      resultsEl.appendChild(empty);
+      return;
+    }
+    items.forEach(function (item) {
+      var a = document.createElement('a');
+      a.className = 'meninx-search-item';
+      a.href = item.url || '/';
+
+      var head = document.createElement('div');
+      head.className = 'meninx-doc-row-head';
+
+      var title = document.createElement('strong');
+      title.textContent = item.title || item.file;
+      head.appendChild(title);
+
+      var badge = document.createElement('span');
+      badge.className = 'meninx-badge';
+      badge.textContent = item.collection + (item.date ? ' · ' + item.date : '');
+      head.appendChild(badge);
+      a.appendChild(head);
+
+      if (item.snippet) {
+        var snip = document.createElement('div');
+        snip.className = 'meninx-doc-meta';
+        snip.textContent = item.snippet;
+        a.appendChild(snip);
+      }
+      resultsEl.appendChild(a);
+    });
+  }
+
+  function runSearchQuery() {
+    if (!input || !resultsEl) return;
+    var q = input.value.trim();
+    if (!q) {
+      resultsEl.textContent = '';
+      return;
+    }
+    var params = new URLSearchParams();
+    params.set('q', q);
+    params.set('limit', '30');
+    if (entriesChk && entriesChk.checked) params.set('entries', '1');
+    if (regexChk && regexChk.checked) params.set('regex', '1');
+
+    fetch('/api/search?' + params.toString())
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.error) {
+          resultsEl.textContent = data.error;
+          return;
+        }
+        renderSearchResults(data.results || []);
+      })
+      .catch(function () {});
+  }
+
+  if (input) {
+    input.addEventListener('input', function () {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(runSearchQuery, 120);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (!resultsEl) return;
+      var items = resultsEl.querySelectorAll('.meninx-search-item');
+      if (e.key === 'ArrowDown' && items.length > 0) {
+        e.preventDefault();
+        selectedIdx = (selectedIdx + 1) % items.length;
+        items.forEach(function (el, idx) { el.classList.toggle('is-selected', idx === selectedIdx); });
+        items[selectedIdx].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'ArrowUp' && items.length > 0) {
+        e.preventDefault();
+        selectedIdx = (selectedIdx - 1 + items.length) % items.length;
+        items.forEach(function (el, idx) { el.classList.toggle('is-selected', idx === selectedIdx); });
+        items[selectedIdx].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && selectedIdx >= 0 && items[selectedIdx]) {
+        e.preventDefault();
+        window.location.assign(items[selectedIdx].getAttribute('href'));
+      }
+    });
+  }
+  if (entriesChk) entriesChk.addEventListener('change', runSearchQuery);
+  if (regexChk) regexChk.addEventListener('change', runSearchQuery);
+
+  // 5. Reader Scroll-Spy TOC.
+  var tocLinks = document.querySelectorAll('.meninx-toc-link');
+  if (tocLinks.length > 0 && 'IntersectionObserver' in window) {
+    var linkById = {};
+    var headings = [];
+    tocLinks.forEach(function (a) {
+      var id = (a.getAttribute('href') || '').replace(/^#/, '');
+      if (!id) return;
+      linkById[id] = a;
+      var el = document.getElementById(id);
+      if (el) headings.push(el);
+    });
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          tocLinks.forEach(function (a) { a.classList.remove('is-active'); });
+          var active = linkById[entry.target.id];
+          if (active) active.classList.add('is-active');
+        }
+      });
+    }, { rootMargin: '0px 0px -70% 0px', threshold: 0.1 });
+    headings.forEach(function (h) { observer.observe(h); });
+  }
+
+  // 6. Client-side KaTeX math rendering (strictly $$, \[...\], \(...\) — single $ disabled).
+  var articleEl = document.getElementById('meninx-article-body');
+  if (articleEl && typeof window.renderMathInElement === 'function') {
+    try {
+      window.renderMathInElement(articleEl, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '\\[', right: '\\]', display: true },
+          { left: '\\(', right: '\\)', display: false }
+        ],
+        throwOnError: false
+      });
+    } catch (_) {}
+  }
+
+  // 7. Client-side Mermaid rendering from vendored offline bundle.
+  function renderMermaidDiagrams() {
+    var blocks = document.querySelectorAll('pre.mermaid');
+    if (!blocks.length || !window.mermaid) return;
+    blocks.forEach(function (el) {
+      if (!el.dataset.rawSource) {
+        el.dataset.rawSource = el.textContent;
+      } else {
+        el.removeAttribute('data-processed');
+        el.textContent = el.dataset.rawSource;
+      }
+    });
+    var theme = htmlEl.getAttribute('data-theme') === 'dark' ? 'dark' : 'default';
+    try {
+      window.mermaid.initialize({ startOnLoad: false, theme: theme, securityLevel: 'strict' });
+      window.mermaid.run({ nodes: blocks });
+    } catch (_) {}
+  }
+  renderMermaidDiagrams();
+})();

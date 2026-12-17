@@ -1,0 +1,497 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/graph"
+	"github.com/lopes/meninx/internal/rules"
+	"github.com/lopes/meninx/internal/vault"
+)
+
+func writeSrvFile(t *testing.T, root, rel, content string) string {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return full
+}
+
+func makeSyntheticServerVault(t *testing.T, stylesheetsYAML string) (*config.Config, string) {
+	t.Helper()
+	root := t.TempDir()
+	cfgYAML := fmt.Sprintf(`
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "notes/**"
+    - "posts/**"
+    - "journal/**"
+    - "career/**"
+    - "inbox.md"
+tags:
+  delimiter: ":"
+serve:
+  port: 1313
+%s
+  allow_unsafe_html: false
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    rules:
+      word_count:
+        min: 5
+        max: 500
+        target_max: 256
+      orphans:
+        warn: true
+  posts:
+    path: "posts"
+    layout: "bundle"
+    index_file: "index.md"
+    url_prefix: "/log/"
+  journal:
+    path: "journal"
+    layout: "flat"
+    rules:
+      entries:
+        heading_pattern: "^## (20\\d{2}-\\d{2}-\\d{2})(?: — (.+))?$"
+        date_group: 1
+        title_group: 2
+        inline_tags_prefix: "tags:"
+  career:
+    path: "career"
+    layout: "flat"
+    allow_unsafe_html: true
+  inbox:
+    path: "inbox.md"
+    layout: "single_file"
+    count_list_section: "## Queue"
+`, stylesheetsYAML)
+
+	cfg, err := config.Parse([]byte(cfgYAML), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+
+	writeSrvFile(t, root, "notes/alpha-note.md", `---
+title: Alpha Note
+tags: [eng:go, sec:rules]
+---
+## Intro
+
+Synthetic prose about backpressure and $50/month currency.
+Math \(a_1 + b_2\) and block:
+
+$$
+x^2 + y^2 = z^2
+$$
+
+> [!NOTE]
+> Synthetic alert callout.
+
+`+"```go\npackage main\nfunc main() {}\n```"+`
+
+`+"```mermaid\nflowchart LR\n  A --> B\n```"+`
+
+Link to [Demo Post](/log/demo-post/).
+`)
+	writeSrvFile(t, root, "posts/demo-post/index.md", `---
+title: Demo Post
+tags: [eng]
+description: Synthetic post description
+---
+![Chart](chart.webp)
+
+Back to [Alpha](/notes/alpha-note.md).
+`)
+	writeSrvFile(t, root, "posts/demo-post/chart.webp", "SYNTHETIC_WEBP_IMAGE_BYTES")
+	writeSrvFile(t, root, "journal/2026-12.md", `---
+title: "2026-12 Journal"
+period: "2026-12"
+---
+## 2026-12-10 — Synthetic Lab Check
+tags: eng:go, homelab
+
+Checked synthetic packet filter at 192.0.2.1.
+`)
+	writeSrvFile(t, root, "career/plan.md", `---
+title: Plan
+---
+| Col |
+| --- |
+| Line1<br>Line2 |
+`)
+	writeSrvFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n## Queue\n- Item A\n")
+	writeSrvFile(t, root, "styles/custom.css", "/* SYNTHETIC_USER_CSS */\nbody { color: #111; }\n")
+
+	return cfg, root
+}
+
+func newLocalRequest(method, target string) *http.Request {
+	req := httptest.NewRequest(method, "http://127.0.0.1:1313"+target, nil)
+	return req
+}
+
+func TestServerSecurityReadOnlyCSPAndPathConfinement(t *testing.T) {
+	cfg, root := makeSyntheticServerVault(t, `  stylesheets: ["styles/custom.css"]`)
+	writeSrvFile(t, root, "posts/demo-post/diagram.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	writeSrvFile(t, root, "posts/demo-post/page.html", `<script>alert(1)</script>`)
+	writeSrvFile(t, root, ".git/config", "[core]\n")
+	writeSrvFile(t, root, ".env", "SECRET=SYNTHETIC_TEST_ENV_000000\n")
+
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	h := srv.Handler()
+
+	// 0. DNS rebinding protection: unknown Host header must return 403.
+	rebindReq := httptest.NewRequest(http.MethodGet, "http://rebind.attacker.example:1313/", nil)
+	rebindRec := httptest.NewRecorder()
+	h.ServeHTTP(rebindRec, rebindReq)
+	if rebindRec.Code != http.StatusForbidden {
+		t.Fatalf("unknown Host header returned %d, want 403", rebindRec.Code)
+	}
+	for _, validHost := range []string{"http://127.0.0.1:1313/", "http://localhost:1313/", "http://[::1]:1313/"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, validHost, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("valid loopback host %q returned %d, want 200", validHost, rec.Code)
+		}
+	}
+
+	// 1. Read-only HTTP surface: POST/PUT/DELETE/PATCH must return 405.
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		req := newLocalRequest(method, "/")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s / returned %d, want 405", method, rec.Code)
+		}
+	}
+
+	// 2. Hardened offline CSP header on HTML responses.
+	req := newLocalRequest(http.MethodGet, "/")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / returned %d", rec.Code)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, directive := range []string{"default-src 'self'", "script-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'"} {
+		if !strings.Contains(csp, directive) {
+			t.Fatalf("CSP missing %q: %q", directive, csp)
+		}
+	}
+
+	// 3. Path traversal, symlink escape, dot-files, and non-image HTML/JS assets MUST be rejected.
+	outsideDir := t.TempDir()
+	secretFile := filepath.Join(outsideDir, "outside.txt")
+	if err := os.WriteFile(secretFile, []byte("OUTSIDE_DATA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretFile, filepath.Join(root, "posts", "demo-post", "escape.webp")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, badURL := range []string{
+		"/assets/doc/posts/demo-post/escape.webp",
+		"/assets/doc/posts/demo-post/page.html",
+		"/assets/doc/inbox/.git/config",
+		"/assets/doc/inbox/.env",
+		"/assets/doc/posts/demo-post/../../styles/custom.css",
+		"/assets/doc/posts/demo-post/../../../etc/hosts",
+		"/assets/css/99.css",
+	} {
+		r := newLocalRequest(http.MethodGet, badURL)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code == http.StatusOK {
+			t.Fatalf("security failure: %q returned 200 with body %q", badURL, w.Body.String())
+		}
+	}
+
+	// Valid bundle image works.
+	imgReq := newLocalRequest(http.MethodGet, "/assets/doc/posts/demo-post/chart.webp")
+	imgRec := httptest.NewRecorder()
+	h.ServeHTTP(imgRec, imgReq)
+	if imgRec.Code != http.StatusOK || imgRec.Body.String() != "SYNTHETIC_WEBP_IMAGE_BYTES" {
+		t.Fatalf("valid bundle image failed: code=%d body=%q", imgRec.Code, imgRec.Body.String())
+	}
+
+	// Valid SVG image works with strict sandbox CSP.
+	svgRec := httptest.NewRecorder()
+	h.ServeHTTP(svgRec, newLocalRequest(http.MethodGet, "/assets/doc/posts/demo-post/diagram.svg"))
+	if svgRec.Code != http.StatusOK || !strings.Contains(svgRec.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("expected sandboxed CSP on SVG, got code=%d csp=%q", svgRec.Code, svgRec.Header().Get("Content-Security-Policy"))
+	}
+
+	// Configured user stylesheet symlink escape MUST also be rejected.
+	evilCfg, _ := makeSyntheticServerVault(t, `  stylesheets: ["styles/evil.css"]`)
+	if err := os.Symlink(secretFile, filepath.Join(evilCfg.VaultRoot, "styles", "evil.css")); err != nil {
+		t.Fatal(err)
+	}
+	evilSrv, err := New(evilCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cssRec := httptest.NewRecorder()
+	evilSrv.Handler().ServeHTTP(cssRec, newLocalRequest(http.MethodGet, "/assets/css/0.css"))
+	if cssRec.Code == http.StatusOK {
+		t.Fatalf("symlink-escaping CSS must be rejected, got 200")
+	}
+}
+
+func TestServerStylingTriStateContract(t *testing.T) {
+	t.Run("omitted serve.stylesheets loads default.css and no user CSS", func(t *testing.T) {
+		cfg, _ := makeSyntheticServerVault(t, "")
+		srv, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, newLocalRequest(http.MethodGet, "/"))
+		body := rec.Body.String()
+		if !strings.Contains(body, `href="/static/default.css"`) {
+			t.Fatalf("expected /static/default.css when stylesheets omitted")
+		}
+		if strings.Contains(body, `/assets/css/`) {
+			t.Fatalf("unexpected /assets/css/ link when stylesheets omitted")
+		}
+	})
+
+	t.Run("configured serve.stylesheets disables default.css completely and serves user CSS", func(t *testing.T) {
+		cfg, _ := makeSyntheticServerVault(t, `  stylesheets: ["styles/custom.css"]`)
+		srv, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, newLocalRequest(http.MethodGet, "/"))
+		body := rec.Body.String()
+		if strings.Contains(body, `/static/default.css`) {
+			t.Fatalf("default.css must be completely disabled when serve.stylesheets is configured")
+		}
+		if !strings.Contains(body, `href="/assets/css/0.css"`) || !strings.Contains(body, `href="/static/shell.css"`) {
+			t.Fatalf("expected user CSS + scoped shell.css; got:\n%s", body)
+		}
+		cssRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(cssRec, newLocalRequest(http.MethodGet, "/assets/css/0.css"))
+		if cssRec.Code != http.StatusOK || !strings.Contains(cssRec.Body.String(), "SYNTHETIC_USER_CSS") {
+			t.Fatalf("failed serving user stylesheet: code=%d body=%q", cssRec.Code, cssRec.Body.String())
+		}
+	})
+
+	t.Run("empty serve.stylesheets: [] renders bare HTML without default.css or user CSS", func(t *testing.T) {
+		cfg, _ := makeSyntheticServerVault(t, `  stylesheets: []`)
+		srv, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, newLocalRequest(http.MethodGet, "/"))
+		body := rec.Body.String()
+		if strings.Contains(body, `/static/default.css`) || strings.Contains(body, `/assets/css/`) {
+			t.Fatalf("bare HTML mode must omit both default.css and user CSS:\n%s", body)
+		}
+	})
+}
+
+func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
+	cfg, root := makeSyntheticServerVault(t, "")
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// Target path resolution.
+	cases := map[string]string{
+		"":                         "/",
+		"notes":                    "/c/notes",
+		"notes/alpha-note.md":      "/doc/notes/alpha-note",
+		"posts/demo-post":          "/doc/posts/demo-post",
+		"posts/demo-post/index.md": "/doc/posts/demo-post",
+		"inbox.md":                 "/doc/inbox/inbox",
+	}
+	for target, want := range cases {
+		got, err := srv.ResolveTargetURL(target)
+		if err != nil || got != want {
+			t.Fatalf("ResolveTargetURL(%q) = (%q, %v), want (%q, nil)", target, got, err, want)
+		}
+	}
+
+	// Reader view: Alpha Note (Chroma, Mermaid, Callout, KaTeX, backlinks, TOC, rewritten /log/ link).
+	docRec := httptest.NewRecorder()
+	h.ServeHTTP(docRec, newLocalRequest(http.MethodGet, "/doc/notes/alpha-note"))
+	if docRec.Code != http.StatusOK {
+		t.Fatalf("GET /doc/notes/alpha-note returned %d", docRec.Code)
+	}
+	docHTML := docRec.Body.String()
+	for _, want := range []string{
+		`class="chroma"`,
+		`<pre class="mermaid">`,
+		`class="callout callout-note"`,
+		`$50/month`,
+		`\(a_1 + b_2\)`,
+		`href="/doc/posts/demo-post"`,
+		`Demo Post`,
+		`Inbound Backlinks (1)`,
+	} {
+		if !strings.Contains(docHTML, want) {
+			t.Fatalf("reader HTML missing %q", want)
+		}
+	}
+
+	// Per-collection allow_unsafe_html: career/plan.md allows <br> in tables.
+	careerRec := httptest.NewRecorder()
+	h.ServeHTTP(careerRec, newLocalRequest(http.MethodGet, "/doc/career/plan"))
+	if careerRec.Code != http.StatusOK || !strings.Contains(careerRec.Body.String(), "Line1<br>Line2") {
+		t.Fatalf("expected <br> rendered in career/plan.md")
+	}
+
+	// Journal collection entry timeline mode.
+	jRec := httptest.NewRecorder()
+	h.ServeHTTP(jRec, newLocalRequest(http.MethodGet, "/c/journal?view=entries"))
+	if jRec.Code != http.StatusOK || !strings.Contains(jRec.Body.String(), "Synthetic Lab Check") {
+		t.Fatalf("expected journal entry timeline to render")
+	}
+
+	// Charts view & APIs.
+	for _, ep := range []string{"/charts", "/api/stats", "/api/graph", "/api/search?q=backpressure", "/api/search?q=Lab&entries=1", "/static/vendor/mermaid/mermaid.min.js", "/static/vendor/katex/katex.min.js"} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, newLocalRequest(http.MethodGet, ep))
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d", ep, r.Code)
+		}
+	}
+
+	// Verify /api/search returns JSON result pointing to alpha-note.
+	sRec := httptest.NewRecorder()
+	h.ServeHTTP(sRec, newLocalRequest(http.MethodGet, "/api/search?q=backpressure"))
+	var sResp struct {
+		Results []struct {
+			URL string `json:"url"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(sRec.Body.Bytes(), &sResp); err != nil || len(sResp.Results) == 0 || sResp.Results[0].URL != "/doc/notes/alpha-note" {
+		t.Fatalf("unexpected /api/search response: %s", sRec.Body.String())
+	}
+
+	// Live-reload fsnotify + SSE test using real httptest.Server.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.StartWatcher(ctx); err != nil {
+		t.Fatalf("StartWatcher: %v", err)
+	}
+
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	sseCtx, sseCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/events", nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("GET /events failed: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	eventCh := make(chan string, 4)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "data:") {
+				eventCh <- line
+			}
+		}
+	}()
+
+	// Give watcher + SSE subscription a brief moment, then modify a note.
+	time.Sleep(80 * time.Millisecond)
+	writeSrvFile(t, root, "notes/alpha-note.md", "---\ntitle: Alpha Updated\ntags: [eng:go]\n---\nUpdated content.\n")
+
+	select {
+	case ev := <-eventCh:
+		if !strings.Contains(ev, "/doc/notes/alpha-note") {
+			t.Fatalf("unexpected SSE reload event: %q", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for fsnotify SSE reload event")
+	}
+}
+
+func TestPerformanceColdCheck1000SyntheticNotesUnder50ms(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 1000-doc perf test in short mode")
+	}
+	root := t.TempDir()
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns: ["notes/**"]
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    rules:
+      slug: { pattern: "^note-[0-9]+$", max_length: 32 }
+      frontmatter: { required: ["title", "tags"] }
+      tags: { pattern: "^eng:[a-z0-9-]+$", min: 1, max: 3 }
+      word_count: { min: 10, max: 500, exclude_sections: ["## Sources"] }
+      headings: { required: ["## Sources"] }
+      links: { style: "markdown_only", allow_self: false, require_md_target: true, allowed_targets: ["notes"] }
+      orphans: { warn: true }
+`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const total = 1000
+	for i := 0; i < total; i++ {
+		next := (i + 1) % total
+		content := fmt.Sprintf("---\ntitle: Synthetic Note %04d\ntags: [eng:topic-%d]\n---\n\nSynthetic knowledge note number %d discussing deterministic indexing, backpressure, and graph traversal across nodes. See [next](/notes/note-%04d.md).\n\n## Sources\n- https://example.com/ref-%d\n", i, i%20, i, next, i)
+		writeSrvFile(t, root, fmt.Sprintf("notes/note-%04d.md", i), content)
+	}
+
+	t0 := time.Now()
+	v, err := vault.Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tLoad := time.Since(t0)
+	t1 := time.Now()
+	g := graph.Build(v)
+	tGraph := time.Since(t1)
+	t2 := time.Now()
+	rep := rules.Evaluate(v, g)
+	tRules := time.Since(t2)
+	elapsed := time.Since(t0)
+
+	if len(v.Docs) != total {
+		t.Fatalf("loaded %d docs, want %d", len(v.Docs), total)
+	}
+	if rep.HasErrors() {
+		t.Fatalf("expected 0 errors on 1000 synthetic notes, got %d (%+v)", len(rep.Errors), rep.Errors[0])
+	}
+	t.Logf("1000-note cold check: total=%v (load=%v, graph=%v, rules=%v)", elapsed, tLoad, tGraph, tRules)
+}

@@ -1,0 +1,4 @@
+# Verified false positives in vendored upstream Mermaid 13.0.0 minified JS
+# (minified lexer variable names near `.tokens` matching generic-api-key).
+web/static/vendor/mermaid/mermaid.min.js:generic-api-key:434
+web/static/vendor/mermaid/mermaid.min.js:generic-api-key:492

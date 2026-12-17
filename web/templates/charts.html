@@ -1,0 +1,49 @@
+{{define "content"}}
+<div class="meninx-charts-grid">
+  <section class="meninx-card meninx-card-full">
+    <div class="meninx-toolbar">
+      <div>
+        <strong>Knowledge Graph</strong>
+        <span id="meninx-graph-tooltip" class="meninx-doc-meta">Click any node to open document; drag to rearrange.</span>
+      </div>
+      <div class="meninx-filter-group">
+        <label class="meninx-chip">Color:
+          <select id="meninx-graph-color">
+            <option value="collection">Collection</option>
+            <option value="domain">Tag Domain</option>
+          </select>
+        </label>
+        <label class="meninx-chip">
+          <input id="meninx-graph-orphans" type="checkbox" checked> Show Orphans
+        </label>
+        <label class="meninx-chip">Cluster:
+          <select id="meninx-graph-cluster">
+            <option value="all">All</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <canvas id="meninx-graph-canvas" class="meninx-graph-canvas"></canvas>
+  </section>
+
+  <section class="meninx-card">
+    <h2 class="meninx-sidebar-title">Tag Distribution (Top 20)</h2>
+    <div id="meninx-chart-tags">Loading...</div>
+  </section>
+
+  <section class="meninx-card">
+    <h2 class="meninx-sidebar-title">Link Density Distribution</h2>
+    <div id="meninx-chart-links">Loading...</div>
+  </section>
+
+  <section class="meninx-card">
+    <h2 class="meninx-sidebar-title">Word Count Distribution</h2>
+    <div id="meninx-chart-words">Loading...</div>
+  </section>
+
+  <section class="meninx-card">
+    <h2 class="meninx-sidebar-title">Activity Timeline</h2>
+    <div id="meninx-chart-activity">Loading...</div>
+  </section>
+</div>
+{{end}}

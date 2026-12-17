@@ -1,19 +1,29 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
-	"slices"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/lopes/meninx/internal/config"
 	"github.com/lopes/meninx/internal/gitmeta"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/rules"
 	"github.com/lopes/meninx/internal/scaffold"
 	"github.com/lopes/meninx/internal/search"
+	"github.com/lopes/meninx/internal/server"
 	"github.com/lopes/meninx/internal/vault"
 )
 
@@ -937,11 +947,137 @@ func runNew(args []string, globalCfg string, stdout, stderr io.Writer, workDir s
 }
 
 func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
-	// Wired to internal/server in Phase 2.
-	_ = slices.Clone(args)
-	_ = globalCfg
-	_ = stdout
-	_ = workDir
-	fmt.Fprintln(stderr, "meninx serve: server subsystem will be enabled in Phase 2")
-	return 2
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	cfgPath := globalCfg
+	var host string
+	var port int
+	var openBrowser, dryRun bool
+	bindCommonFlags(fs, &cfgPath, nil)
+	fs.StringVar(&host, "host", "127.0.0.1", "bind host (loopback 127.0.0.1 by default)")
+	fs.IntVar(&port, "port", 0, "HTTP listen port (defaults to config serve.port or 1313)")
+	fs.BoolVar(&openBrowser, "open", false, "open workspace URL in local browser")
+	fs.BoolVar(&dryRun, "dry-run", false, "resolve config, target URL, and index vault without binding socket")
+
+	posArgs, err := parseInterleaved(fs, args)
+	if err != nil {
+		return 2
+	}
+	if len(posArgs) > 1 {
+		fmt.Fprintln(stderr, "usage: meninx serve [file|dir] [--port 1313] [--open] [--dry-run]")
+		return 2
+	}
+
+	startDir := workDir
+	targetArg := ""
+	targetInsideWorkDir := false
+	if len(posArgs) == 1 {
+		targetArg = posArgs[0]
+		absTarget := targetArg
+		if !filepath.IsAbs(absTarget) {
+			absTarget = filepath.Join(workDir, absTarget)
+		}
+		absTarget = filepath.Clean(absTarget)
+		info, statErr := os.Stat(absTarget)
+		if statErr != nil {
+			fmt.Fprintf(stderr, "meninx serve: %v\n", statErr)
+			return 2
+		}
+		if info.IsDir() {
+			startDir = absTarget
+		} else {
+			startDir = filepath.Dir(absTarget)
+		}
+		if rel, err := filepath.Rel(workDir, absTarget); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			targetInsideWorkDir = true
+		}
+		targetArg = absTarget
+	}
+
+	cfg, err := loadConfig(cfgPath, startDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		return 2
+	}
+	// If target was inside workDir (e.g. `meninx serve notes/foo.md` in a non-git vault),
+	// check workDir for a vault config before falling back to zero-config on the subdirectory.
+	if cfgPath == "" && targetInsideWorkDir && cfg.Source == config.SourceDefaults && startDir != workDir {
+		if wdCfg, wdErr := loadConfig("", workDir); wdErr == nil && wdCfg.Source != config.SourceDefaults {
+			cfg = wdCfg
+		}
+	}
+	if port == 0 {
+		port = cfg.Serve.Port
+	}
+	if port < 1 || port > 65535 {
+		fmt.Fprintf(stderr, "meninx serve: invalid port %d\n", port)
+		return 2
+	}
+
+	srv, err := server.New(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		return 1
+	}
+
+	initialPath, err := srv.ResolveTargetURL(targetArg)
+	if err != nil {
+		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		return 1
+	}
+
+	url := fmt.Sprintf("http://%s%s", net.JoinHostPort(host, strconv.Itoa(port)), initialPath)
+	themeDesc := "default"
+	if !cfg.Serve.UsesDefaultTheme() {
+		sheets := cfg.Serve.StylesheetPaths()
+		if len(sheets) == 0 {
+			themeDesc = "bare"
+		} else {
+			themeDesc = strings.Join(sheets, ", ")
+		}
+	}
+
+	if dryRun {
+		fmt.Fprintf(stdout, "url: %s\nvault: %s\nconfig: %s\ntheme: %s\ndocs: %d\n",
+			url, cfg.VaultRoot, cfg.Source, themeDesc, srv.DocCount())
+		return 0
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := srv.StartWatcher(ctx); err != nil {
+		fmt.Fprintf(stderr, "meninx serve: live-reload watcher disabled: %v\n", err)
+	}
+
+	onReady := func() {
+		fmt.Fprintf(stdout, "meninx serving %s (%d docs, theme: %s)\n", url, srv.DocCount(), themeDesc)
+		if openBrowser {
+			go openLocalBrowser(url)
+		}
+	}
+
+	if err := srv.ListenAndServeWithReady(ctx, host, port, onReady); err != nil {
+		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func openLocalBrowser(url string) {
+	// Skip auto-open over SSH sessions to avoid confusing errors on remote boxes.
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "linux":
+		cmd = exec.Command("xdg-open", url)
+	default:
+		return
+	}
+	_ = cmd.Start()
 }

@@ -1,0 +1,4 @@
+Vendored offline frontend assets (embedded via //go:embed):
+
+- mermaid: 13.0.0 (MIT License — web/static/vendor/mermaid/LICENSE)
+- katex:   0.19.1 (MIT License — web/static/vendor/katex/LICENSE)

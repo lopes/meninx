@@ -1,0 +1,124 @@
+{{define "content"}}
+<section class="meninx-stats-strip" aria-label="Vault statistics">
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Docs</span><strong>{{.Stats.Docs}}</strong></div>
+  {{- if gt .Stats.Entries 0}}
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Entries</span><strong>{{.Stats.Entries}}</strong></div>
+  {{- end}}
+  {{- if gt .Stats.QueueItems 0}}
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Queue</span><strong>{{.Stats.QueueItems}}</strong></div>
+  {{- end}}
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Drafts</span><strong>{{.Stats.Drafts}}</strong></div>
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Orphans</span><strong>{{.Stats.Orphans}}</strong></div>
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Edges</span><strong>{{.Stats.Edges}}</strong></div>
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Errors</span><strong>{{.Stats.Errors}}</strong></div>
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Warnings</span><strong>{{.Stats.Warnings}}</strong></div>
+  <div class="meninx-stat-item"><span class="meninx-stat-label">Markers</span><strong>{{.Stats.Markers}}</strong></div>
+</section>
+
+<div class="meninx-explorer-grid">
+  <aside class="meninx-sidebar" aria-label="Tag navigator">
+    <h2 class="meninx-sidebar-title">Tags</h2>
+    {{- if .SelectedTag}}
+    <p><a class="meninx-chip" href="{{.ClearTagURL}}">Clear tag: {{.SelectedTag}} ×</a></p>
+    {{- end}}
+    {{- if .TagTree}}
+    <ul class="meninx-tag-tree">
+      {{- range .TagTree}}
+      <li>
+        <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
+          <span>{{.Label}}</span>
+          <span class="meninx-count">{{.Count}}</span>
+        </a>
+        {{- if .Children}}
+        <ul class="meninx-tag-children">
+          {{- range .Children}}
+          <li>
+            <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
+              <span>{{.Label}}</span>
+              <span class="meninx-count">{{.Count}}</span>
+            </a>
+          </li>
+          {{- end}}
+        </ul>
+        {{- end}}
+      </li>
+      {{- end}}
+    </ul>
+    {{- else}}
+    <p class="meninx-doc-meta">No tags indexed.</p>
+    {{- end}}
+  </aside>
+
+  <section>
+    <div class="meninx-toolbar">
+      <div class="meninx-filter-group" aria-label="Facet filters">
+        {{- range .FilterChips}}
+        <a class="meninx-chip" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>
+        {{- end}}
+        {{- if .CanToggleEntries}}
+        <a class="meninx-chip" href="{{.ToggleEntriesURL}}"{{if .EntriesView}} aria-current="true"{{end}}>Timeline</a>
+        {{- end}}
+      </div>
+      {{- if not .EntriesView}}
+      <div class="meninx-filter-group" aria-label="Sort controls">
+        <span class="meninx-doc-meta">Sort:</span>
+        {{- range .SortChips}}
+        <a class="meninx-chip" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>
+        {{- end}}
+      </div>
+      {{- end}}
+    </div>
+
+    {{- if .EntriesView}}
+    <div class="meninx-doc-list">
+      {{- if not .Entries}}
+      <p class="meninx-doc-meta">No dated entries match the current filters.</p>
+      {{- end}}
+      {{- range .Entries}}
+      <article class="meninx-entry-card">
+        <div class="meninx-doc-row-head">
+          <a class="meninx-doc-title" href="{{.DocURL}}">{{.Date}}{{if .Title}} — {{.Title}}{{end}}</a>
+          <span class="meninx-doc-meta">{{.File}}</span>
+        </div>
+        <div class="meninx-doc-meta">
+          {{- range .Tags}}<a class="meninx-badge" href="{{$.BasePath}}?view=entries&amp;tag={{.}}">{{.}}</a>{{end}}
+          {{- range .Markers}}<span class="meninx-badge meninx-badge-warn">{{.}}</span>{{end}}
+        </div>
+        {{- if .Body}}
+        <div class="meninx-entry-body">{{.Body}}</div>
+        {{- end}}
+      </article>
+      {{- end}}
+    </div>
+    {{- else}}
+    <div class="meninx-doc-list">
+      {{- if not .Docs}}
+      <p class="meninx-doc-meta">No documents match the current filters.</p>
+      {{- end}}
+      {{- range .Docs}}
+      <article class="meninx-doc-row">
+        <div class="meninx-doc-row-head">
+          <a class="meninx-doc-title" href="{{.URL}}">{{.Title}}</a>
+          <div class="meninx-doc-meta">
+            <span class="meninx-badge">{{.Collection}}</span>
+            {{- if .Date}}<span>{{.Date}}</span>{{end}}
+            <span>{{.Words}}w</span>
+            <span title="Inbound / Outbound links">{{.Inbound}} in / {{.Outbound}} out</span>
+          </div>
+        </div>
+        <div class="meninx-doc-meta">
+          <span>{{.File}}</span>
+          {{- if .Draft}}<span class="meninx-badge">draft</span>{{end}}
+          {{- if .Orphan}}<span class="meninx-badge">orphan</span>{{end}}
+          {{- if gt .Errors 0}}<span class="meninx-badge meninx-badge-err">{{.Errors}} err</span>{{end}}
+          {{- if gt .Warnings 0}}<span class="meninx-badge meninx-badge-warn">{{.Warnings}} warn</span>{{end}}
+          {{- if gt .Markers 0}}<span class="meninx-badge">{{.Markers}} markers</span>{{end}}
+          {{- range .Tags}}<a class="meninx-badge" href="{{$.BasePath}}?tag={{.}}">{{.}}</a>{{end}}
+        </div>
+      </article>
+      {{- end}}
+    </div>
+    {{- end}}
+  </section>
+</div>
+{{end}}

@@ -1,0 +1,68 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.PageTitle}} — meninx</title>
+  {{- if .UseDefaultTheme}}
+  <link rel="stylesheet" href="/static/default.css">
+  {{- end}}
+  {{- range .UserStylesheets}}
+  <link rel="stylesheet" href="{{.}}">
+  {{- end}}
+  <link rel="stylesheet" href="/static/shell.css">
+  {{- if .IncludeKaTeX}}
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+  {{- end}}
+</head>
+<body>
+  <div class="meninx-shell">
+    <header class="meninx-topbar">
+      <div class="meninx-topbar-left">
+        <a class="meninx-brand" href="/">meninx</a>
+        <nav class="meninx-tabs" aria-label="Collections">
+          <a class="meninx-tab" href="/"{{if eq .ActiveNav "all"}} aria-current="page"{{end}}>All</a>
+          {{- range .Collections}}
+          <a class="meninx-tab" href="/c/{{.Name}}"{{if eq $.ActiveNav .Name}} aria-current="page"{{end}}>{{.Name}} <span class="meninx-count">{{.Count}}</span></a>
+          {{- end}}
+          <a class="meninx-tab" href="/charts"{{if eq .ActiveNav "charts"}} aria-current="page"{{end}}>Charts</a>
+        </nav>
+      </div>
+      <div class="meninx-topbar-right">
+        <button id="meninx-open-search" class="meninx-btn" type="button" title="Search (Cmd+K or /)">Search ⌘K</button>
+        <button id="meninx-follow-toggle" class="meninx-btn" type="button" aria-pressed="false" title="Auto-navigate to saved files">Follow: Off</button>
+        <button id="meninx-theme-toggle" class="meninx-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      </div>
+    </header>
+
+    <main class="meninx-main">
+      {{template "content" .}}
+    </main>
+  </div>
+
+  <dialog id="meninx-search-dialog" class="meninx-dialog" aria-label="Search vault">
+    <div class="meninx-search-box">
+      <input id="meninx-search-input" class="meninx-search-input" type="search" placeholder="Search notes, entries... (tag:domain:sub in:collection since:YYYY-MM-DD)" autocomplete="off">
+      <div class="meninx-filter-group">
+        <label class="meninx-chip"><input id="meninx-search-entries" type="checkbox"> Entries</label>
+        <label class="meninx-chip"><input id="meninx-search-regex" type="checkbox"> Regex</label>
+        <span class="meninx-doc-meta">↑/↓ select · Enter open · Esc close</span>
+      </div>
+      <div id="meninx-search-results" class="meninx-search-results"></div>
+    </div>
+  </dialog>
+
+  {{- if .IncludeKaTeX}}
+  <script defer src="/static/vendor/katex/katex.min.js"></script>
+  <script defer src="/static/vendor/katex/auto-render.min.js"></script>
+  {{- end}}
+  {{- if .IncludeMermaid}}
+  <script defer src="/static/vendor/mermaid/mermaid.min.js"></script>
+  {{- end}}
+  <script defer src="/static/app.js"></script>
+  {{- if .IncludeCharts}}
+  <script defer src="/static/charts.js"></script>
+  {{- end}}
+</body>
+</html>
+{{end}}
