@@ -1,0 +1,314 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeCLITestFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func makeSyntheticCLIVault(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeCLITestFile(t, root, ".config/meninx/config.yaml", `
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "notes/**"
+    - "posts/**"
+    - "journal/**"
+    - "inbox.md"
+tags:
+  delimiter: ":"
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    template: ".config/meninx/templates/note.md"
+    rules:
+      slug:
+        pattern: "^[a-z0-9]+(-[a-z0-9]+)+$"
+      frontmatter:
+        required: ["title", "tags"]
+      tags:
+        pattern: "^(eng|sec):[a-z0-9]+(-[a-z0-9]+)*$"
+        workflow_tags: ["status:draft"]
+        min: 1
+      links:
+        style: "markdown_only"
+        allow_self: false
+        require_md_target: true
+        allowed_targets: ["notes", "posts"]
+      orphans:
+        warn: true
+  posts:
+    path: "posts"
+    layout: "bundle"
+    index_file: "index.md"
+    url_prefix: "/log/"
+    template: ".config/meninx/templates/post.md"
+    rules:
+      frontmatter:
+        required: ["title", "description", "tags", "image"]
+        equals: { image: "og.webp" }
+        draft_field: "draft"
+      tags:
+        allowed_values: ["eng", "sec"]
+        min: 1
+      assets:
+        match_extensions: [".webp", ".png"]
+        required: ["og.webp"]
+        allowed_extensions: [".webp"]
+        max_bytes: 1024
+        draft_skip: ["required", "allowed_extensions"]
+  journal:
+    path: "journal"
+    layout: "flat"
+    template: ".config/meninx/templates/journal.md"
+    default_slug: "date:2006-01"
+    rules:
+      slug:
+        pattern: "^(20\\d{2})-(0[1-9]|1[0-2])$"
+      frontmatter:
+        required: ["title", "period"]
+        match_slug: "period"
+      entries:
+        heading_pattern: "^## (20\\d{2}-\\d{2}-\\d{2})(?: — (.+))?$"
+        date_group: 1
+        title_group: 2
+        validate_calendar_date: true
+        require_period_match: true
+        order: "asc"
+        subheadings_min_level: 3
+        inline_tags_prefix: "tags:"
+      markers:
+        track: ["\\[(NOTE|TODO)\\]"]
+  inbox:
+    path: "inbox.md"
+    layout: "single_file"
+    count_list_section: "## Queue"
+    rules:
+      frontmatter:
+        required: ["title"]
+      headings:
+        required: ["## Queue"]
+`)
+
+	writeCLITestFile(t, root, ".config/meninx/templates/note.md", "---\ntitle: {{.Title}}\ntags: [eng:go, status:draft]\n---\nBody.\n")
+	writeCLITestFile(t, root, ".config/meninx/templates/post.md", "---\ntitle: \"{{.Title}}\"\ndate: {{.Date}}\ndescription: \"TODO\"\ntags: [eng]\nimage: og.webp\ndraft: true\n---\n")
+	writeCLITestFile(t, root, ".config/meninx/templates/journal.md", "---\ntitle: \"{{.Period}} Journal\"\nperiod: \"{{.Period}}\"\n---\n")
+
+	writeCLITestFile(t, root, "notes/alpha-note.md", "---\ntitle: Alpha Backpressure\ntags: [eng:queues, status:draft]\n---\nSee [Beta](/notes/beta-note.md) and [Post](/posts/sample-post/index.md).\n")
+	writeCLITestFile(t, root, "notes/beta-note.md", "---\ntitle: Beta Queue\ntags: [eng:queues, sec:audit]\n---\nBack to [Alpha](/notes/alpha-note.md).\n")
+	writeCLITestFile(t, root, "posts/sample-post/index.md", "---\ntitle: Sample Post\ndescription: Synthetic post\ntags: [eng]\nimage: og.webp\ndraft: false\n---\nPublished content on backpressure.\n")
+	writeCLITestFile(t, root, "posts/sample-post/og.webp", "SYNTHETIC_WEBP")
+	writeCLITestFile(t, root, "journal/2026-12.md", "---\ntitle: \"2026-12 Journal\"\nperiod: \"2026-12\"\n---\n\n## 2026-12-01 — Synthetic event\ntags: eng:queues, lab\n\nInvestigated backpressure [NOTE]. See [Alpha](/notes/alpha-note.md).\n")
+	writeCLITestFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n## Queue\n- Task one\n- Task two\n")
+
+	return root
+}
+
+func TestCLIVerbsEndToEnd(t *testing.T) {
+	root := makeSyntheticCLIVault(t)
+
+	t.Run("check clean exits 0", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"check", "--json"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("check exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var payload struct {
+			OK     bool `json:"ok"`
+			Errors []any `json:"errors"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+		}
+		if !payload.OK || len(payload.Errors) != 0 {
+			t.Fatalf("expected clean check, got %+v", payload)
+		}
+	})
+
+	t.Run("stats --tags --links --json deterministic sorting and excludes workflow_tags", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"stats", "--tags", "--links", "--json"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("stats exited %d: stderr=%s", code, errBuf.String())
+		}
+		var payload struct {
+			Summary struct {
+				Docs       int `json:"docs"`
+				Entries    int `json:"entries"`
+				QueueItems int `json:"queue_items"`
+			} `json:"summary"`
+			Tags []struct {
+				Tag   string `json:"tag"`
+				Count int    `json:"count"`
+			} `json:"tags"`
+			Links []struct {
+				File  string `json:"file"`
+				Total int    `json:"total"`
+			} `json:"links"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+		}
+		if payload.Summary.Docs != 5 || payload.Summary.Entries != 1 || payload.Summary.QueueItems != 2 {
+			t.Fatalf("unexpected summary: %+v", payload.Summary)
+		}
+		for _, tc := range payload.Tags {
+			if tc.Tag == "status:draft" {
+				t.Fatalf("workflow tag status:draft must be excluded from stats --tags")
+			}
+		}
+		if len(payload.Tags) == 0 || payload.Tags[0].Tag != "eng:queues" || payload.Tags[0].Count != 2 {
+			t.Fatalf("expected eng:queues (2) first, got %+v", payload.Tags)
+		}
+		if len(payload.Links) == 0 || payload.Links[0].File != "notes/alpha-note.md" {
+			t.Fatalf("expected notes/alpha-note.md top linked, got %+v", payload.Links)
+		}
+	})
+
+	t.Run("list -c journal --entries --json matches RFC schema", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"list", "-c", "journal", "--entries", "--json"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("list exited %d: stderr=%s", code, errBuf.String())
+		}
+		var entries []struct {
+			Collection string   `json:"collection"`
+			File       string   `json:"file"`
+			Date       string   `json:"date"`
+			Title      string   `json:"title"`
+			Tags       []string `json:"tags"`
+			Markers    []string `json:"markers"`
+			Links      []string `json:"links"`
+			Body       string   `json:"body"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &entries); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+		}
+		if len(entries) != 1 || entries[0].Date != "2026-12-01" || entries[0].Collection != "journal" {
+			t.Fatalf("unexpected entries: %+v", entries)
+		}
+	})
+
+	t.Run("search with positional arg before flags works", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"search", "backpressure", "--json"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("search exited %d: stderr=%s", code, errBuf.String())
+		}
+		var hits []struct {
+			File  string  `json:"file"`
+			Score float64 `json:"score"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &hits); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+		}
+		if len(hits) < 2 || hits[0].File != "notes/alpha-note.md" {
+			t.Fatalf("unexpected search hits: %+v", hits)
+		}
+	})
+
+	t.Run("graph --format mermaid, dot, json", func(t *testing.T) {
+		for _, format := range []string{"mermaid", "dot", "json"} {
+			var out, errBuf bytes.Buffer
+			code := run([]string{"graph", "--format", format}, &out, &errBuf, root)
+			if code != 0 {
+				t.Fatalf("graph %s exited %d: stderr=%s", format, code, errBuf.String())
+			}
+			s := out.String()
+			switch format {
+			case "mermaid":
+				if !strings.Contains(s, "flowchart LR") || !strings.Contains(s, "-->") {
+					t.Fatalf("unexpected mermaid output:\n%s", s)
+				}
+			case "dot":
+				if !strings.Contains(s, "digraph") || !strings.Contains(s, "->") {
+					t.Fatalf("unexpected dot output:\n%s", s)
+				}
+			case "json":
+				if !strings.Contains(s, `"edges"`) || !strings.Contains(s, `"clusters"`) {
+					t.Fatalf("unexpected json graph output:\n%s", s)
+				}
+			}
+		}
+	})
+
+	t.Run("new --dry-run works with flags after positional args", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"new", "notes", "synthetic-test-slug", "--dry-run"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("new exited %d: stderr=%s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "notes/synthetic-test-slug.md") || !strings.Contains(out.String(), "title: Synthetic Test Slug") {
+			t.Fatalf("unexpected new --dry-run output:\n%s", out.String())
+		}
+	})
+}
+
+func TestCLICheckStagedSemantics(t *testing.T) {
+	root := makeSyntheticCLIVault(t)
+
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Synthetic",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Synthetic",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-b", "main")
+	git("config", "commit.gpgsign", "false")
+	git("add", ".")
+	git("commit", "-m", "initial")
+
+	// Introduce an unstaged broken note in working tree.
+	writeCLITestFile(t, root, "notes/broken-unstaged.md", "---\ntitle: Broken\n---\nNo tags.\n")
+
+	// Stage ONLY a non-vault file README.md -> check --staged MUST exit 0 (0 vault files staged).
+	writeCLITestFile(t, root, "README.md", "# Out of scope\n")
+	git("add", "README.md")
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"check", "--staged"}, &out, &errBuf, root); code != 0 {
+		t.Fatalf("expected check --staged with 0 vault files to exit 0, got %d: %s %s", code, out.String(), errBuf.String())
+	}
+
+	// Stage an oversized asset inside posts/sample-post/ -> maps to owning bundle posts/sample-post/index.md and fails!
+	writeCLITestFile(t, root, "posts/sample-post/og.webp", strings.Repeat("A", 2048))
+	git("add", "posts/sample-post/og.webp")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"check", "--staged", "--json"}, &out, &errBuf, root); code != 1 {
+		t.Fatalf("expected check --staged to fail on oversized staged bundle asset, got %d: %s %s", code, out.String(), errBuf.String())
+	}
+	// Must report posts/sample-post/index.md error, NOT notes/broken-unstaged.md!
+	if strings.Contains(out.String(), "broken-unstaged.md") {
+		t.Fatalf("check --staged leaked unstaged violation: %s", out.String())
+	}
+	if !strings.Contains(out.String(), "posts/sample-post/index.md") {
+		t.Fatalf("expected staged bundle asset error mapped to posts/sample-post/index.md: %s", out.String())
+	}
+}
