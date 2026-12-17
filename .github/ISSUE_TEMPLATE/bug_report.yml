@@ -1,0 +1,26 @@
+name: Bug Report
+description: Report a defect in rule evaluation, CLI output, or the offline HTML server.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear, concise description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal synthetic reproduction
+      description: Provide a synthetic config snippet and Markdown example (use RFC 5737 / example.com placeholders, never private vault content).
+      render: yaml
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version & platform
+      placeholder: "meninx v0.1.0, linux/amd64, Go 1.25"
+    validations:
+      required: true

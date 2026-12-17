@@ -133,7 +133,7 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 			t.Fatalf("check exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
 		}
 		var payload struct {
-			OK     bool `json:"ok"`
+			OK     bool  `json:"ok"`
 			Errors []any `json:"errors"`
 		}
 		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {

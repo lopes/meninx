@@ -1,0 +1,22 @@
+name: Proposal / Feature Request
+description: Propose a generic, declarative enhancement aligned with RFC-001.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `meninx` is intentionally non-extensible (closed declarative YAML catalog, zero plugins/scripting, strictly read-only on existing files, 100% offline). Please explain how your proposal fits these invariants.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What workflow or validation gap does this solve for generic Markdown vaults?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior / YAML schema
+      description: Include the proposed CLI flag or YAML config primitive.
+    validations:
+      required: true
