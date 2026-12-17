@@ -17,20 +17,20 @@ type ActivityPoint struct {
 
 // StagedFiles returns vault-relative POSIX paths for staged files (ACMR) read-only via git diff --cached.
 func StagedFiles(vaultRoot string) ([]string, error) {
-	prefixBytes, err := runGitReadOnly(vaultRoot, "rev-parse", "--show-prefix")
+	prefixBytes, err := runGitReadOnly(vaultRoot, "-c", "core.quotepath=false", "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, fmt.Errorf("git rev-parse in %q: %w", vaultRoot, err)
 	}
 	prefix := strings.TrimSpace(string(prefixBytes))
 
-	out, err := runGitReadOnly(vaultRoot, "diff", "--cached", "--name-only", "--diff-filter=ACMR")
+	out, err := runGitReadOnly(vaultRoot, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("git diff --cached in %q: %w", vaultRoot, err)
 	}
 
 	var staged []string
-	for _, rawLine := range strings.Split(string(out), "\n") {
-		line := strings.TrimSpace(rawLine)
+	for _, rawEntry := range bytes.Split(out, []byte{0}) {
+		line := string(rawEntry)
 		if line == "" {
 			continue
 		}

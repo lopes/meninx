@@ -159,14 +159,20 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	}
 
 	// Load template from matching override or collection default.
+	canonRoot, err := canonicalizeRoot(cfg.VaultRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve vault root: %w", err)
+	}
+
 	tplRel := col.EffectiveTemplate(relToCol)
 	tplText := fallbackTemplate
 	if tplRel != "" {
 		tplAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(tplRel))
-		if err := ensureInsideRoot(cfg.VaultRoot, tplAbs); err != nil {
+		canonTpl, err := ensureExistingInsideRoot(canonRoot, tplAbs)
+		if err != nil {
 			return nil, fmt.Errorf("template %q escapes vault root: %w", tplRel, err)
 		}
-		rawTpl, err := os.ReadFile(tplAbs)
+		rawTpl, err := os.ReadFile(canonTpl)
 		if err != nil {
 			return nil, fmt.Errorf("read template %q: %w", tplRel, err)
 		}
@@ -184,8 +190,13 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	}
 
 	absPath := filepath.Join(cfg.VaultRoot, filepath.FromSlash(relPath))
-	if err := ensureInsideRoot(cfg.VaultRoot, absPath); err != nil {
+	if err := ensureTargetInsideRoot(canonRoot, absPath); err != nil {
 		return nil, err
+	}
+	if bundleDirAbs != "" {
+		if err := ensureTargetInsideRoot(canonRoot, bundleDirAbs); err != nil {
+			return nil, err
+		}
 	}
 
 	res := &Result{
@@ -331,21 +342,68 @@ func joinVaultRel(base, rel string) string {
 	return base + "/" + rel
 }
 
-func ensureInsideRoot(root, candidate string) error {
+func canonicalizeRoot(root string) (string, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return err
+		return "", err
 	}
+	canon, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(canon)
+}
+
+func isWithinCanonRoot(canonRoot, canonCand string) bool {
+	rel, err := filepath.Rel(canonRoot, canonCand)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func ensureExistingInsideRoot(canonRoot, candidate string) (string, error) {
+	canon, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", err
+	}
+	canon, err = filepath.Abs(canon)
+	if err != nil {
+		return "", err
+	}
+	if !isWithinCanonRoot(canonRoot, canon) {
+		return "", fmt.Errorf("path %q escapes vault root", candidate)
+	}
+	return canon, nil
+}
+
+// ensureTargetInsideRoot resolves symlinks on the nearest existing ancestor of candidate
+// so new files and directories cannot be created through a symlink pointing outside vault root.
+func ensureTargetInsideRoot(canonRoot, candidate string) error {
 	absCand, err := filepath.Abs(candidate)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(absRoot, absCand)
-	if err != nil {
-		return err
+	cur := absCand
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			canon, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return err
+			}
+			canon, err = filepath.Abs(canon)
+			if err != nil {
+				return err
+			}
+			if !isWithinCanonRoot(canonRoot, canon) {
+				return fmt.Errorf("target path %q resolves outside vault root via %q", candidate, cur)
+			}
+			return nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return fmt.Errorf("target path %q has no existing ancestor", candidate)
+		}
+		cur = parent
 	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("path %q escapes vault root", candidate)
-	}
-	return nil
 }

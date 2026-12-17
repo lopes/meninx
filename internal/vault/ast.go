@@ -114,8 +114,7 @@ func (e WikilinkExtension) Extend(m goldmark.Markdown) {
 
 var astMarkdown = goldmark.New(
 	goldmark.WithExtensions(
-		extension.GFM,
-		extension.Footnote,
+		extension.Table,
 		WikilinkExtension{},
 	),
 )
@@ -237,29 +236,38 @@ func ExtractMarkdownAST(body string, bodyLineOffset int, markerPatterns []string
 		}
 	}
 
+	// Skip text accumulation completely when neither markers nor inline hashtags are requested.
+	needTextScan := len(markerRes) > 0 || extractHashtags
+
 	_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		switch node := n.(type) {
 		case *ast.FencedCodeBlock, *ast.CodeBlock, *ast.CodeSpan, *ast.HTMLBlock, *ast.RawHTML:
 			if entering {
-				flushTextBuf()
+				if needTextScan {
+					flushTextBuf()
+				}
 				return ast.WalkSkipChildren, nil
 			}
 			return ast.WalkContinue, nil
 		case *ast.Image:
 			// Explicitly ignore ast.Image from link extraction and marker/hashtag scans.
 			if entering {
-				flushTextBuf()
+				if needTextScan {
+					flushTextBuf()
+				}
 				return ast.WalkSkipChildren, nil
 			}
 			return ast.WalkContinue, nil
 		case *ast.Heading, *ast.Paragraph, *ast.TextBlock, *ast.ListItem:
 			if entering {
-				flushTextBuf()
+				if needTextScan {
+					flushTextBuf()
+				}
 				if node.Lines().Len() > 0 {
 					currentLine = offsetToLine(lineStarts, node.Lines().At(0).Start, bodyLineOffset)
 				}
 				textBufLine = currentLine
-			} else {
+			} else if needTextScan {
 				flushTextBuf()
 			}
 		case *ast.Link:
@@ -278,15 +286,17 @@ func ExtractMarkdownAST(body string, bodyLineOffset int, markerPatterns []string
 					IsWikilink: false,
 					Line:       linkLine,
 				})
-				// Do not scan link destination for markers/hashtags; still scan visible link text?
-				// Flush before entering link so link text doesn't glue with surrounding brackets.
-				flushTextBuf()
-			} else {
+				if needTextScan {
+					flushTextBuf()
+				}
+			} else if needTextScan {
 				flushTextBuf()
 			}
 		case *WikilinkNode:
 			if entering {
-				flushTextBuf()
+				if needTextScan {
+					flushTextBuf()
+				}
 				target, frag := cleanLinkTarget(node.Target)
 				info.Links = append(info.Links, RawLink{
 					RawTarget:  node.Target,
@@ -299,7 +309,7 @@ func ExtractMarkdownAST(body string, bodyLineOffset int, markerPatterns []string
 				return ast.WalkSkipChildren, nil
 			}
 		case *ast.Text:
-			if entering {
+			if entering && needTextScan {
 				seg := node.Segment
 				if textBuf.Len() == 0 {
 					textBufLine = offsetToLine(lineStarts, seg.Start, bodyLineOffset)
@@ -312,13 +322,15 @@ func ExtractMarkdownAST(body string, bodyLineOffset int, markerPatterns []string
 				}
 			}
 		case *ast.String:
-			if entering {
+			if entering && needTextScan {
 				textBuf.Write(node.Value)
 			}
 		}
 		return ast.WalkContinue, nil
 	})
-	flushTextBuf()
+	if needTextScan {
+		flushTextBuf()
+	}
 
 	return info
 }
@@ -411,6 +423,9 @@ func offsetToLine(lineStarts []int, offset, baseLine int) int {
 // heading section listed in excludeSections (from the matched heading line until
 // the next heading of equal or higher level, or EOF). Fenced code blocks are respected.
 func CountProseWords(body string, excludeSections []string) int {
+	if len(excludeSections) == 0 {
+		return countFields(body)
+	}
 	exclSet := make(map[string]bool, len(excludeSections))
 	for _, s := range excludeSections {
 		if t := strings.TrimSpace(s); t != "" {
@@ -423,7 +438,9 @@ func CountProseWords(body string, excludeSections []string) int {
 	skipLevel := 0
 	words := 0
 
-	for _, rawLine := range strings.Split(body, "\n") {
+	rem := body
+	for {
+		rawLine, after, hasNL := strings.Cut(rem, "\n")
 		line := strings.TrimRight(rawLine, "\r")
 		if ch, n, isFence := parseCodeFence(line); isFence {
 			if fenceLen == 0 {
@@ -434,26 +451,57 @@ func CountProseWords(body string, excludeSections []string) int {
 				fenceLen = 0
 			}
 			if skipLevel == 0 {
-				words += len(strings.Fields(line))
+				words += countFields(line)
+			}
+		} else {
+			if fenceLen == 0 {
+				if level, normalized, isHeading := parseATXHeading(line); isHeading {
+					if skipLevel > 0 && level <= skipLevel {
+						skipLevel = 0
+					}
+					if skipLevel == 0 && exclSet[normalized] {
+						skipLevel = level
+						if !hasNL {
+							break
+						}
+						rem = after
+						continue
+					}
+				}
+			}
+			if skipLevel == 0 {
+				words += countFields(line)
+			}
+		}
+		if !hasNL {
+			break
+		}
+		rem = after
+	}
+	return words
+}
+
+// countFields counts whitespace-separated tokens identically to len(strings.Fields(s))
+// without allocating a slice of strings.
+func countFields(s string) int {
+	n := 0
+	inWord := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x80 {
+			isSpace := c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+			if isSpace {
+				inWord = false
+			} else if !inWord {
+				inWord = true
+				n++
 			}
 			continue
 		}
-		if fenceLen == 0 {
-			if level, normalized, isHeading := parseATXHeading(line); isHeading {
-				if skipLevel > 0 && level <= skipLevel {
-					skipLevel = 0
-				}
-				if skipLevel == 0 && exclSet[normalized] {
-					skipLevel = level
-					continue
-				}
-			}
-		}
-		if skipLevel == 0 {
-			words += len(strings.Fields(line))
-		}
+		// Fallback to stdlib for non-ASCII whitespace.
+		return len(strings.Fields(s))
 	}
-	return words
+	return n
 }
 
 func parseCodeFence(line string) (byte, int, bool) {

@@ -476,6 +476,33 @@ collections:
 			t.Fatalf("expected error for invalid slug regex")
 		}
 	})
+
+	t.Run("rejects parent traversal and unsafe stylesheet/index_file paths", func(t *testing.T) {
+		badConfigs := []string{
+			`version: 1
+scope: { mode: block, patterns: [] }
+collections: { bad: { path: "../../etc", layout: "flat" } }`,
+			`version: 1
+scope: { mode: block, patterns: [] }
+collections: { bad: { path: "notes", layout: "flat", template: "../outside.md" } }`,
+			`version: 1
+scope: { mode: block, patterns: [] }
+collections: { bad: { path: "posts", layout: "bundle", index_file: "../index.md" } }`,
+			`version: 1
+scope: { mode: block, patterns: [] }
+serve: { stylesheets: [".git/config"] }
+collections: { ok: { path: "notes", layout: "flat" } }`,
+			`version: 1
+scope: { mode: block, patterns: [] }
+serve: { stylesheets: ["notes/not-css.txt"] }
+collections: { ok: { path: "notes", layout: "flat" } }`,
+		}
+		for i, y := range badConfigs {
+			if _, err := Parse([]byte(y), t.TempDir()); err == nil {
+				t.Fatalf("bad config[%d] unexpectedly passed validation:\n%s", i, y)
+			}
+		}
+	})
 }
 
 func TestLongestPathCollectionOwnershipAndOverrides(t *testing.T) {

@@ -53,21 +53,24 @@ func TestGitMetaStagedAndActivity(t *testing.T) {
 		runGit(t, dir, "add", "notes/a.md")
 		runGit(t, dir, "commit", "-m", "initial")
 
-		// Stage a new file and modify an existing one, delete none.
+		// Stage a new ASCII file, a UTF-8 filename, and a root file.
 		if err := os.WriteFile(filepath.Join(dir, "notes", "b.md"), []byte("world\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "notes", "café.md"), []byte("utf8\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("readme\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		runGit(t, dir, "add", "notes/b.md", "README.md")
+		runGit(t, dir, "add", "notes/b.md", "notes/café.md", "README.md")
 
 		staged, err := StagedFiles(dir)
 		if err != nil {
 			t.Fatalf("StagedFiles: %v", err)
 		}
-		if !slices.Equal(staged, []string{"README.md", "notes/b.md"}) {
-			t.Fatalf("StagedFiles = %#v, want [README.md notes/b.md]", staged)
+		if !slices.Equal(staged, []string{"README.md", "notes/b.md", "notes/café.md"}) {
+			t.Fatalf("StagedFiles = %#v, want [README.md notes/b.md notes/café.md]", staged)
 		}
 
 		act, err := Activity(dir, 30)

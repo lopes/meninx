@@ -173,4 +173,59 @@ collections:
 			t.Fatalf("expected failure when bundle directory already exists")
 		}
 	})
+
+	t.Run("rejects symlinked template and symlinked target directory escaping vault root", func(t *testing.T) {
+		outside := t.TempDir()
+		outsideTpl := filepath.Join(outside, "leak.md")
+		if err := os.WriteFile(outsideTpl, []byte("OUTSIDE_SECRET"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		symRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(symRoot, "templates"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideTpl, filepath.Join(symRoot, "templates", "leak.md")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(symRoot, "notes")); err != nil {
+			t.Fatal(err)
+		}
+		symCfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**"] }
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    template: "templates/leak.md"
+`), symRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Create(symCfg, Options{Collection: "notes", Target: "test-note", DryRun: true, Now: now}); err == nil {
+			t.Fatalf("expected symlinked template escape to fail")
+		}
+
+		// Now use a valid local template, but collection dir itself is a symlink outside vault root.
+		writeTemplate(t, symRoot, "templates/ok.md", "---\ntitle: {{.Title}}\n---\n")
+		symCfg2, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**"] }
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    template: "templates/ok.md"
+`), symRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Create(symCfg2, Options{Collection: "notes", Target: "escape-write", DryRun: false, Now: now}); err == nil {
+			t.Fatalf("expected writing through symlinked collection dir outside root to fail")
+		}
+		if _, err := os.Stat(filepath.Join(outside, "escape-write.md")); !os.IsNotExist(err) {
+			t.Fatalf("file must not be created outside vault root")
+		}
+	})
 }

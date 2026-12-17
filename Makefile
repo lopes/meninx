@@ -28,4 +28,4 @@ cross:
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="$(LDFLAGS)" -o dist/$(BINARY)-darwin-arm64 $(CMD)
 
 clean:
-	rm -rf bin dist
+	rm -rf bin dist *.test

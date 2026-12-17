@@ -349,3 +349,36 @@ collections:
 		t.Fatalf("declared child collection career/checkpoints must not be flagged as stray subdir")
 	}
 }
+
+func TestVaultLoadConfinesSymlinksInsideRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	secretPath := filepath.Join(outside, "outside.md")
+	if err := os.WriteFile(secretPath, []byte("---\ntitle: Outside Secret\n---\nDO_NOT_READ\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeVaultFile(t, root, "notes/legit.md", "---\ntitle: Legit\n---\nOK.\n")
+	if err := os.Symlink(secretPath, filepath.Join(root, "notes", "escaped.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**"] }
+collections:
+  notes: { path: "notes", layout: "flat" }
+`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v.ByRelPath["notes/escaped.md"]; ok {
+		t.Fatalf("symlink escaping vault root must not be indexed")
+	}
+	if _, ok := v.ByRelPath["notes/legit.md"]; !ok {
+		t.Fatalf("legit document should still be indexed")
+	}
+}

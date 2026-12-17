@@ -2,13 +2,16 @@ package vault
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
@@ -72,14 +75,43 @@ type Vault struct {
 	ByRelPath    map[string]*Document
 	ByCollection map[string][]*Document
 	LayoutIssues []LayoutIssue
+
+	canonRoot string
+	tasks     []docTask
+}
+
+type docTask struct {
+	col         *config.CollectionConfig
+	absPath     string
+	relPath     string
+	relToCol    string
+	relSlug     string
+	slug        string
+	bundleDir   string
+	bundleFiles []BundleFile
+	confined    bool
 }
 
 // Load scans the vault read-only according to cfg and builds the in-memory Vault index.
 func Load(cfg *config.Config) (*Vault, error) {
+	absRoot, err := filepath.Abs(cfg.VaultRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve vault root: %w", err)
+	}
+	canonRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		canonRoot = absRoot
+	}
+	canonRoot, err = filepath.Abs(canonRoot)
+	if err != nil {
+		return nil, fmt.Errorf("canonicalize vault root: %w", err)
+	}
+
 	v := &Vault{
 		Config:       cfg,
 		ByRelPath:    make(map[string]*Document),
 		ByCollection: make(map[string][]*Document),
+		canonRoot:    canonRoot,
 	}
 
 	for _, colName := range cfg.CollectionOrder {
@@ -87,6 +119,10 @@ func Load(cfg *config.Config) (*Vault, error) {
 		if err := v.scanCollection(col); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := v.loadTasksConcurrently(); err != nil {
+		return nil, err
 	}
 
 	sort.Slice(v.Docs, func(i, j int) bool {
@@ -110,13 +146,91 @@ func Load(cfg *config.Config) (*Vault, error) {
 	return v, nil
 }
 
+func (v *Vault) loadTasksConcurrently() error {
+	n := len(v.tasks)
+	if n == 0 {
+		return nil
+	}
+
+	docs := make([]*Document, n)
+	errs := make([]error, n)
+
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > n {
+		workers = n
+	}
+
+	if workers == 1 || n < 8 {
+		for i, t := range v.tasks {
+			docs[i], errs[i] = v.loadDocument(t)
+		}
+	} else {
+		jobs := make(chan int, n)
+		for i := 0; i < n; i++ {
+			jobs <- i
+		}
+		close(jobs)
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					docs[idx], errs[idx] = v.loadDocument(v.tasks[idx])
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	v.tasks = nil
+	v.Docs = make([]*Document, 0, n)
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			return errs[i]
+		}
+		if docs[i] != nil {
+			v.addDoc(docs[i])
+		}
+	}
+	return nil
+}
+
+func (v *Vault) isConfined(absPath string) (string, bool) {
+	canon, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", false
+	}
+	canon, err = filepath.Abs(canon)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(v.canonRoot, canon)
+	if err != nil {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return canon, true
+}
+
+func (v *Vault) enqueueTask(t docTask) {
+	v.tasks = append(v.tasks, t)
+}
+
 func (v *Vault) scanCollection(col *config.CollectionConfig) error {
 	// Always verify required_files if configured.
 	for _, req := range col.RequiredFiles {
 		reqRel := joinRel(col.Path, req)
 		full := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(reqRel))
-		info, err := os.Stat(full)
-		if err != nil || info.IsDir() {
+		canon, ok := v.isConfined(full)
+		info, err := os.Stat(canon)
+		if !ok || err != nil || info.IsDir() {
 			v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
 				Collection: col.Name,
 				Path:       reqRel,
@@ -146,7 +260,17 @@ func (v *Vault) scanSingleFile(col *config.CollectionConfig) error {
 		return nil
 	}
 	full := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(relPath))
-	info, err := os.Stat(full)
+	canon, ok := v.isConfined(full)
+	if !ok {
+		v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
+			Collection: col.Name,
+			Path:       relPath,
+			Rule:       "layout",
+			Message:    fmt.Sprintf("single_file target %q does not exist or escapes vault root", relPath),
+		})
+		return nil
+	}
+	info, err := os.Stat(canon)
 	if err != nil || info.IsDir() {
 		v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
 			Collection: col.Name,
@@ -158,17 +282,25 @@ func (v *Vault) scanSingleFile(col *config.CollectionConfig) error {
 	}
 	base := path.Base(relPath)
 	slug := strings.TrimSuffix(base, path.Ext(base))
-	doc, err := v.loadDocument(col, full, relPath, base, slug, slug, "", nil, info)
-	if err != nil {
-		return err
-	}
-	v.addDoc(doc)
+	v.enqueueTask(docTask{
+		col:      col,
+		absPath:  canon,
+		relPath:  relPath,
+		relToCol: base,
+		relSlug:  slug,
+		slug:     slug,
+		confined: true,
+	})
 	return nil
 }
 
 func (v *Vault) scanFlat(col *config.CollectionConfig) error {
 	colRoot := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(col.Path))
-	entries, err := os.ReadDir(colRoot)
+	colCanon, ok := v.isConfined(colRoot)
+	if !ok {
+		return nil
+	}
+	entries, err := os.ReadDir(colCanon)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -222,23 +354,25 @@ func (v *Vault) scanFlat(col *config.CollectionConfig) error {
 			// Flat collections ignore non-.md files per RFC-001.
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
 		slug := strings.TrimSuffix(name, path.Ext(name))
-		full := filepath.Join(colRoot, name)
-		doc, err := v.loadDocument(col, full, relPath, name, slug, slug, "", nil, info)
-		if err != nil {
-			return err
-		}
-		v.addDoc(doc)
+		v.enqueueTask(docTask{
+			col:      col,
+			absPath:  filepath.Join(colCanon, name),
+			relPath:  relPath,
+			relToCol: name,
+			relSlug:  slug,
+			slug:     slug,
+			confined: entry.Type().IsRegular(),
+		})
 	}
 	return nil
 }
 
 func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 	colRoot := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(col.Path))
+	if _, ok := v.isConfined(colRoot); !ok {
+		return nil
+	}
 	entries, err := os.ReadDir(colRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -293,12 +427,14 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 		}
 
 		bundleAbs := filepath.Join(colRoot, name)
+		if _, ok := v.isConfined(bundleAbs); !ok {
+			continue
+		}
 		subEntries, err := os.ReadDir(bundleAbs)
 		if err != nil {
 			return err
 		}
 
-		var indexInfo fs.FileInfo
 		var indexFull string
 		var indexRel string
 		var bundleFiles []BundleFile
@@ -307,7 +443,6 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 			subName := sub.Name()
 			subRel := relPath + "/" + subName
 			if sub.IsDir() {
-				// Walk nested directory inside bundle for companion assets / forbidden files.
 				if err := filepath.WalkDir(filepath.Join(bundleAbs, subName), func(p string, d fs.DirEntry, walkErr error) error {
 					if walkErr != nil {
 						return walkErr
@@ -375,11 +510,6 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 				continue
 			}
 			if subName == indexFile {
-				fi, err := sub.Info()
-				if err != nil {
-					return err
-				}
-				indexInfo = fi
 				indexFull = filepath.Join(bundleAbs, subName)
 				indexRel = subRel
 				continue
@@ -408,7 +538,7 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 			})
 		}
 
-		if indexInfo == nil {
+		if indexFull == "" {
 			v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
 				Collection: col.Name,
 				Path:       relPath,
@@ -421,18 +551,25 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 		sort.Slice(bundleFiles, func(i, j int) bool {
 			return bundleFiles[i].RelPath < bundleFiles[j].RelPath
 		})
-		relToCol := name + "/" + indexFile
-		doc, err := v.loadDocument(col, indexFull, indexRel, relToCol, name, name, relPath, bundleFiles, indexInfo)
-		if err != nil {
-			return err
-		}
-		v.addDoc(doc)
+		v.enqueueTask(docTask{
+			col:         col,
+			absPath:     indexFull,
+			relPath:     indexRel,
+			relToCol:    name + "/" + indexFile,
+			relSlug:     name,
+			slug:        name,
+			bundleDir:   relPath,
+			bundleFiles: bundleFiles,
+		})
 	}
 	return nil
 }
 
 func (v *Vault) scanTree(col *config.CollectionConfig) error {
 	colRoot := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(col.Path))
+	if _, ok := v.isConfined(colRoot); !ok {
+		return nil
+	}
 	if _, err := os.Stat(colRoot); err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -509,50 +646,79 @@ func (v *Vault) scanTree(col *config.CollectionConfig) error {
 			}
 		}
 
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
 		slug := strings.TrimSuffix(d.Name(), path.Ext(d.Name()))
 		relSlug := strings.TrimSuffix(relToCol, path.Ext(relToCol))
-		doc, err := v.loadDocument(col, p, relPath, relToCol, relSlug, slug, "", nil, info)
-		if err != nil {
-			return err
-		}
-		v.addDoc(doc)
+		v.enqueueTask(docTask{
+			col:      col,
+			absPath:  p,
+			relPath:  relPath,
+			relToCol: relToCol,
+			relSlug:  relSlug,
+			slug:     slug,
+		})
 		return nil
 	})
 }
 
-func (v *Vault) loadDocument(
-	col *config.CollectionConfig,
-	absPath string,
-	relPath string,
-	relToCol string,
-	relSlug string,
-	slug string,
-	bundleDir string,
-	bundleFiles []BundleFile,
-	info fs.FileInfo,
-) (*Document, error) {
-	raw, err := os.ReadFile(absPath)
+func readFileWithStat(absPath string) ([]byte, fs.FileInfo, error) {
+	f, err := os.Open(absPath)
 	if err != nil {
-		return nil, fmt.Errorf("read document %q: %w", relPath, err)
+		return nil, nil, err
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	size := info.Size()
+	if size <= 0 {
+		data, err := io.ReadAll(f)
+		return data, info, err
+	}
+	buf := make([]byte, size+1)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return nil, info, err
+	}
+	if n == len(buf) {
+		rest, err := io.ReadAll(f)
+		if err != nil {
+			return nil, info, err
+		}
+		buf = append(buf, rest...)
+		return buf, info, nil
+	}
+	return buf[:n], info, nil
+}
+
+func (v *Vault) loadDocument(t docTask) (*Document, error) {
+	openPath := t.absPath
+	if !t.confined {
+		canon, ok := v.isConfined(t.absPath)
+		if !ok {
+			return nil, nil
+		}
+		openPath = canon
+	}
+	raw, info, err := readFileWithStat(openPath)
+	if err != nil {
+		return nil, fmt.Errorf("read document %q: %w", t.relPath, err)
 	}
 
-	effRules := col.EffectiveRules(relToCol)
+	effRules := t.col.EffectiveRules(t.relToCol)
 	fm, body, bodyLineOffset, fmErr := ParseFrontmatter(raw)
 
 	astInfo := ExtractMarkdownAST(body, bodyLineOffset, effRules.Markers.Track, v.Config.Tags.InlineHashtags)
 
 	doc := &Document{
-		Collection:      col.Name,
-		RelPath:         relPath,
-		RelToCollection: relToCol,
-		RelSlug:         relSlug,
-		Slug:            slug,
-		BundleDir:       bundleDir,
-		BundleFiles:     bundleFiles,
+		Collection:      t.col.Name,
+		RelPath:         t.relPath,
+		RelToCollection: t.relToCol,
+		RelSlug:         t.relSlug,
+		Slug:            t.slug,
+		BundleDir:       t.bundleDir,
+		BundleFiles:     t.bundleFiles,
 		ModTime:         info.ModTime(),
 		Size:            info.Size(),
 		RawContent:      raw,
@@ -566,11 +732,11 @@ func (v *Vault) loadDocument(
 		Markers:         astInfo.Markers,
 		WordCount:       CountProseWords(body, effRules.WordCount.ExcludeSections),
 		EffectiveRules:  effRules,
-		MatchesOverride: col.MatchesAnyOverride(relToCol),
+		MatchesOverride: t.col.MatchesAnyOverride(t.relToCol),
 	}
 
-	if col.CountListSection != "" {
-		doc.ListSectionCount = astInfo.SectionListItems[strings.TrimSpace(col.CountListSection)]
+	if t.col.CountListSection != "" {
+		doc.ListSectionCount = astInfo.SectionListItems[strings.TrimSpace(t.col.CountListSection)]
 	}
 
 	// Title: frontmatter title > first H1 > slug.
@@ -584,7 +750,7 @@ func (v *Vault) loadDocument(
 			}
 		}
 		if doc.Title == "" {
-			doc.Title = slug
+			doc.Title = t.slug
 		}
 	}
 	if desc, ok := CoerceScalar(fm["description"]); ok {
@@ -639,9 +805,9 @@ func (v *Vault) loadDocument(
 	if effRules.Entries.Enabled() {
 		period, _ := CoerceScalar(fm["period"])
 		if period == "" {
-			period = slug
+			period = t.slug
 		}
-		doc.Entries, doc.EntryIssues = ParseEntries(body, period, col.Name, relPath, effRules.Entries, effRules.Markers.Track)
+		doc.Entries, doc.EntryIssues = ParseEntries(body, period, t.col.Name, t.relPath, effRules.Entries, effRules.Markers.Track)
 	}
 
 	return doc, nil

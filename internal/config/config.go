@@ -489,7 +489,17 @@ func (c *Config) finalizeAndValidate() error {
 	if c.Serve.Stylesheets != nil {
 		cleaned := make([]string, 0, len(*c.Serve.Stylesheets))
 		for _, s := range *c.Serve.Stylesheets {
-			cleaned = append(cleaned, normalizeVaultPath(s))
+			norm, err := validateVaultRelPath("serve.stylesheets", s, false)
+			if err != nil {
+				return err
+			}
+			if norm == ".git" || strings.HasPrefix(norm, ".git/") {
+				return fmt.Errorf("serve.stylesheets path %q cannot reference .git", s)
+			}
+			if !strings.EqualFold(path.Ext(norm), ".css") {
+				return fmt.Errorf("serve.stylesheets path %q must have .css extension", s)
+			}
+			cleaned = append(cleaned, norm)
 		}
 		c.Serve.Stylesheets = &cleaned
 	}
@@ -531,7 +541,11 @@ func (c *Config) finalizeAndValidate() error {
 		if col.Path == "" {
 			col.Path = "."
 		}
-		col.Path = normalizeVaultPath(col.Path)
+		normColPath, err := validateVaultRelPath(fmt.Sprintf("collection %q path", name), col.Path, true)
+		if err != nil {
+			return err
+		}
+		col.Path = normColPath
 		if col.Layout == "" {
 			col.Layout = LayoutTree
 		}
@@ -540,11 +554,27 @@ func (c *Config) finalizeAndValidate() error {
 		default:
 			return fmt.Errorf("collection %q has invalid layout %q", name, col.Layout)
 		}
-		if col.Layout == LayoutBundle && col.IndexFile == "" {
-			col.IndexFile = DefaultIndexFile
+		if col.Layout == LayoutBundle {
+			if col.IndexFile == "" {
+				col.IndexFile = DefaultIndexFile
+			}
+			if col.IndexFile == "." || col.IndexFile == ".." || strings.ContainsAny(col.IndexFile, `/\`) || path.Base(col.IndexFile) != col.IndexFile {
+				return fmt.Errorf("collection %q invalid index_file %q: must be a single filename", name, col.IndexFile)
+			}
+		}
+		for i, req := range col.RequiredFiles {
+			normReq, err := validateVaultRelPath(fmt.Sprintf("collection %q required_files[%d]", name, i), req, false)
+			if err != nil {
+				return err
+			}
+			col.RequiredFiles[i] = normReq
 		}
 		if col.Template != "" {
-			col.Template = normalizeVaultPath(col.Template)
+			normTpl, err := validateVaultRelPath(fmt.Sprintf("collection %q template", name), col.Template, false)
+			if err != nil {
+				return err
+			}
+			col.Template = normTpl
 		}
 		if col.URLPrefix != "" {
 			if !strings.HasPrefix(col.URLPrefix, "/") {
@@ -580,7 +610,11 @@ func (c *Config) finalizeAndValidate() error {
 				return fmt.Errorf("collection %q override[%d] invalid match glob %q: %w", name, i, ov.Match, err)
 			}
 			if ov.Template != "" {
-				ov.Template = normalizeVaultPath(ov.Template)
+				normTpl, err := validateVaultRelPath(fmt.Sprintf("collection %q override[%d] template", name, i), ov.Template, false)
+				if err != nil {
+					return err
+				}
+				ov.Template = normTpl
 			}
 			if err := validateRules(fmt.Sprintf("%s.override[%d]", name, i), ov.Rules); err != nil {
 				return err
@@ -804,14 +838,25 @@ func (col *CollectionConfig) EffectiveTemplate(relToCollection string) string {
 	return col.Template
 }
 
-// EffectiveRules returns a deep-merged RulesConfig combining base rules and matching overrides.
+// EffectiveRules returns a RulesConfig combining base rules and matching overrides.
 func (col *CollectionConfig) EffectiveRules(relToCollection string) RulesConfig {
-	merged := cloneRules(col.Rules)
+	if len(col.Overrides) == 0 {
+		return col.Rules
+	}
 	rel := normalizeVaultPath(relToCollection)
+	matchedAny := false
+	var merged RulesConfig
 	for _, ov := range col.Overrides {
 		if ok, err := doublestar.Match(ov.Match, rel); err == nil && ok {
+			if !matchedAny {
+				merged = cloneRules(col.Rules)
+				matchedAny = true
+			}
 			merged = mergeRules(merged, ov.Rules)
 		}
+	}
+	if !matchedAny {
+		return col.Rules
 	}
 	return merged
 }
@@ -1056,4 +1101,28 @@ func normalizeVaultPath(p string) string {
 		return "."
 	}
 	return strings.TrimPrefix(p, "/")
+}
+
+func validateVaultRelPath(ctx, raw string, allowDot bool) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("%s: path cannot be empty", ctx)
+	}
+	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
+		return "", fmt.Errorf("%s: path %q must be vault-relative", ctx, raw)
+	}
+	slashed := filepath.ToSlash(trimmed)
+	for _, seg := range strings.Split(slashed, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("%s: path %q must not contain parent traversal (..)", ctx, raw)
+		}
+	}
+	cleaned := path.Clean(slashed)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("%s: path %q escapes vault root", ctx, raw)
+	}
+	if cleaned == "." && !allowDot {
+		return "", fmt.Errorf("%s: path %q must point to a file or subdirectory", ctx, raw)
+	}
+	return cleaned, nil
 }

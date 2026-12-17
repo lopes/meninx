@@ -3,6 +3,7 @@ package render
 import (
 	"bytes"
 	"strings"
+	"sync"
 
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
 	"github.com/yuin/goldmark"
@@ -37,9 +38,20 @@ type Result struct {
 }
 
 var (
-	safeMD   = newGoldmark(false)
-	unsafeMD = newGoldmark(true)
+	safeOnce   sync.Once
+	safeMD     goldmark.Markdown
+	unsafeOnce sync.Once
+	unsafeMD   goldmark.Markdown
 )
+
+func getMarkdown(allowUnsafe bool) goldmark.Markdown {
+	if allowUnsafe {
+		unsafeOnce.Do(func() { unsafeMD = newGoldmark(true) })
+		return unsafeMD
+	}
+	safeOnce.Do(func() { safeMD = newGoldmark(false) })
+	return safeMD
+}
 
 func newGoldmark(allowUnsafe bool) goldmark.Markdown {
 	opts := []goldmark.Option{
@@ -68,10 +80,7 @@ func newGoldmark(allowUnsafe bool) goldmark.Markdown {
 
 // Render converts Markdown body into semantic HTML plus a scroll-spy TOC.
 func Render(body string, opts Options) (Result, error) {
-	md := safeMD
-	if opts.AllowUnsafeHTML {
-		md = unsafeMD
-	}
+	md := getMarkdown(opts.AllowUnsafeHTML)
 
 	src := []byte(body)
 	doc := md.Parser().Parse(text.NewReader(src))
