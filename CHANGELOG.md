@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to **meninx** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- **Visual Identity & Documentation (`assets/`, `README.md`):**
+  - Added minimalist geometric monochrome logo (`assets/meninx-logo.svg`) and dark-card offline architecture diagram (`assets/architecture-overview.svg`).
+  - Upgraded `README.md` with hero branding, badge strip, etymology and philosophy, concrete CLI sample output, explicit non-goals, and governance links.
+- **Mechanical Guardrails (`arch_test.go`, `hygiene_test.go`, `cmd/meninx/adversarial_test.go`):**
+  - Added AST-based dependency-budget and inward layer-boundary tests enforcing the 6-module budget in `go.mod` and package isolation across `internal/*` and `cmd/meninx`.
+  - Added repository hygiene and Markdown link integrity tests scanning `git ls-files -z` for generic workstation path and local file-URI leaks and validating all relative links in `README.md` and `docs/`.
+  - Added table-driven adversarial tests covering hostile YAML, invalid UTF-8, symlink escapes, broken paths, typed domain errors, and `--json` CLI error envelopes.
+- **Typed Domain Errors & CLI `--json` Error Envelope (`internal/{config,vault,scaffold}`, `cmd/meninx`):**
+  - Added exported typed errors and sentinels (`config.Error`, `vault.Error`, `scaffold.Error`) with explicit UTF-8 and YAML mapping validation.
+  - Added deterministic JSON error output (`{"ok": false, "command": "...", "error": "..."}`) on `stdout` across all `--json` / `--format json` failure paths, leading `--json` support, and clean exit `0` for subcommand `--help`.
+- **Developer Hooks & Reusable Security CI (`.githooks/pre-commit`, `.github/workflows/security.yml`):**
+  - Added executable offline pre-commit hook (`gofmt`, `go mod tidy -diff`, `go vet`, `go test -race`).
+  - Added reusable security workflow calling `lopes/.github/.github/workflows/security.yml@main` (`gitleaks`, `opengrep`, `zizmor`, `trivy`).
+
+### Changed
+
+- **CI, Dependabot & Release Alignment (`.github/`):**
+  - Removed the duplicated `gitleaks` job from `ci.yml` while keeping `govulncheck` and SHA-pinned GitHub Actions.
+  - Added a 7-day supply-chain cooldown (`cooldown.default-days: 7`) and Scoped Commit prefixes (`deps` / `ci`) in `.github/dependabot.yml`.
+  - Stripped the leading `v` prefix from release archive filenames in `.github/workflows/release.yml` (`meninx_<VERSION>_<os>_<arch>.tar.gz`).
+- **Governance (`AGENTS.md`, `CONTRIBUTING.md`, `LICENSE`):**
+  - Added package **Allowed Imports**, **Golden Rules**, and **"How to Add X"** checklists to `AGENTS.md`, documented `.githooks/pre-commit` in `CONTRIBUTING.md`, populated copyright notice in `LICENSE`, and cleaned external RFC references in `docs/rfc-001-meninx.md`.
+
+### Fixed
+
+- **Symlink & Scope Confinement (`internal/{config,vault,scaffold}`):**
+  - Blocked `.git/**` paths across config validation, vault scanning, and scaffolding, re-checked `scope` rules on canonicalized symlink targets (documents and bundle companion assets), and safely skipped `.md` symlinks resolving to directories.
+
+## [0.1.0] - 2026-12-17
+
+### Added
+
+- **Core Configuration, Vault & Rules (`internal/{config,vault,graph,rules,render,search,scaffold,gitmeta}`):**
+  - 5-tier first-match configuration precedence (`--config` > `$MENINX_CONFIG` > repo-local > XDG > zero-config defaults), `allow`/`block` scope filtering, and longest-path collection ownership with per-file overrides.
+  - Goldmark AST extraction for links, headings, markers, dated entries, frontmatter, and bundle companion assets with `filepath.EvalSymlinks` confinement.
+  - Closed declarative rule engine, cross-collection graph with backlinks/orphans/clusters, field-weighted BM25 + `--regex` search, and `O_CREATE|O_EXCL` template scaffolding.
+- **Unified Offline CLI (`cmd/meninx`):**
+  - Implemented `check` (including `--staged` Git pre-commit mode with UTF-8 filename handling), `list`, `stats`, `search`, `graph`, `new`, `serve`, and `version`.
+- **Ephemeral Offline HTML Workspace (`internal/server`, `web/`):**
+  - Loopback `127.0.0.1` server (`GET`/`HEAD` + SSE only), strict offline CSP, vendored `//go:embed` frontend assets (Mermaid, KaTeX, Chroma CSS classes), zero-collision tri-state `serve.stylesheets` contract, and `fsnotify` live-reload.
+- **CI, Release & Governance (`.github/`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`):**
+  - Multi-OS CI (`ubuntu-latest`, `macos-latest`), static `CGO_ENABLED=0` cross-platform release workflow, Dependabot, issue/PR templates, and `docs/rfc-001-meninx.md`.

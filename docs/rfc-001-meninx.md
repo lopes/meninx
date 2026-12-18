@@ -1,6 +1,6 @@
 # RFC-001: Meninx — Standalone Go Note-Management Binary
 
-- **Status:** Final Draft (Ready for Phase 0 — Aligned with [RFC-002](rfc-002-cortex-restructure.md))
+- **Status:** Final Draft (Ready for Phase 0 — Aligned with RFC-002)
 - **Project Name:** `meninx` *(singular of meninges — the protective structural layer surrounding the cortex)*
 - **Author:** Joe Lopes
 - **Date:** 2026-12-17 *(revised from 2026-11-30)*
@@ -56,7 +56,7 @@ flowchart LR
 The architecture enforces a hard boundary between **tool code** and **vault data + config**:
 
 - **Tool Codebase (`~/Projects/meninx`):** Standalone Go module (`meninx`) compiled to `~/.local/bin/meninx` (`GOBIN`). Generic enough to manage any Markdown vault via a single YAML configuration file (or zero-config fallback). Once bootstrapped, this RFC moves into `~/Projects/meninx/docs/` alongside a generic public `README.md`.
-- **Data Vault (`~/Documents/cortex`):** 100% code-free repository holding visible content collections (`inbox.md`, `journal/`, `notes/`, `posts/`, `career/`) and hidden per-tool configuration under `.config/` (`.config/meninx/`, `.config/hugo/`, `.config/cloudflare/`). See [RFC-002](rfc-002-cortex-restructure.md) for the full vault topology, Vigil cleanup, and site/edge ops migration.
+- **Data Vault (`~/Documents/cortex`):** 100% code-free repository holding visible content collections (`inbox.md`, `journal/`, `notes/`, `posts/`, `career/`) and hidden per-tool configuration under `.config/` (`.config/meninx/`, `.config/hugo/`, `.config/cloudflare/`). See RFC-002 for the full vault topology, Vigil cleanup, and site/edge ops migration.
 
 ---
 
@@ -333,7 +333,7 @@ The rule engine provides a **closed, typed catalog** of built-in validators. No 
 | **`orphans`** | Zero-inbound and zero-outbound detection across the resolved cross-collection graph. **Defaults to `warn: false`** unless explicitly set `true` on a collection; supports `exempt_tags` globs (e.g., `random:*`). |
 | **`markers`** | Regex tracking for open work markers (e.g., `[VERIFY: ...]`, `[NOTE]`, `[TODO]`) across document bodies (excluding code blocks), surfaced in `stats`, `list`, `--entries --json`, and the HTML Explorer. |
 
-**Explicitly excluded from the rule engine:** Static site builds, Hugo build-output isolation checks, `.config/hugo/static/images/*` checks, `.config/cloudflare/cloudflare.json` checks, image pixel decoding/resizing, and Cloudflare API reconciliation. Those stay in the site build and external edge pipelines ([RFC-002](rfc-002-cortex-restructure.md)).
+**Explicitly excluded from the rule engine:** Static site builds, Hugo build-output isolation checks, `.config/hugo/static/images/*` checks, `.config/cloudflare/cloudflare.json` checks, image pixel decoding/resizing, and Cloudflare API reconciliation. Those stay in the site build and external edge pipelines (RFC-002).
 
 ---
 
@@ -382,7 +382,7 @@ When `--entries` is passed on a collection configured with `entries` (such as `j
   "file": "journal/2026-12.md",
   "date": "2026-12-16",
   "title": "Podman nftables bridge check",
-  "tags": ["hardening:containers", "lantana"],
+  "tags": ["hardening:containers", "lab-node"],
   "markers": ["[NOTE]"],
   "links": ["/notes/ebpf-enables-kernel-monitoring-without-modules.md"],
   "body": "Verified UID-scoped OUTPUT drop..."
@@ -522,7 +522,7 @@ meninx/
 - Build embedded semantic web UI (`web/`) with light modern default theme + full replacement via `serve.stylesheets` (tested both zero-config and directly against `.config/hugo/themes/vigil/static/styles/vigil.css`), `fsnotify` SSE reload, Explorer + hierarchical Tag Navigator + Journal timeline, `Cmd+K` BM25/regex search, Reader (TOC, Chroma classes, Mermaid, KaTeX, backlinks), and Charts/Graph view.
 - Verify identically on macOS native browser and remote Linux workstation over SSH port forwarding (`-L 1313:127.0.0.1:1313`).
 
-### Phase 3 — Release & `cortex` Commit ([RFC-002](rfc-002-cortex-restructure.md))
+### Phase 3 — Release & `cortex` Commit (RFC-002)
 - Install `~/.local/bin/meninx` (`go install`) and tag a pinned GitHub release for CI workflows (`ci.yml`, `cd.yml`).
 - Relocate Cloudflare `edge.py` outside `cortex` per RFC-002 §4, verify `drift.yml`, and commit the restructured `cortex` vault.
 - Copy this RFC into `~/Projects/meninx/docs/rfc-001-meninx.md` and publish a generic `README.md` (plain-folder, Zettelkasten, Hugo-blog, and ADR/docs examples).
@@ -531,7 +531,7 @@ meninx/
 
 ## 11. Resolved Decisions
 
-1. **Remaining Site & Cloudflare Ops (`edge.py` & Hugo `build`):** Resolved in [RFC-002](rfc-002-cortex-restructure.md). `cortex` becomes 100% code-free: `meninx`'s generic `assets` rule absorbs `posts/` `.webp` validation, Hugo build + shell isolation/static-image/JSON checks run in CI, and `edge.py` moves outside `cortex` (external tool / reusable CI workflow reading `.config/cloudflare/cloudflare.json`).
+1. **Remaining Site & Cloudflare Ops (`edge.py` & Hugo `build`):** Resolved in RFC-002. `cortex` becomes 100% code-free: `meninx`'s generic `assets` rule absorbs `posts/` `.webp` validation, Hugo build + shell isolation/static-image/JSON checks run in CI, and `edge.py` moves outside `cortex` (external tool / reusable CI workflow reading `.config/cloudflare/cloudflare.json`).
 2. **HTML Styling Contract:** Resolved in Section 7. Ships a light, clean, modern default theme when `serve.stylesheets` is omitted; configuring `serve.stylesheets` disables the default theme completely and loads 0..N vault CSS files in order (`[]` for bare HTML, or Vigil CSS directly with zero duplication).
 3. **Config Precedence, Scope & Reusability:** Resolved in Sections 4–6. Strict 5-tier first-match precedence (`--config` > `$MENINX_CONFIG` > repo `.config/meninx/config.yaml` / `.meninx.yaml` > `$XDG_CONFIG_HOME/meninx/config.yaml` > zero-config defaults); mutually exclusive `scope` (`mode: allow | block` + `patterns`); YAML-only frontmatter; permissive AST link parsing with opt-in strict lint rules; longest-path child collections + `overrides` + `strict_overrides`; Go `time.Format` `default_slug` and target-derived `text/template` variables.
 4. **Search Ranking Model (v1):** Resolved in Section 8 (zero-dependency in-memory field-weighted BM25 + `--regex` flag).
