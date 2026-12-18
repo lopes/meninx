@@ -1,16 +1,17 @@
 {{define "layout"}}<!DOCTYPE html>
-<html lang="en">
+<html lang="en"{{if .BareMode}} class="meninx-bare"{{end}}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}} — meninx</title>
+  <script src="/static/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/shell.css">
   {{- if .UseDefaultTheme}}
   <link rel="stylesheet" href="/static/default.css">
   {{- end}}
   {{- range .UserStylesheets}}
   <link rel="stylesheet" href="{{.}}">
   {{- end}}
-  <link rel="stylesheet" href="/static/shell.css">
   {{- if .IncludeKaTeX}}
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   {{- end}}

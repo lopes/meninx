@@ -13,9 +13,13 @@
   var wordsChartEl = document.getElementById('meninx-chart-words');
   var activityChartEl = document.getElementById('meninx-chart-activity');
 
-  var palette = [
+  var lightPalette = [
     '#0f62fe', '#198038', '#8a3ffc', '#da1e28', '#d97706',
     '#0072c3', '#009d9a', '#ee5396', '#6929c4', '#1192e8'
+  ];
+  var darkPalette = [
+    '#60a5fa', '#4ade80', '#c084fc', '#f87171', '#fbbf24',
+    '#38bdf8', '#2dd4bf', '#f472b6', '#a78bfa', '#7dd3fc'
   ];
 
   var rawGraph = null;
@@ -25,10 +29,9 @@
   var dragging = null;
   var animFrame = null;
 
-  function colorForKey(key, map) {
-    if (!map[key]) {
-      var keys = Object.keys(map);
-      map[key] = palette[keys.length % palette.length];
+  function colorIndexForKey(key, map) {
+    if (map[key] === undefined) {
+      map[key] = Object.keys(map).length % lightPalette.length;
     }
     return map[key];
   }
@@ -73,7 +76,7 @@
         domain: n.domain || '',
         degree: n.degree,
         r: Math.min(18, 4.5 + Math.sqrt(n.degree + 1) * 2.4),
-        color: colorForKey(key, colorMap),
+        colorIdx: colorIndexForKey(key, colorMap),
         x: width / 2 + Math.cos(angle) * rad,
         y: height / 2 + Math.sin(angle) * rad,
         vx: 0,
@@ -149,10 +152,11 @@
         ctx.stroke();
       });
 
+      var activePalette = dark ? darkPalette : lightPalette;
       simNodes.forEach(function (n) {
         ctx.beginPath();
         ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-        ctx.fillStyle = n.color;
+        ctx.fillStyle = activePalette[n.colorIdx];
         ctx.fill();
         if (n === hovered) {
           ctx.lineWidth = 2;

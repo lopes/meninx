@@ -190,7 +190,7 @@ No inline tags here.
 ## 2026-12-16
 Body without title.
 `
-		entries, issues := ParseEntries(body, "2026-12", "journal", "journal/2026-12.md", rules, []string{`\[(NOTE|TODO|VERIFY)(?::[^\]]*)?\]`})
+		entries, issues := ParseEntries(body, 5, "2026-12", "journal", "journal/2026-12.md", rules, []string{`\[(NOTE|TODO|VERIFY)(?::[^\]]*)?\]`})
 		if len(issues) != 0 {
 			t.Fatalf("expected 0 entry issues, got %+v", issues)
 		}
@@ -230,7 +230,12 @@ Wrong month for 2026-12.
 ## Random Non-Entry Heading
 Should fail subheadings_min_level: 3.
 `
-		_, issues := ParseEntries(body, "2026-12", "journal", "journal/2026-12.md", rules, nil)
+		_, issues := ParseEntries(body, 5, "2026-12", "journal", "journal/2026-12.md", rules, nil)
+		for _, iss := range issues {
+			if iss.Line < 5 {
+				t.Fatalf("expected file-relative line >= 5 with bodyLineOffset=5, got %+v", iss)
+			}
+		}
 		if len(issues) < 4 {
 			t.Fatalf("expected >= 4 entry issues (order, calendar date, period, non-entry H2), got %+v", issues)
 		}

@@ -292,6 +292,17 @@ func TestServerStylingTriStateContract(t *testing.T) {
 		if !strings.Contains(body, `href="/assets/css/0.css"`) || !strings.Contains(body, `href="/static/shell.css"`) {
 			t.Fatalf("expected user CSS + scoped shell.css; got:\n%s", body)
 		}
+		if strings.Index(body, `href="/static/shell.css"`) > strings.Index(body, `href="/assets/css/0.css"`) {
+			t.Fatalf("expected shell.css to load before user stylesheets for clean overrides")
+		}
+		if !strings.Contains(body, `<script src="/static/theme-init.js"></script>`) {
+			t.Fatalf("expected synchronous theme-init.js in <head> to prevent dark-mode FOUC")
+		}
+		initRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(initRec, newLocalRequest(http.MethodGet, "/static/theme-init.js"))
+		if initRec.Code != http.StatusOK || !strings.Contains(initRec.Body.String(), "data-theme") {
+			t.Fatalf("failed serving theme-init.js: code=%d", initRec.Code)
+		}
 		cssRec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(cssRec, newLocalRequest(http.MethodGet, "/assets/css/0.css"))
 		if cssRec.Code != http.StatusOK || !strings.Contains(cssRec.Body.String(), "SYNTHETIC_USER_CSS") {
@@ -310,6 +321,9 @@ func TestServerStylingTriStateContract(t *testing.T) {
 		body := rec.Body.String()
 		if strings.Contains(body, `/static/default.css`) || strings.Contains(body, `/assets/css/`) {
 			t.Fatalf("bare HTML mode must omit both default.css and user CSS:\n%s", body)
+		}
+		if !strings.Contains(body, `class="meninx-bare"`) {
+			t.Fatalf("bare HTML mode must tag <html> with meninx-bare class:\n%s", body)
 		}
 	})
 }
@@ -335,6 +349,35 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		got, err := srv.ResolveTargetURL(target)
 		if err != nil || got != want {
 			t.Fatalf("ResolveTargetURL(%q) = (%q, %v), want (%q, nil)", target, got, err, want)
+		}
+	}
+
+	// Explorer stats strip renders clickable links for triage and navigation.
+	expRec := httptest.NewRecorder()
+	h.ServeHTTP(expRec, newLocalRequest(http.MethodGet, "/"))
+	if expRec.Code != http.StatusOK {
+		t.Fatalf("GET / returned %d", expRec.Code)
+	}
+	expHTML := expRec.Body.String()
+	for _, want := range []string{
+		`class="meninx-stat-item"`,
+		`href="/?filter=draft"`,
+		`href="/?filter=orphan"`,
+		`href="/charts"`,
+		`href="/?filter=errors"`,
+		`href="/?filter=warnings"`,
+		`href="/?filter=markers"`,
+		`href="/doc/inbox/inbox"`,
+	} {
+		if !strings.Contains(expHTML, want) {
+			t.Fatalf("explorer stats strip missing link %q", want)
+		}
+	}
+	for _, q := range []string{"/?filter=errors", "/?filter=warnings", "/?filter=violations", "/?filter=queue"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, q))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d", q, rec.Code)
 		}
 	}
 

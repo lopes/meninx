@@ -3,21 +3,64 @@
 
   // 1. Theme toggle (synced with html[data-theme="dark"] / "light" and prefers-color-scheme).
   var htmlEl = document.documentElement;
-  var savedTheme = localStorage.getItem('meninx-theme');
+  var savedTheme = null;
+  try { savedTheme = localStorage.getItem('meninx-theme'); } catch (_) {}
   if (savedTheme === 'dark' || savedTheme === 'light') {
     htmlEl.setAttribute('data-theme', savedTheme);
-  } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-    htmlEl.setAttribute('data-theme', 'dark');
+  } else if (!htmlEl.getAttribute('data-theme')) {
+    var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    htmlEl.setAttribute('data-theme', prefersDark ? 'dark' : 'light');
+  }
+
+  // Fallback for BYO stylesheets that set background-color on <html> instead of <body>.
+  function syncSurfaceFallback() {
+    htmlEl.style.removeProperty('--mx-bg');
+    var rootStyle = window.getComputedStyle(htmlEl);
+    if (rootStyle.getPropertyValue('--mx-bg').trim()) return;
+    var bodyBg = window.getComputedStyle(document.body).backgroundColor;
+    if (!bodyBg || bodyBg === 'transparent' || bodyBg === 'rgba(0, 0, 0, 0)') {
+      var htmlBg = rootStyle.backgroundColor;
+      if (htmlBg && htmlBg !== 'transparent' && htmlBg !== 'rgba(0, 0, 0, 0)') {
+        htmlEl.style.setProperty('--mx-bg', htmlBg);
+      }
+    }
   }
 
   var themeBtn = document.getElementById('meninx-theme-toggle');
+  function syncThemeBtn() {
+    if (!themeBtn) return;
+    var isDark = htmlEl.getAttribute('data-theme') === 'dark';
+    themeBtn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+    themeBtn.textContent = isDark ? 'Theme: Dark' : 'Theme: Light';
+  }
+  syncThemeBtn();
+  syncSurfaceFallback();
+
   if (themeBtn) {
     themeBtn.addEventListener('click', function () {
       var next = htmlEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       htmlEl.setAttribute('data-theme', next);
-      localStorage.setItem('meninx-theme', next);
+      try { localStorage.setItem('meninx-theme', next); } catch (_) {}
+      syncThemeBtn();
+      syncSurfaceFallback();
       renderMermaidDiagrams();
     });
+  }
+
+  if (window.matchMedia) {
+    var darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+    var onOSThemeChange = function (e) {
+      var stored = null;
+      try { stored = localStorage.getItem('meninx-theme'); } catch (_) {}
+      if (stored === 'dark' || stored === 'light') return;
+      htmlEl.setAttribute('data-theme', e.matches ? 'dark' : 'light');
+      syncThemeBtn();
+      syncSurfaceFallback();
+      renderMermaidDiagrams();
+    };
+    if (typeof darkMedia.addEventListener === 'function') {
+      darkMedia.addEventListener('change', onOSThemeChange);
+    }
   }
 
   // 2. Auto-follow toggle (persisted in localStorage).
@@ -240,9 +283,19 @@
         el.textContent = el.dataset.rawSource;
       }
     });
-    var theme = htmlEl.getAttribute('data-theme') === 'dark' ? 'dark' : 'default';
+    var isDark = htmlEl.getAttribute('data-theme') === 'dark';
+    var rootStyle = window.getComputedStyle(htmlEl);
+    var mermaidFont = rootStyle.getPropertyValue('--mermaid-font-family').trim();
+    var cfg = {
+      startOnLoad: false,
+      theme: isDark ? 'dark' : (mermaidFont ? 'neutral' : 'default'),
+      securityLevel: 'strict'
+    };
+    if (mermaidFont) {
+      cfg.themeVariables = { fontFamily: mermaidFont };
+    }
     try {
-      window.mermaid.initialize({ startOnLoad: false, theme: theme, securityLevel: 'strict' });
+      window.mermaid.initialize(cfg);
       window.mermaid.run({ nodes: blocks });
     } catch (_) {}
   }

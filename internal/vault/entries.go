@@ -30,8 +30,10 @@ type EntryIssue struct {
 }
 
 // ParseEntries splits body into dated entries per EntryRules and returns both entries and issues.
+// bodyLineOffset is the 1-based file line number where body begins (values <= 1 default to 1).
 func ParseEntries(
 	body string,
+	bodyLineOffset int,
 	period string,
 	collection string,
 	fileRelPath string,
@@ -41,9 +43,13 @@ func ParseEntries(
 	if !rules.Enabled() {
 		return nil, nil
 	}
+	lineOffset := 0
+	if bodyLineOffset > 1 {
+		lineOffset = bodyLineOffset - 1
+	}
 	headingRe, err := regexp.Compile(rules.HeadingPattern)
 	if err != nil {
-		return nil, []EntryIssue{{Line: 1, Message: fmt.Sprintf("invalid entries.heading_pattern: %v", err)}}
+		return nil, []EntryIssue{{Line: 1 + lineOffset, Message: fmt.Sprintf("invalid entries.heading_pattern: %v", err)}}
 	}
 
 	dateGroup := 1
@@ -76,7 +82,7 @@ func ParseEntries(
 	var fenceLen int
 
 	for idx, rawLine := range lines {
-		lineNum := idx + 1
+		lineNum := idx + 1 + lineOffset
 		line := strings.TrimRight(rawLine, "\r")
 
 		if ch, n, isFence := parseCodeFence(line); isFence {

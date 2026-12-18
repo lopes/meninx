@@ -1,11 +1,39 @@
-/* Meninx structural shell layout — strictly scoped to .meninx-* selectors.
-   Never overrides body, typography, tables, code, .chroma, or .callout so user
-   stylesheets (via serve.stylesheets) render cleanly without clashes. */
+/* Meninx structural shell layout — strictly scoped to .meninx-* selectors and
+   root color-scheme tokens. Never overrides body, typography, tables, code,
+   .chroma, or .callout so user stylesheets (via serve.stylesheets) render
+   cleanly without clashes in both light and dark modes. */
+
+:root {
+  --mx-err-default: #b42318;
+  --mx-warn-default: #9a6700;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --mx-err-default: #f87171;
+  --mx-warn-default: #fbbf24;
+}
+
+html.meninx-bare {
+  color-scheme: light dark;
+  background-color: Canvas;
+  color: CanvasText;
+}
+
+html.meninx-bare body {
+  background-color: inherit;
+  color: inherit;
+}
 
 .meninx-shell {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  background-color: inherit;
 }
 
 .meninx-topbar {
@@ -19,7 +47,7 @@
   gap: 0.75rem;
   padding: 0.55rem 1.25rem;
   border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  background: var(--mx-bg, Canvas);
+  background-color: var(--mx-bg, inherit);
   color: inherit;
 }
 
@@ -46,6 +74,7 @@
   align-items: center;
   gap: 0.3rem;
   padding: 0.25rem 0.55rem;
+  font-family: var(--mx-font-ui, inherit);
   font-size: 0.82rem;
   line-height: 1.3;
   text-decoration: none;
@@ -87,6 +116,27 @@
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.meninx-stat-item:hover,
+.meninx-stat-item[aria-current="true"] {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.meninx-stat-item[aria-current="true"] {
+  outline: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.meninx-stat-err strong {
+  color: var(--mx-err, var(--mx-err-default));
+}
+
+.meninx-stat-warn strong {
+  color: var(--mx-warn, var(--mx-warn-default));
 }
 
 .meninx-stat-label {
@@ -113,11 +163,15 @@
 }
 
 .meninx-sidebar-title {
+  font-family: var(--mx-font-ui, inherit);
   font-size: 0.75rem;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  opacity: 0.68;
+  opacity: 0.72;
   margin: 0 0 0.5rem;
+  padding-bottom: 0;
+  border-bottom: none;
 }
 
 .meninx-tag-tree,
@@ -176,11 +230,27 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0.2rem 0.5rem;
+  font-family: var(--mx-font-ui, inherit);
   font-size: 0.8rem;
   text-decoration: none;
   color: inherit;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   border-radius: 4px;
+}
+
+.meninx-chip select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.meninx-chip option {
+  background-color: var(--mx-bg, Canvas);
+  color: CanvasText;
 }
 
 .meninx-doc-list {
@@ -217,24 +287,26 @@
   align-items: center;
   gap: 0.5rem;
   font-size: 0.8rem;
-  opacity: 0.78;
+  color: color-mix(in srgb, currentColor 76%, transparent);
 }
 
 .meninx-badge {
   display: inline-block;
   padding: 0.08rem 0.4rem;
   font-size: 0.74rem;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
   border-radius: 3px;
 }
 
 .meninx-badge-err {
-  color: #b42318;
+  color: var(--mx-err, var(--mx-err-default));
   border-color: currentColor;
 }
 
 .meninx-badge-warn {
-  color: #9a6700;
+  color: var(--mx-warn, var(--mx-warn-default));
   border-color: currentColor;
 }
 
@@ -246,6 +318,10 @@
   align-items: start;
 }
 
+.meninx-reader-grid--no-toc {
+  grid-template-columns: minmax(0, 72ch);
+}
+
 .meninx-reader-article {
   min-width: 0;
   max-width: 72ch;
@@ -255,6 +331,10 @@
   padding-bottom: 1rem;
   margin-bottom: 1.5rem;
   border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.meninx-reader-meta h1 {
+  margin-top: 0.45rem;
 }
 
 .meninx-toc {
@@ -283,6 +363,8 @@
 
 .meninx-toc-l3 { padding-left: 0.75rem; }
 .meninx-toc-l4 { padding-left: 1.5rem; }
+.meninx-toc-l5 { padding-left: 2.25rem; }
+.meninx-toc-l6 { padding-left: 3rem; }
 
 .meninx-backlinks {
   margin-top: 2.5rem;
@@ -342,12 +424,16 @@
   padding: 0;
   border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
   border-radius: 6px;
-  background: var(--mx-bg, Canvas);
+  background-color: var(--mx-bg, inherit);
   color: inherit;
 }
 
 .meninx-dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] .meninx-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.68);
 }
 
 .meninx-search-box {
@@ -361,6 +447,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: 0.55rem 0.7rem;
+  font-family: var(--mx-font-ui, inherit);
   font-size: 1rem;
   color: inherit;
   background: transparent;
