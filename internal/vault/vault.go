@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,9 +14,36 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lopes/meninx/internal/config"
 )
+
+var (
+	// ErrRead indicates a vault file could not be read from disk.
+	ErrRead = errors.New("vault read error")
+	// ErrInvalidUTF8 indicates a vault document contains invalid UTF-8 bytes.
+	ErrInvalidUTF8 = errors.New("invalid UTF-8")
+	// ErrInvalidFrontmatter indicates malformed or non-mapping YAML frontmatter.
+	ErrInvalidFrontmatter = errors.New("invalid YAML frontmatter")
+)
+
+// Error is a typed vault loading or parsing error.
+type Error struct {
+	Path string
+	Err  error
+}
+
+func (e *Error) Error() string {
+	if e.Path != "" {
+		return fmt.Sprintf("document %q: %v", e.Path, e.Err)
+	}
+	return e.Err.Error()
+}
+
+func (e *Error) Unwrap() error {
+	return e.Err
+}
 
 // BundleFile describes a companion file inside a bundle collection directory.
 type BundleFile struct {
@@ -201,22 +229,42 @@ func (v *Vault) loadTasksConcurrently() error {
 }
 
 func (v *Vault) isConfined(absPath string) (string, bool) {
-	canon, err := filepath.EvalSymlinks(absPath)
-	if err != nil {
+	canon, _, ok := v.confineRel(absPath)
+	return canon, ok
+}
+
+func (v *Vault) isConfinedInScope(absPath string) (string, bool) {
+	canon, relSlash, ok := v.confineRel(absPath)
+	if !ok {
 		return "", false
 	}
-	canon, err = filepath.Abs(canon)
-	if err != nil {
-		return "", false
-	}
-	rel, err := filepath.Rel(v.canonRoot, canon)
-	if err != nil {
-		return "", false
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if !v.Config.ScopeAdmits(relSlash) {
 		return "", false
 	}
 	return canon, true
+}
+
+func (v *Vault) confineRel(absPath string) (string, string, bool) {
+	canon, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", "", false
+	}
+	canon, err = filepath.Abs(canon)
+	if err != nil {
+		return "", "", false
+	}
+	rel, err := filepath.Rel(v.canonRoot, canon)
+	if err != nil {
+		return "", "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", false
+	}
+	relSlash := filepath.ToSlash(rel)
+	if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
+		return "", "", false
+	}
+	return canon, relSlash, true
 }
 
 func (v *Vault) enqueueTask(t docTask) {
@@ -260,7 +308,7 @@ func (v *Vault) scanSingleFile(col *config.CollectionConfig) error {
 		return nil
 	}
 	full := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(relPath))
-	canon, ok := v.isConfined(full)
+	canon, ok := v.isConfinedInScope(full)
 	if !ok {
 		v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
 			Collection: col.Name,
@@ -479,9 +527,13 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 						}
 						return nil
 					}
-					fi, err := d.Info()
-					if err != nil {
-						return err
+					canonAsset, ok := v.isConfinedInScope(p)
+					if !ok {
+						return nil
+					}
+					fi, err := os.Stat(canonAsset)
+					if err != nil || fi.IsDir() {
+						return nil
 					}
 					bundleFiles = append(bundleFiles, BundleFile{
 						Name:    d.Name(),
@@ -526,9 +578,13 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 				})
 				continue
 			}
-			fi, err := sub.Info()
-			if err != nil {
-				return err
+			canonAsset, ok := v.isConfinedInScope(filepath.Join(bundleAbs, subName))
+			if !ok {
+				continue
+			}
+			fi, err := os.Stat(canonAsset)
+			if err != nil || fi.IsDir() {
+				continue
 			}
 			bundleFiles = append(bundleFiles, BundleFile{
 				Name:    subName,
@@ -695,15 +751,21 @@ func readFileWithStat(absPath string) ([]byte, fs.FileInfo, error) {
 func (v *Vault) loadDocument(t docTask) (*Document, error) {
 	openPath := t.absPath
 	if !t.confined {
-		canon, ok := v.isConfined(t.absPath)
+		canon, ok := v.isConfinedInScope(t.absPath)
 		if !ok {
 			return nil, nil
 		}
 		openPath = canon
 	}
+	if st, err := os.Stat(openPath); err == nil && st.IsDir() {
+		return nil, nil
+	}
 	raw, info, err := readFileWithStat(openPath)
 	if err != nil {
-		return nil, fmt.Errorf("read document %q: %w", t.relPath, err)
+		return nil, &Error{Path: t.relPath, Err: fmt.Errorf("%w: %w", ErrRead, err)}
+	}
+	if !utf8.Valid(raw) {
+		return nil, &Error{Path: t.relPath, Err: fmt.Errorf("%w: document contains invalid UTF-8 bytes", ErrInvalidUTF8)}
 	}
 
 	effRules := t.col.EffectiveRules(t.relToCol)

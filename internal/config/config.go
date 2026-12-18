@@ -12,10 +12,39 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"gopkg.in/yaml.v3"
 )
+
+var (
+	// ErrRead indicates a configuration file could not be read from disk.
+	ErrRead = errors.New("config read error")
+	// ErrInvalidUTF8 indicates configuration bytes are not valid UTF-8.
+	ErrInvalidUTF8 = errors.New("invalid UTF-8")
+	// ErrInvalidYAML indicates malformed or non-mapping YAML configuration.
+	ErrInvalidYAML = errors.New("invalid YAML")
+	// ErrInvalidSchema indicates semantic or schema validation failure.
+	ErrInvalidSchema = errors.New("invalid config schema")
+)
+
+// Error is a typed configuration loading, parsing, or validation error.
+type Error struct {
+	Path string
+	Err  error
+}
+
+func (e *Error) Error() string {
+	if e.Path != "" {
+		return fmt.Sprintf("config %q: %v", e.Path, e.Err)
+	}
+	return e.Err.Error()
+}
+
+func (e *Error) Unwrap() error {
+	return e.Err
+}
 
 // Source identifies which precedence tier produced the active configuration.
 type Source string
@@ -347,15 +376,20 @@ func DefaultConfig(vaultRoot string) *Config {
 func loadFile(cfgPath, vaultRoot string) (*Config, error) {
 	absCfg, err := filepath.Abs(cfgPath)
 	if err != nil {
-		return nil, fmt.Errorf("resolve config path %q: %w", cfgPath, err)
+		return nil, &Error{Path: cfgPath, Err: fmt.Errorf("%w: resolve path: %w", ErrRead, err)}
 	}
 	data, err := os.ReadFile(absCfg)
 	if err != nil {
-		return nil, fmt.Errorf("read config %q: %w", absCfg, err)
+		return nil, &Error{Path: absCfg, Err: fmt.Errorf("%w: %w", ErrRead, err)}
 	}
 	cfg, err := Parse(data, vaultRoot)
 	if err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", absCfg, err)
+		var cfgErr *Error
+		if errors.As(err, &cfgErr) {
+			cfgErr.Path = absCfg
+			return nil, cfgErr
+		}
+		return nil, &Error{Path: absCfg, Err: err}
 	}
 	cfg.ConfigPath = absCfg
 	return cfg, nil
@@ -363,23 +397,35 @@ func loadFile(cfgPath, vaultRoot string) (*Config, error) {
 
 // Parse decodes and validates YAML configuration bytes.
 func Parse(data []byte, vaultRoot string) (*Config, error) {
+	if !utf8.Valid(data) {
+		return nil, &Error{Err: fmt.Errorf("%w: configuration contains invalid UTF-8 bytes", ErrInvalidUTF8)}
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidYAML, err)}
+	}
+	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return nil, &Error{Err: fmt.Errorf("%w: configuration root must be a YAML mapping", ErrInvalidYAML)}
+	}
 	var cfg Config
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+	if err := dec.Decode(&cfg); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, &Error{Err: fmt.Errorf("%w: configuration document is empty", ErrInvalidYAML)}
+		}
+		return nil, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidYAML, err)}
 	}
 	cfg.VaultRoot = vaultRoot
-	cfg.CollectionOrder = extractCollectionOrder(data)
+	cfg.CollectionOrder = extractCollectionOrderFromNode(&root)
 	if err := cfg.finalizeAndValidate(); err != nil {
-		return nil, err
+		return nil, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidSchema, err)}
 	}
 	return &cfg, nil
 }
 
-func extractCollectionOrder(data []byte) []string {
-	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil || len(root.Content) == 0 {
+func extractCollectionOrderFromNode(root *yaml.Node) []string {
+	if root == nil || len(root.Content) == 0 {
 		return nil
 	}
 	doc := root.Content[0]
@@ -1104,6 +1150,9 @@ func normalizeVaultPath(p string) string {
 }
 
 func validateVaultRelPath(ctx, raw string, allowDot bool) (string, error) {
+	if strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("%s: path contains NUL byte", ctx)
+	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", fmt.Errorf("%s: path cannot be empty", ctx)
@@ -1120,6 +1169,9 @@ func validateVaultRelPath(ctx, raw string, allowDot bool) (string, error) {
 	cleaned := path.Clean(slashed)
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return "", fmt.Errorf("%s: path %q escapes vault root", ctx, raw)
+	}
+	if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") {
+		return "", fmt.Errorf("%s: path %q cannot reference .git", ctx, raw)
 	}
 	if cleaned == "." && !allowDot {
 		return "", fmt.Errorf("%s: path %q must point to a file or subdirectory", ctx, raw)

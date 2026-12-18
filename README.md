@@ -1,77 +1,208 @@
-# meninx
+<p align="center">
+  <img src="assets/meninx-logo.svg" alt="meninx Logo" width="160" height="160">
+</p>
 
-A standalone, opinionated, 100% offline Go binary (`CGO_ENABLED=0`) for managing plain-text Markdown vaults.
+<h1 align="center">meninx</h1>
 
-`meninx` sits cleanly alongside external text editors (`hx`, `nvim`), Git, and static-site generators (such as Hugo):
+<p align="center">
+  <strong>Standalone, 100% offline Markdown vault manager in a single static Go binary.</strong><br>
+  <em>Validate schemas, query dated logs, rank full-text search, inspect backlink graphs, and browse an ephemeral localhost workspace — without mutating files, installing plugins, or coupling tools into your vault.</em>
+</p>
 
-- **Read-only on existing files:** `check`, `list`, `stats`, `search`, `graph`, and `serve` never mutate files. Only `new` writes to disk, strictly via exclusive create (`O_CREATE|O_EXCL`).
-- **Closed declarative rule catalog:** Configure collections, layouts, frontmatter schemas, tags, word-count bounds, headings, dated entries, AST-parsed links, and bundle companion assets in one static YAML file—no plugins, no Lua/JS scripting, no custom rule DSLs.
-- **Ephemeral, 100% offline HTML workspace (`serve`):** Binds to `127.0.0.1`, serves `GET` + SSE only, enforces a strict offline CSP (`default-src 'self'`), confines every document/CSS/image path via `filepath.EvalSymlinks`, embeds all frontend assets (including Mermaid and KaTeX) via `//go:embed`, and writes zero HTML to disk.
-- **Zero-collision styling contract:** Ships a light, clean default theme (`72ch` measure, automatic light/dark via `prefers-color-scheme` and `html[data-theme="dark"]`) used **only** when `serve.stylesheets` is omitted. Configuring `serve.stylesheets` disables the default theme completely (keeping only scoped `.meninx-shell` structural layout), and `serve.stylesheets: []` renders bare semantic HTML.
+<p align="center">
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-%3E%3D1.25-00ADD8.svg" alt="Go Version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
+  <a href="Makefile"><img src="https://img.shields.io/badge/CGO__ENABLED-0-057dbc.svg" alt="Static Binary: CGO_ENABLED=0"></a>
+  <a href="https://github.com/lopes/meninx/actions/workflows/ci.yml"><img src="https://github.com/lopes/meninx/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/lopes/meninx/releases"><img src="https://img.shields.io/github/v/release/lopes/meninx?include_prereleases" alt="Release"></a>
+</p>
 
 ---
 
-## Install
+## The Philosophy
 
-Requires Go 1.25+ (builds a static `CGO_ENABLED=0` binary for Linux and macOS):
+In anatomy, a **meninx** *(singular of meninges)* is one of the three thin, protective structural membranes (*dura*, *arachnoid*, *pia*) that surround and shield the cerebral cortex without interfering with what happens inside it.
+
+Plain-text Markdown knowledge bases usually break down in one of two directions: brittle piles of ad-hoc shell aliases and static-site-generator hacks, or sprawling Electron/plugin platforms that invite endless tinkering instead of writing. **meninx** takes a strict third path — a thin structural layer around your plain-text files that keeps editors as editors, Git as history, static-site generators as compilers, and vaults as pure data + config:
+
+- **Pure Data + Config Separation:** Install one external `CGO_ENABLED=0` binary; zero scripts, virtualenvs, or tool code live inside your Markdown repository.
+- **Strictly Non-Mutating on Existing Files:** `check`, `list`, `stats`, `search`, `graph`, and `serve` open files read-only. Only `new` writes to disk, exclusively via `O_CREATE|O_EXCL`.
+- **Closed Declarative Catalog:** Collections, layouts (`flat`, `bundle`, `tree`, `single_file`), frontmatter schemas, hierarchical tags, word-count bounds, headings, dated entries, AST-parsed links, and bundle companion assets live in one static YAML file.
+- **100% Offline & Ephemeral Workspace:** `serve` binds `127.0.0.1` only, restricts HTTP to `GET`/`HEAD` + SSE, enforces strict offline CSP (`default-src 'self'`), confines every file via `filepath.EvalSymlinks`, embeds all frontend assets via `//go:embed`, and writes zero HTML to disk.
+- **Zero-Collision Styling Contract:** Ships a crisp embedded light/dark theme used *only* when `serve.stylesheets` is omitted; specifying `serve.stylesheets` disables the default theme completely so your own CSS renders verbatim (or `[]` for bare semantic HTML).
+
+---
+
+## Architecture at a Glance
+
+One offline pipeline feeds every CLI query and the ephemeral localhost workspace from a single in-memory Goldmark AST pass:
+
+<p align="center">
+  <img src="assets/architecture-overview.svg" alt="meninx Architecture: Read-Only Vault Boundary, In-RAM Goldmark AST and Engines, and CLI / 127.0.0.1 Outputs" width="820">
+</p>
+
+---
+
+## Key Features
+
+### 1. Closed Declarative Validation & Staged Git Hooks (`check`)
+
+Express vault invariants once in YAML and run them offline or inside `.githooks/pre-commit`:
+
+```yaml
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    rules:
+      slug: { pattern: "^[a-z0-9]+(-[a-z0-9]+)+$", max_length: 64 }
+      frontmatter: { required: ["title", "tags"], max_length: { title: 64 } }
+      tags: { pattern: "^(systems|security|reading):[a-z0-9-]+$", workflow_tags: ["status:draft"], min: 1, max: 3 }
+      word_count: { min: 64, max: 512, target_max: 256, exclude_sections: ["## Sources"] }
+      links: { style: "markdown_only", allow_parent_traversal: false, allow_self: false, require_md_target: true }
+      orphans: { warn: true }
+```
+
+```bash
+meninx check --staged
+```
+
+```text
+WARN [word_count] notes/backpressure-queues.md: word count 284 exceeds target_max 256
+OK (2 files checked, 0 errors, 1 warnings)
+```
+
+`meninx check --staged` reads staged paths via `git diff --cached --name-only --diff-filter=ACMR -z`, exits `0` when zero vault files are staged, builds the full working-tree graph for accurate link resolution, and scopes violations strictly to staged documents (mapping staged bundle assets like `posts/<slug>/og.webp` back to their owning bundle).
+
+### 2. Cross-Collection Graph & Quantitative Dashboard (`graph`, `stats`)
+
+Links are extracted strictly from the **Goldmark AST** (never matching links inside fenced code blocks, inline code spans, or image tags) and resolve sibling links, vault-root `/path`, collection `url_prefix`, and `[[wikilinks]]`:
+
+```bash
+meninx stats --tags --links
+```
+
+```text
+Vault: 42 docs, 18 entries, 4 queue items, 3 drafts, 2 orphans, 9840 words, 67 edges (avg 3.19 links/doc), 0 errors, 1 warnings, 3 markers
+
+COLLECTION      DOCS ENTRIES QUEUE DRAFTS ORPHANS   WORDS ERRORS MARKERS
+notes             34       0     0      2       2    6420      0       1
+journal            7      18     0      0       0    3180      0       2
+inbox              1       0     4      1       0     240      0       0
+```
+
+Export subgraphs filtered by collection or connectivity in Mermaid, Graphviz DOT, or JSON (`meninx graph --format mermaid|dot|json --min-degree 2`).
+
+### 3. Field-Weighted BM25 Search, Regex & Dated Entries (`search`, `list`)
+
+Rank documents or individual H2-dated journal entries completely offline with zero database files on disk:
+
+```bash
+meninx search "backpressure" -c notes --json
+meninx list -c journal --entries --since 2026-01-01 --json
+```
+
+```json
+[
+  {
+    "collection": "notes",
+    "file": "notes/backpressure-queues.md",
+    "slug": "backpressure-queues",
+    "title": "Bounded Queues and Backpressure",
+    "tags": ["systems:queues"],
+    "score": 4.82,
+    "snippet": "...bounded queues apply backpressure upstream before memory exhaustion..."
+  }
+]
+```
+
+### 4. Deterministic `--json` Contract for Scripts & AI Agents
+
+Every query/scaffolding verb (`check`, `list`, `stats`, `search`, `graph --format json`, `new`, `version`) emits deterministic JSON on `stdout` and honors a strict error envelope on every failure path (`exit 1` for rule/scaffold failures, `exit 2` for flag/config/load errors):
+
+```json
+{
+  "ok": false,
+  "command": "search",
+  "error": "compile regex: error parsing regexp: missing closing ]: `[unclosed`"
+}
+```
+
+### 5. Ephemeral Offline HTML Workspace (`serve`)
+
+Browse your vault with a hierarchical tag navigator, chronological journal timeline, `Cmd+K` BM25/regex search, AST-rendered reader (GFM, GitHub alerts, TOC, Chroma CSS classes, Mermaid, KaTeX, backlinks), graph/stats charts, and `fsnotify` SSE live-reload:
+
+```bash
+meninx serve notes/backpressure-queues.md --dry-run
+```
+
+```text
+url: http://127.0.0.1:1313/doc/notes/backpressure-queues
+vault: /srv/vault
+config: repo
+theme: default
+docs: 42
+```
+
+### CLI Reference
+
+Every query verb supports `--config <path>`, `-c / --collection <name>`, and `--json` (before or after the subcommand):
+
+| Command | Purpose | Key Flags |
+| :--- | :--- | :--- |
+| `meninx serve [file\|dir]` | Start ephemeral offline HTML workspace on `127.0.0.1` | `--host`, `--port 1313`, `--open`, `--dry-run` |
+| `meninx check` | Validate declarative rules (exit `0` clean, `1` errors, `2` config/usage) | `-c`, `--staged`, `--json` |
+| `meninx list` | Filterable, sortable document or dated-entry inventory | `-c`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-markers`, `--sort`, `--json` |
+| `meninx stats` | Quantitative dashboard (counts, drafts, orphans, tags, links, markers) | `-c`, `--tags`, `--links`, `--json` |
+| `meninx search <query>` | Field-weighted BM25 or `--regex` search across docs or entries | `-c`, `--tag`, `--entries`, `--since`, `--until`, `--regex`, `--limit`, `--json` |
+| `meninx graph` | Export cross-collection knowledge graph | `-c`, `--format <mermaid\|dot\|json>`, `--min-degree`, `--json` |
+| `meninx new <collection> [target]` | Exclusive-create scaffold from Go `text/template` (`O_CREATE\|O_EXCL`) | `--dry-run`, `--json` |
+| `meninx version` | Print binary version | `--json` |
+
+### Configuration Precedence
+
+`meninx` loads **one** configuration file using strict first-match precedence (never silently merging unrelated configs):
+
+1. `--config <path>`
+2. `$MENINX_CONFIG`
+3. Repository-local (walking up to the nearest `.git` root): `.config/meninx/config.yaml`, `.meninx.yaml`, `meninx.yaml`
+4. `$XDG_CONFIG_HOME/meninx/config.yaml` (defaults to `~/.config/meninx/config.yaml`)
+5. Built-in zero-config defaults (`.` as a single `tree` collection, `scope.mode: block` skipping `.git/**`, `.config/**`, `.cache/**`, `node_modules/**`, and dot-directories, embedded light/dark theme, port `1313`)
+
+---
+
+## Quick Start
+
+### Install
+
+**Pre-built static binary (Linux & macOS):**
+
+```bash
+VERSION="0.1.0"
+curl -fsSL "https://github.com/lopes/meninx/releases/download/v${VERSION}/meninx_${VERSION}_linux_amd64.tar.gz" \
+  | tar -xz -C ~/.local/bin meninx
+meninx --version
+```
+
+**From source with Go 1.25+ (`CGO_ENABLED=0`):**
 
 ```bash
 CGO_ENABLED=0 go install github.com/lopes/meninx/cmd/meninx@latest
 ```
 
-From a local clone:
+**Local development clone & offline pre-commit hook:**
 
 ```bash
-make check    # go vet ./... && go test -race -count=1 ./...
-make install  # installs to $GOBIN/meninx (e.g. ~/.local/bin/meninx)
-make cross    # builds linux/{amd64,arm64} and darwin/{amd64,arm64} in dist/
+git clone https://github.com/lopes/meninx.git
+cd meninx
+git config core.hooksPath .githooks   # enables gofmt, go mod tidy -diff, go vet, go test -race
+make check                            # runs go vet ./... and go test -race -count=1 ./...
+make install                          # installs static binary to $GOBIN/meninx
 ```
 
----
+### Example 1: Plain Folder (Zero-Config)
 
-## CLI Reference
-
-Every query command supports `--json`, `--config <path>`, and `-c / --collection <name>`.
-
-| Command | Description | Key Flags |
-| :--- | :--- | :--- |
-| `meninx serve [file\|dir]` | Launch ephemeral offline HTML workspace on `127.0.0.1` with `fsnotify` live-reload | `--port 1313`, `--open`, `--dry-run` |
-| `meninx check` | Run declarative rules (exit `0` clean, `1` errors; warnings exit `0`) | `--collection`, `--staged`, `--json` |
-| `meninx list` | Filterable, sortable document or entry inventory | `--collection`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-markers`, `--sort`, `--json` |
-| `meninx stats` | Vault dashboard (counts, entries, queue items, drafts, orphans, tags, link density, markers) | `--collection`, `--tags`, `--links`, `--json` |
-| `meninx search <query>` | Field-weighted BM25 or `--regex` search across docs or dated entries | `--collection`, `--tag`, `--entries`, `--since`, `--until`, `--regex`, `--limit`, `--json` |
-| `meninx graph` | Export cross-collection knowledge graph | `--collection`, `--format <mermaid\|dot\|json>`, `--min-degree N` |
-| `meninx new <collection> [target]` | Scaffold a new file from a Go `text/template` (`O_CREATE\|O_EXCL`) | `--dry-run`, `--json` |
-
-### Git Pre-Commit Hook (`check --staged`)
-
-`meninx check --staged` reads staged paths via `git diff --cached --name-only --diff-filter=ACMR`:
-
-- Exits `0` cleanly when 0 vault files are staged.
-- Indexes the full working-tree graph so cross-file links resolve accurately, then filters violations strictly to staged documents (mapping staged bundle assets like `posts/<slug>/og.webp` to their owning bundle).
-
----
-
-## Configuration Precedence
-
-`meninx` loads **one** configuration file using strict first-match precedence (never silently merging multiple files):
-
-1. `--config <path>`
-2. `$MENINX_CONFIG`
-3. Repository-local (walking up to the nearest `.git` root):
-   - `.config/meninx/config.yaml`
-   - `.meninx.yaml`
-   - `meninx.yaml`
-4. `$XDG_CONFIG_HOME/meninx/config.yaml` (defaults to `~/.config/meninx/config.yaml`)
-5. Built-in zero-config defaults (`.` as a single `tree` collection, `scope.mode: block` skipping `.git/**`, `.config/**`, `.cache/**`, `node_modules/**`, and dot-directories, built-in light/dark theme, port `1313`)
-
----
-
-## Example Setups
-
-### 1. Plain Folder (Zero-Config)
-
-No YAML required. Point `meninx` at any folder of Markdown files:
+No YAML required — point `meninx` at any directory of Markdown files:
 
 ```bash
 meninx serve ./my-notes
@@ -79,7 +210,7 @@ meninx search "backpressure"
 meninx stats --tags --links
 ```
 
-### 2. Zettelkasten + Periodic Journal (`.config/meninx/config.yaml`)
+### Example 2: Zettelkasten + Periodic Journal (`.config/meninx/config.yaml`)
 
 ```yaml
 version: 1
@@ -167,9 +298,9 @@ collections:
         required: ["## Queue"]
 ```
 
-### 3. Hugo YAML Blog (Bundle Layout + Bring-Your-Own CSS)
+### Example 3: Hugo YAML Blog (Bundle Layout + Bring-Your-Own CSS)
 
-Works natively with Hugo sites using YAML (`---`) frontmatter and page bundles (`posts/<slug>/index.md`), reusing the site's existing CSS without duplicating theme files:
+Works natively with Hugo sites using YAML (`---`) frontmatter and page bundles (`content/posts/<slug>/index.md`), reusing your site's own CSS without duplicating theme files:
 
 ```yaml
 version: 1
@@ -222,7 +353,7 @@ collections:
         draft_skip: ["required", "allowed_extensions"]
 ```
 
-### 4. Architecture Decision Records (ADRs) & Technical Docs
+### Example 4: Architecture Decision Records (ADRs) & Technical Docs
 
 ```yaml
 version: 1
@@ -266,8 +397,29 @@ collections:
         required: ["title"]
 ```
 
+> [!NOTE]
+> **Explicit Non-Goals**
+>
+> `meninx` is intentionally narrow by contract:
+> - **No in-browser editing or file mutation:** It will never provide a WYSIWYG editor, auto-formatter, or automated link-rewriting `mv`. Existing files are strictly read-only.
+> - **No plugins, scripting, or custom rule DSLs:** All behavior is configured through the closed typed YAML catalog—no Lua/JS runtimes, webhooks, or third-party theme engines.
+> - **No static HTML export (`build`):** The HTML workspace is strictly ephemeral in RAM (`serve`); static site publishing belongs to dedicated compilers like Hugo.
+> - **No network calls, telemetry, or binary index databases:** Zero runtime external requests, zero CDN assets, and zero SQLite/cache files written into your vault.
+> - **No image decoding or infrastructure deployment:** Asset rules inspect filenames and byte sizes via stdlib `os.Stat` only.
+
 ---
 
-## Specification
+## Governance
 
-See [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md) for the complete architecture, rule semantics, CLI contract, and security guardrails.
+- **Product Specification:** [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md)
+- **Engineering Guardrails & Architecture Map:** [AGENTS.md](AGENTS.md)
+- **Contributing Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Security Policy:** [SECURITY.md](SECURITY.md)
+- **Code of Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Release History:** [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## License
+
+This project is licensed under the **Apache License 2.0**. See the [LICENSE](LICENSE) file for full license terms.

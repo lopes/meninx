@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,12 @@ import (
 )
 
 var version = "0.1.0-dev"
+
+type cliErrorJSON struct {
+	OK      bool   `json:"ok"`
+	Command string `json:"command,omitempty"`
+	Error   string `json:"error"`
+}
 
 func main() {
 	wd, err := os.Getwd()
@@ -24,11 +31,16 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer, workDir string) int {
 	var globalConfig string
+	var globalJSON bool
 	// Extract leading global flags before the subcommand.
 	i := 0
 	for i < len(args) {
 		a := args[i]
-		if a == "--config" && i+1 < len(args) {
+		if a == "--config" {
+			if i+1 >= len(args) {
+				emitCLIError(stdout, stderr, globalJSON || hasJSONFlag(args[i+1:]), "", "flag --config requires a path argument")
+				return 2
+			}
 			globalConfig = args[i+1]
 			i += 2
 			continue
@@ -38,12 +50,26 @@ func run(args []string, stdout, stderr io.Writer, workDir string) int {
 			i++
 			continue
 		}
+		if a == "--json" || a == "-json" || a == "--json=true" || a == "-json=true" {
+			globalJSON = true
+			i++
+			continue
+		}
+		if a == "--json=false" || a == "-json=false" {
+			globalJSON = false
+			i++
+			continue
+		}
 		if a == "-h" || a == "--help" || a == "help" {
 			printUsage(stdout)
 			return 0
 		}
 		if a == "-v" || a == "--version" || a == "version" {
-			fmt.Fprintf(stdout, "meninx %s\n", version)
+			if globalJSON || hasJSONFlag(args[i+1:]) {
+				_ = writeJSON(stdout, map[string]any{"version": version})
+			} else {
+				fmt.Fprintf(stdout, "meninx %s\n", version)
+			}
 			return 0
 		}
 		break
@@ -58,31 +84,100 @@ func run(args []string, stdout, stderr io.Writer, workDir string) int {
 
 	switch subcmd {
 	case "check":
-		return runCheck(subArgs, globalConfig, stdout, stderr, workDir)
+		return runCheck(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "list":
-		return runList(subArgs, globalConfig, stdout, stderr, workDir)
+		return runList(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "stats":
-		return runStats(subArgs, globalConfig, stdout, stderr, workDir)
+		return runStats(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "search":
-		return runSearch(subArgs, globalConfig, stdout, stderr, workDir)
+		return runSearch(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "graph":
-		return runGraph(subArgs, globalConfig, stdout, stderr, workDir)
+		return runGraph(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "new":
-		return runNew(subArgs, globalConfig, stdout, stderr, workDir)
+		return runNew(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "serve":
 		return runServe(subArgs, globalConfig, stdout, stderr, workDir)
 	default:
+		if globalJSON || hasJSONFlag(subArgs) {
+			emitCLIError(stdout, stderr, true, "", fmt.Sprintf("unknown command %q", subcmd))
+			return 2
+		}
 		fmt.Fprintf(stderr, "meninx: unknown command %q\n\n", subcmd)
 		printUsage(stderr)
 		return 2
 	}
 }
 
+func emitCLIError(stdout, stderr io.Writer, asJSON bool, command, msg string) {
+	if asJSON {
+		_ = writeJSON(stdout, cliErrorJSON{
+			OK:      false,
+			Command: command,
+			Error:   msg,
+		})
+		return
+	}
+	if command != "" {
+		fmt.Fprintf(stderr, "meninx %s: %s\n", command, msg)
+	} else {
+		fmt.Fprintf(stderr, "meninx: %s\n", msg)
+	}
+}
+
+func hasJSONFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "--json" || a == "-json" || a == "--json=true" || a == "-json=true" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasGraphJSONFormat(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "--format=json" || a == "-format=json" {
+			return true
+		}
+		if (a == "--format" || a == "-format") && i+1 < len(args) && args[i+1] == "json" {
+			return true
+		}
+	}
+	return false
+}
+
+func parseSubcommandFlags(fs *flag.FlagSet, args []string, stdout, stderr io.Writer, preJSON bool, command string) ([]string, int, bool) {
+	fs.SetOutput(io.Discard)
+	posArgs, err := parseInterleaved(fs, args)
+	if err == nil {
+		return posArgs, 0, true
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		fs.SetOutput(stdout)
+		fs.Usage()
+		return nil, 0, false
+	}
+	if preJSON {
+		emitCLIError(stdout, stderr, true, command, err.Error())
+		return nil, 2, false
+	}
+	fmt.Fprintf(stderr, "meninx %s: %v\n", command, err)
+	fs.SetOutput(stderr)
+	fs.Usage()
+	return nil, 2, false
+}
+
 func printUsage(w io.Writer) {
 	fmt.Fprint(w, `meninx — standalone offline Markdown vault manager
 
 Usage:
-  meninx [--config <path>] <command> [flags] [args]
+  meninx [--config <path>] [--json] <command> [flags] [args]
 
 Commands:
   check      Validate declarative collection rules (exit 0 clean, 1 violations)

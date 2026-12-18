@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" width="100%" height="100%" role="img" aria-labelledby="meninx-arch-title">
+  <title id="meninx-arch-title">meninx Offline Architecture and Read-Only Boundary</title>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace; }
+
+      .zone-label { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; fill: #8b949e; }
+      .title { font-size: 13px; font-weight: 600; fill: #e6edf3; }
+      .title-accent { font-size: 14px; font-weight: 600; fill: #ffffff; }
+      .tile-title { font-size: 11.5px; font-weight: 600; fill: #4db8e0; text-anchor: middle; }
+      .tile-sub { font-size: 9.5px; fill: #9fb3c8; text-anchor: middle; }
+      .sub { font-size: 10px; fill: #8b949e; }
+      .sub-mono { font-size: 9.2px; fill: #8b949e; }
+      .sub-bright { font-size: 9.8px; fill: #c9d1d9; }
+      .badge-text { font-size: 8.8px; font-weight: 600; fill: #4db8e0; text-anchor: middle; }
+      .flow-read { font-size: 9.5px; fill: #4db8e0; text-anchor: middle; }
+      .flow-sub { font-size: 8.8px; fill: #8b949e; text-anchor: middle; }
+      .flow-write { font-size: 8.5px; fill: #d29922; text-anchor: middle; }
+
+      .card { fill: #161b22; stroke: #30363d; stroke-width: 1; }
+      .subcard { fill: #0d1117; stroke: #30363d; stroke-width: 1; }
+      .core-box { fill: #081a26; stroke: #057dbc; stroke-width: 1.5; }
+      .core-tile { fill: #0d2435; stroke: #057dbc88; stroke-width: 1; }
+      .badge-bg { fill: #057dbc26; stroke: #057dbc88; stroke-width: 1; }
+
+      .arrow-read { stroke: #4db8e0; stroke-width: 1.5; fill: none; }
+      .arrow-write { stroke: #d29922; stroke-width: 1.3; stroke-dasharray: 4 3; fill: none; }
+      .arrow-muted { stroke: #8b949e; stroke-width: 1.2; fill: none; }
+    </style>
+    <marker id="ah-blue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#4db8e0" />
+    </marker>
+    <marker id="ah-amber" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#d29922" />
+    </marker>
+    <marker id="ah-muted" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#8b949e" />
+    </marker>
+  </defs>
+
+  <!-- Outer Dark Card -->
+  <rect width="820" height="300" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1" />
+
+  <!-- ==================== ZONE 1: GIT VAULT ON DISK ==================== -->
+  <rect x="20" y="20" width="186" height="260" rx="7" class="card" />
+  <text x="34" y="40" class="sans zone-label">VAULT ON DISK</text>
+
+  <!-- Editor Box -->
+  <rect x="34" y="52" width="158" height="44" rx="5" class="subcard" />
+  <text x="113" y="70" class="sans title" text-anchor="middle">External Editor</text>
+  <text x="113" y="86" class="mono sub-mono" text-anchor="middle">hx · nvim · git</text>
+
+  <!-- Editor -> Files arrow -->
+  <line x1="113" y1="96" x2="113" y2="114" class="arrow-muted" marker-end="url(#ah-muted)" />
+
+  <!-- Vault Files Box -->
+  <rect x="34" y="118" width="158" height="122" rx="5" class="subcard" />
+  <text x="46" y="139" class="sans title">Plain-Text Repo</text>
+  <text x="46" y="159" class="mono sub-bright">*.md collections</text>
+  <text x="46" y="174" class="sans sub">flat · bundle · tree · file</text>
+  <text x="46" y="196" class="mono sub-bright">config.yaml</text>
+  <text x="46" y="211" class="sans sub">optional (5-tier fallback)</text>
+  <text x="46" y="230" class="mono sub-mono">templates/ · custom .css</text>
+
+  <text x="113" y="264" class="sans sub" text-anchor="middle">Pure data + config only</text>
+
+  <!-- ==================== BOUNDARY ARROWS (DISK <-> RAM) ==================== -->
+  <!-- Read-only forward flow -->
+  <line x1="206" y1="126" x2="302" y2="126" class="arrow-read" marker-end="url(#ah-blue)" />
+  <text x="255" y="116" class="mono flow-read">read-only</text>
+  <text x="255" y="140" class="mono flow-sub">EvalSymlinks</text>
+
+  <!-- Exclusive write-back flow (only new) -->
+  <line x1="306" y1="216" x2="210" y2="216" class="arrow-write" marker-end="url(#ah-amber)" />
+  <text x="256" y="206" class="mono flow-write">meninx new</text>
+  <text x="256" y="230" class="mono flow-write">O_CREATE|O_EXCL</text>
+
+  <!-- ==================== ZONE 2: MENINX BINARY (IN-RAM) ==================== -->
+  <rect x="306" y="20" width="228" height="260" rx="7" class="core-box" />
+  <text x="322" y="42" class="sans title-accent">meninx</text>
+  <rect x="398" y="28" width="120" height="18" rx="4" class="badge-bg" />
+  <text x="458" y="40" class="mono badge-text">CGO_ENABLED=0 · RAM</text>
+
+  <!-- Single AST Pass -->
+  <rect x="322" y="56" width="196" height="54" rx="5" class="core-tile" />
+  <text x="420" y="75" class="sans tile-title">Config &amp; Goldmark AST</text>
+  <text x="420" y="90" class="sans tile-sub">Scope · Frontmatter · Links</text>
+  <text x="420" y="102" class="sans tile-sub">Dated Entries · Bundle Assets</text>
+
+  <!-- Downward connector into 2x2 engine grid -->
+  <line x1="369" y1="110" x2="369" y2="124" class="arrow-read" marker-end="url(#ah-blue)" />
+  <line x1="471" y1="110" x2="471" y2="124" class="arrow-read" marker-end="url(#ah-blue)" />
+
+  <!-- 2x2 In-Memory Engines -->
+  <rect x="322" y="128" width="93" height="54" rx="5" class="core-tile" />
+  <text x="368.5" y="149" class="sans tile-title">Graph</text>
+  <text x="368.5" y="164" class="sans tile-sub">Backlinks · Orphans</text>
+  <text x="368.5" y="176" class="sans tile-sub">Clusters</text>
+
+  <rect x="425" y="128" width="93" height="54" rx="5" class="core-tile" />
+  <text x="471.5" y="149" class="sans tile-title">Rules</text>
+  <text x="471.5" y="164" class="sans tile-sub">Closed YAML</text>
+  <text x="471.5" y="176" class="sans tile-sub">Staged Git</text>
+
+  <rect x="322" y="192" width="93" height="54" rx="5" class="core-tile" />
+  <text x="368.5" y="213" class="sans tile-title">Search</text>
+  <text x="368.5" y="228" class="sans tile-sub">BM25 Ranking</text>
+  <text x="368.5" y="240" class="sans tile-sub">Regex · Dates</text>
+
+  <rect x="425" y="192" width="93" height="54" rx="5" class="core-tile" />
+  <text x="471.5" y="213" class="sans tile-title">Render</text>
+  <text x="471.5" y="228" class="sans tile-sub">GFM · Chroma</text>
+  <text x="471.5" y="240" class="sans tile-sub">Mermaid · KaTeX</text>
+
+  <text x="420" y="266" class="sans sub" text-anchor="middle">100% offline · zero disk DB or cache</text>
+
+  <!-- ==================== OUTPUT ARROWS (RAM -> CONSUMERS) ==================== -->
+  <path d="M 534 104 L 562 104 L 562 82 L 594 82" class="arrow-read" marker-end="url(#ah-blue)" />
+  <text x="566" y="72" class="mono flow-sub">stdout</text>
+
+  <path d="M 534 196 L 562 196 L 562 218 L 594 218" class="arrow-read" marker-end="url(#ah-blue)" />
+  <text x="566" y="234" class="mono flow-sub">GET + SSE</text>
+
+  <!-- ==================== ZONE 3: EPHEMERAL OUTPUTS ==================== -->
+  <!-- Output 1: CLI & Automation -->
+  <rect x="598" y="20" width="202" height="122" rx="7" class="card" />
+  <text x="614" y="40" class="sans zone-label">CLI &amp; AUTOMATION</text>
+  <text x="614" y="61" class="sans title">Deterministic Output</text>
+  <text x="614" y="81" class="mono sub-bright">check · list · stats</text>
+  <text x="614" y="96" class="mono sub-bright">search · graph · --json</text>
+  <text x="614" y="117" class="sans sub">Git hooks · CI · AI agents</text>
+  <text x="614" y="131" class="mono sub-mono">{"ok": false} error JSON</text>
+
+  <!-- Output 2: Ephemeral Localhost Server -->
+  <rect x="598" y="158" width="202" height="122" rx="7" class="card" />
+  <text x="614" y="178" class="sans zone-label">EPHEMERAL WORKSPACE</text>
+  <text x="614" y="199" class="sans title">Loopback Server</text>
+  <text x="614" y="219" class="mono sub-bright">127.0.0.1 · meninx serve</text>
+  <text x="614" y="235" class="sans sub">Strict CSP · //go:embed assets</text>
+  <text x="614" y="251" class="sans sub">fsnotify live-reload · zero HTML</text>
+  <text x="614" y="267" class="sans sub">Default theme or BYO CSS</text>
+</svg>
