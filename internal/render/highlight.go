@@ -66,9 +66,20 @@ func (r *chromaRenderer) renderFencedCodeBlock(w util.BufWriter, source []byte, 
 		_, _ = w.WriteString("</code></pre>\n")
 		return ast.WalkSkipChildren, nil
 	}
-	if err := r.formatter.Format(w, styles.Fallback, it); err != nil {
+	var formatted bytes.Buffer
+	if err := r.formatter.Format(&formatted, styles.Fallback, it); err != nil {
 		return ast.WalkStop, err
 	}
+	// Wrap Chroma output in Hugo-compatible <div class="highlight"> and add
+	// language metadata to <code> so Hugo/Goldmark themes style blocks identically.
+	escLang := html.EscapeString(lang)
+	out := formatted.String()
+	if escLang != "" {
+		out = strings.Replace(out, "<code>", `<code class="language-`+escLang+`" data-lang="`+escLang+`">`, 1)
+	}
+	_, _ = w.WriteString(`<div class="highlight">`)
+	_, _ = w.WriteString(out)
+	_, _ = w.WriteString("</div>\n")
 	return ast.WalkSkipChildren, nil
 }
 

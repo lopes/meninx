@@ -2,6 +2,7 @@
    Loaded ONLY when serve.stylesheets is omitted in config. */
 
 :root {
+  color-scheme: light;
   --mx-bg: #ffffff;
   --mx-surface: #f8f9fa;
   --mx-border: #e5e7eb;
@@ -18,6 +19,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --mx-bg: #111214;
     --mx-surface: #18191c;
     --mx-border: #2a2c32;
@@ -34,6 +36,7 @@
 }
 
 html[data-theme="dark"] {
+  color-scheme: dark;
   --mx-bg: #111214;
   --mx-surface: #18191c;
   --mx-border: #2a2c32;
@@ -97,3 +100,9 @@ html[data-theme="dark"] .chroma .k, html[data-theme="dark"] .chroma .kd, html[da
 html[data-theme="dark"] .chroma .s, html[data-theme="dark"] .chroma .s1, html[data-theme="dark"] .chroma .s2 { color: #a5d6ff; }
 html[data-theme="dark"] .chroma .nf, html[data-theme="dark"] .chroma .nc { color: #d2a8ff; }
 html[data-theme="dark"] .chroma .m, html[data-theme="dark"] .chroma .mi, html[data-theme="dark"] .chroma .mf { color: #79c0ff; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .chroma .k, :root:not([data-theme="light"]) .chroma .kd, :root:not([data-theme="light"]) .chroma .kn, :root:not([data-theme="light"]) .chroma .kt { color: #ff7b72; }
+  :root:not([data-theme="light"]) .chroma .s, :root:not([data-theme="light"]) .chroma .s1, :root:not([data-theme="light"]) .chroma .s2 { color: #a5d6ff; }
+  :root:not([data-theme="light"]) .chroma .nf, :root:not([data-theme="light"]) .chroma .nc { color: #d2a8ff; }
+  :root:not([data-theme="light"]) .chroma .m, :root:not([data-theme="light"]) .chroma .mi, :root:not([data-theme="light"]) .chroma .mf { color: #79c0ff; }
+}

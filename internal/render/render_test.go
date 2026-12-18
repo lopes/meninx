@@ -89,9 +89,11 @@ Link to [Target](/notes/sample.md#sec) and wikilink [[sample|Sample Alias]] and 
 			}
 		}
 
-		// Chroma CSS classes (html.WithClasses(true)).
-		if !strings.Contains(res.HTML, `class="chroma"`) {
-			t.Fatalf("expected Chroma CSS class output in HTML:\n%s", res.HTML)
+		// Chroma CSS classes (html.WithClasses(true)) wrapped in Hugo-compatible .highlight container.
+		if !strings.Contains(res.HTML, `<div class="highlight">`) ||
+			!strings.Contains(res.HTML, `class="chroma"`) ||
+			!strings.Contains(res.HTML, `class="language-go" data-lang="go"`) {
+			t.Fatalf("expected Hugo-compatible Chroma highlight output in HTML:\n%s", res.HTML)
 		}
 
 		// Mermaid preserved in <pre class="mermaid"> without Chroma mangling.
@@ -143,6 +145,17 @@ Link to [Target](/notes/sample.md#sec) and wikilink [[sample|Sample Alias]] and 
 		}
 		if !strings.Contains(res.HTML, "plain &lt;tag&gt;") {
 			t.Fatalf("expected escaped code body in HTML:\n%s", res.HTML)
+		}
+	})
+
+	t.Run("callout supports custom alert titles", func(t *testing.T) {
+		res, err := Render("> [!TIP] Custom Heading\n> Body copy.\n", Options{})
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if !strings.Contains(res.HTML, `class="callout callout-tip"`) ||
+			!strings.Contains(res.HTML, `<div class="callout-header">Custom Heading</div>`) {
+			t.Fatalf("expected custom callout title, got:\n%s", res.HTML)
 		}
 	})
 }

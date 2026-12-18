@@ -75,9 +75,14 @@ func (t *alertTransformer) Transform(doc *ast.Document, reader text.Reader, _ pa
 			continue
 		}
 		lineText := strings.TrimSpace(lineBuf.String())
-		title, matched := alertTitles[strings.ToUpper(lineText)]
+		tag, rest, _ := strings.Cut(lineText, " ")
+		defaultTitle, matched := alertTitles[strings.ToUpper(tag)]
 		if !matched {
 			continue
+		}
+		title := strings.TrimSpace(rest)
+		if title == "" {
+			title = defaultTitle
 		}
 
 		// Strip the marker line nodes (and remove paragraph if now empty).
@@ -89,7 +94,7 @@ func (t *alertTransformer) Transform(doc *ast.Document, reader text.Reader, _ pa
 		}
 
 		callout := &CalloutNode{
-			CalloutType: strings.ToLower(title),
+			CalloutType: strings.ToLower(defaultTitle),
 			Title:       title,
 		}
 		for child := bq.FirstChild(); child != nil; {

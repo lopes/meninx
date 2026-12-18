@@ -32,6 +32,7 @@ type layoutData struct {
 	PageTitle       string
 	ActiveNav       string
 	UseDefaultTheme bool
+	BareMode        bool
 	UserStylesheets []string
 	Collections     []navCollection
 	IncludeKaTeX    bool
@@ -144,10 +145,12 @@ func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layout
 			userCSS = append(userCSS, fmt.Sprintf("/assets/css/%d.css", i))
 		}
 	}
+	useDefault := s.cfg.Serve.UsesDefaultTheme()
 	return layoutData{
 		PageTitle:       title,
 		ActiveNav:       activeNav,
-		UseDefaultTheme: s.cfg.Serve.UsesDefaultTheme(),
+		UseDefaultTheme: useDefault,
+		BareMode:        !useDefault && len(userCSS) == 0,
 		UserStylesheets: userCSS,
 		Collections:     cols,
 	}
