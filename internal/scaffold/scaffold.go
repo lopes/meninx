@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -16,6 +17,40 @@ import (
 
 	"github.com/lopes/meninx/internal/config"
 )
+
+var (
+	// ErrUnknownCollection indicates opts.Collection is not declared in config.
+	ErrUnknownCollection = errors.New("unknown collection")
+	// ErrInvalidTarget indicates a missing, malformed, or rule-violating target slug.
+	ErrInvalidTarget = errors.New("invalid target")
+	// ErrPathEscape indicates a template or target resolves outside vault root.
+	ErrPathEscape = errors.New("path escapes vault root")
+	// ErrAlreadyExists indicates the target file or bundle already exists.
+	ErrAlreadyExists = errors.New("target already exists")
+	// ErrInvalidUTF8 indicates invalid UTF-8 bytes in a target slug or template file.
+	ErrInvalidUTF8 = errors.New("invalid UTF-8")
+	// ErrTemplate indicates a template read, parse, or execution failure.
+	ErrTemplate = errors.New("template error")
+)
+
+// Error is a typed scaffolding error returned by Create.
+type Error struct {
+	Collection string
+	Target     string
+	Err        error
+}
+
+func (e *Error) Error() string {
+	return e.Err.Error()
+}
+
+func (e *Error) Unwrap() error {
+	return e.Err
+}
+
+func wrapErr(collection, target string, err error) error {
+	return &Error{Collection: collection, Target: target, Err: err}
+}
 
 // Options controls `new <collection> [target]`.
 type Options struct {
@@ -69,7 +104,13 @@ var (
 func Create(cfg *config.Config, opts Options) (*Result, error) {
 	col, ok := cfg.Collections[opts.Collection]
 	if !ok {
-		return nil, fmt.Errorf("unknown collection %q", opts.Collection)
+		return nil, wrapErr(opts.Collection, opts.Target, fmt.Errorf("%w %q", ErrUnknownCollection, opts.Collection))
+	}
+	if !utf8.ValidString(opts.Target) {
+		return nil, wrapErr(col.Name, opts.Target, fmt.Errorf("%w: target slug contains invalid UTF-8 bytes", ErrInvalidUTF8))
+	}
+	if strings.ContainsRune(opts.Target, 0) {
+		return nil, wrapErr(col.Name, opts.Target, fmt.Errorf("%w: target slug contains NUL byte", ErrInvalidTarget))
 	}
 	now := opts.Now
 	if now.IsZero() {
@@ -89,7 +130,7 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 			base := path.Base(col.Path)
 			target = strings.TrimSuffix(base, path.Ext(base))
 		} else {
-			return nil, fmt.Errorf("collection %q requires a target slug (no default_slug configured)", col.Name)
+			return nil, wrapErr(col.Name, opts.Target, fmt.Errorf("%w: collection %q requires a target slug (no default_slug configured)", ErrInvalidTarget, col.Name))
 		}
 	}
 
@@ -101,17 +142,17 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	}
 	target = strings.Trim(target, "/")
 	if target == "" {
-		return nil, fmt.Errorf("target slug cannot be empty")
+		return nil, wrapErr(col.Name, opts.Target, fmt.Errorf("%w: target slug cannot be empty", ErrInvalidTarget))
 	}
 
 	// Reject any parent directory traversal in target.
 	for _, seg := range strings.Split(target, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return nil, fmt.Errorf("invalid target slug %q", opts.Target)
+			return nil, wrapErr(col.Name, opts.Target, fmt.Errorf("%w %q", ErrInvalidTarget, opts.Target))
 		}
 	}
 	if (col.Layout == config.LayoutFlat || col.Layout == config.LayoutBundle) && strings.Contains(target, "/") {
-		return nil, fmt.Errorf("collection %q (layout %q) does not allow nested path %q", col.Name, col.Layout, target)
+		return nil, wrapErr(col.Name, opts.Target, fmt.Errorf("%w: collection %q (layout %q) does not allow nested path %q", ErrInvalidTarget, col.Name, col.Layout, target))
 	}
 
 	slug := path.Base(target)
@@ -137,31 +178,31 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 		relToCol = path.Base(col.Path)
 		relPath = col.Path
 	default:
-		return nil, fmt.Errorf("unsupported layout %q", col.Layout)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("unsupported layout %q", col.Layout))
 	}
 
 	// Validate strict_overrides and slug rules before touching disk.
 	if col.StrictOverrides && !col.MatchesAnyOverride(relToCol) {
-		return nil, fmt.Errorf("target %q does not match any override in strict_overrides collection %q", relToCol, col.Name)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("%w: target %q does not match any override in strict_overrides collection %q", ErrInvalidTarget, relToCol, col.Name))
 	}
 	effRules := col.EffectiveRules(relToCol)
 	if effRules.Slug.Pattern != "" {
 		re, err := regexp.Compile(effRules.Slug.Pattern)
 		if err != nil {
-			return nil, fmt.Errorf("compile slug pattern: %w", err)
+			return nil, wrapErr(col.Name, target, fmt.Errorf("compile slug pattern: %w", err))
 		}
 		if !re.MatchString(slug) {
-			return nil, fmt.Errorf("slug %q does not match collection %q slug.pattern %q", slug, col.Name, effRules.Slug.Pattern)
+			return nil, wrapErr(col.Name, target, fmt.Errorf("%w: slug %q does not match collection %q slug.pattern %q", ErrInvalidTarget, slug, col.Name, effRules.Slug.Pattern))
 		}
 	}
 	if effRules.Slug.MaxLength != nil && utf8.RuneCountInString(slug) > *effRules.Slug.MaxLength {
-		return nil, fmt.Errorf("slug %q exceeds max_length %d", slug, *effRules.Slug.MaxLength)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("%w: slug %q exceeds max_length %d", ErrInvalidTarget, slug, *effRules.Slug.MaxLength))
 	}
 
 	// Load template from matching override or collection default.
 	canonRoot, err := canonicalizeRoot(cfg.VaultRoot)
 	if err != nil {
-		return nil, fmt.Errorf("resolve vault root: %w", err)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("resolve vault root: %w", err))
 	}
 
 	tplRel := col.EffectiveTemplate(relToCol)
@@ -170,11 +211,17 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 		tplAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(tplRel))
 		canonTpl, err := ensureExistingInsideRoot(canonRoot, tplAbs)
 		if err != nil {
-			return nil, fmt.Errorf("template %q escapes vault root: %w", tplRel, err)
+			if errors.Is(err, ErrPathEscape) {
+				return nil, wrapErr(col.Name, target, fmt.Errorf("template %q: %w", tplRel, err))
+			}
+			return nil, wrapErr(col.Name, target, fmt.Errorf("%w: resolve template %q: %w", ErrTemplate, tplRel, err))
 		}
 		rawTpl, err := os.ReadFile(canonTpl)
 		if err != nil {
-			return nil, fmt.Errorf("read template %q: %w", tplRel, err)
+			return nil, wrapErr(col.Name, target, fmt.Errorf("%w: read template %q: %w", ErrTemplate, tplRel, err))
+		}
+		if !utf8.Valid(rawTpl) {
+			return nil, wrapErr(col.Name, target, fmt.Errorf("%w: template %q contains invalid UTF-8 bytes", ErrInvalidUTF8, tplRel))
 		}
 		tplText = string(rawTpl)
 	}
@@ -182,20 +229,20 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	vars := buildTemplateVars(col.Name, slug, effRules.Frontmatter.MaxLength["title"], now)
 	tmpl, err := template.New("scaffold").Option("missingkey=error").Parse(tplText)
 	if err != nil {
-		return nil, fmt.Errorf("parse template %q: %w", tplRel, err)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("%w: parse template %q: %w", ErrTemplate, tplRel, err))
 	}
 	var rendered bytes.Buffer
 	if err := tmpl.Execute(&rendered, vars); err != nil {
-		return nil, fmt.Errorf("render template %q: %w", tplRel, err)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("%w: render template %q: %w", ErrTemplate, tplRel, err))
 	}
 
 	absPath := filepath.Join(cfg.VaultRoot, filepath.FromSlash(relPath))
 	if err := ensureTargetInsideRoot(canonRoot, absPath); err != nil {
-		return nil, err
+		return nil, wrapErr(col.Name, target, err)
 	}
 	if bundleDirAbs != "" {
 		if err := ensureTargetInsideRoot(canonRoot, bundleDirAbs); err != nil {
-			return nil, err
+			return nil, wrapErr(col.Name, target, err)
 		}
 	}
 
@@ -215,28 +262,34 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	// Exclusive creation (O_CREATE|O_EXCL): never overwrite or append to existing files.
 	if col.Layout == config.LayoutBundle {
 		if err := os.MkdirAll(filepath.Dir(bundleDirAbs), 0o755); err != nil {
-			return nil, fmt.Errorf("create collection directory: %w", err)
+			return nil, wrapErr(col.Name, target, fmt.Errorf("create collection directory: %w", err))
 		}
 		if err := os.Mkdir(bundleDirAbs, 0o755); err != nil {
-			return nil, fmt.Errorf("create bundle directory %q: %w", joinVaultRel(col.Path, slug), err)
+			if os.IsExist(err) {
+				return nil, wrapErr(col.Name, target, fmt.Errorf("%w: bundle %q: %w", ErrAlreadyExists, joinVaultRel(col.Path, slug), err))
+			}
+			return nil, wrapErr(col.Name, target, fmt.Errorf("create bundle directory %q: %w", joinVaultRel(col.Path, slug), err))
 		}
 	} else {
 		if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
-			return nil, fmt.Errorf("create parent directory: %w", err)
+			return nil, wrapErr(col.Name, target, fmt.Errorf("create parent directory: %w", err))
 		}
 	}
 
 	f, err := os.OpenFile(absPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("create %q: %w", relPath, err)
+		if os.IsExist(err) {
+			return nil, wrapErr(col.Name, target, fmt.Errorf("%w: %q: %w", ErrAlreadyExists, relPath, err))
+		}
+		return nil, wrapErr(col.Name, target, fmt.Errorf("create %q: %w", relPath, err))
 	}
 	_, writeErr := f.WriteString(res.Content)
 	closeErr := f.Close()
 	if writeErr != nil {
-		return nil, fmt.Errorf("write %q: %w", relPath, writeErr)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("write %q: %w", relPath, writeErr))
 	}
 	if closeErr != nil {
-		return nil, fmt.Errorf("close %q: %w", relPath, closeErr)
+		return nil, wrapErr(col.Name, target, fmt.Errorf("close %q: %w", relPath, closeErr))
 	}
 	return res, nil
 }
@@ -359,7 +412,14 @@ func isWithinCanonRoot(canonRoot, canonCand string) bool {
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	relSlash := filepath.ToSlash(rel)
+	if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
+		return false
+	}
+	return true
 }
 
 func ensureExistingInsideRoot(canonRoot, candidate string) (string, error) {
@@ -372,7 +432,7 @@ func ensureExistingInsideRoot(canonRoot, candidate string) (string, error) {
 		return "", err
 	}
 	if !isWithinCanonRoot(canonRoot, canon) {
-		return "", fmt.Errorf("path %q escapes vault root", candidate)
+		return "", fmt.Errorf("%w: %q", ErrPathEscape, candidate)
 	}
 	return canon, nil
 }
@@ -396,7 +456,7 @@ func ensureTargetInsideRoot(canonRoot, candidate string) error {
 				return err
 			}
 			if !isWithinCanonRoot(canonRoot, canon) {
-				return fmt.Errorf("target path %q resolves outside vault root via %q", candidate, cur)
+				return fmt.Errorf("%w: target path %q resolves outside vault root via %q", ErrPathEscape, candidate, cur)
 			}
 			return nil
 		}

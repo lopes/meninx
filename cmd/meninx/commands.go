@@ -27,28 +27,28 @@ import (
 	"github.com/lopes/meninx/internal/vault"
 )
 
-func runCheck(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
+func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 
 	cfgPath := globalCfg
 	var collection string
-	var staged, asJSON bool
+	var staged bool
+	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, &collection)
 	fs.BoolVar(&staged, "staged", false, "validate only staged vault files against full graph")
-	fs.BoolVar(&asJSON, "json", false, "emit deterministic JSON output")
+	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
-	if _, err := parseInterleaved(fs, args); err != nil {
-		return 2
+	if _, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "check"); !ok {
+		return code
 	}
 
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx check: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "check", err.Error())
 		return 2
 	}
 	if err := validateCollectionFlag(cfg, collection); err != nil {
-		fmt.Fprintf(stderr, "meninx check: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "check", err.Error())
 		return 2
 	}
 
@@ -56,7 +56,7 @@ func runCheck(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 	if staged {
 		rawStaged, err := gitmeta.StagedFiles(cfg.VaultRoot)
 		if err != nil {
-			fmt.Fprintf(stderr, "meninx check --staged: %v\n", err)
+			emitCLIError(stdout, stderr, asJSON, "check", fmt.Sprintf("--staged: %v", err))
 			return 2
 		}
 		for _, p := range rawStaged {
@@ -90,7 +90,7 @@ func runCheck(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 
 	v, err := vault.Load(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx check: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "check", err.Error())
 		return 2
 	}
 	g := graph.Build(v)
@@ -165,13 +165,13 @@ type listDocRow struct {
 	Modified   string   `json:"modified"`
 }
 
-func runList(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
+func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 
 	cfgPath := globalCfg
 	var collection, since, until, tagFilter, sortBy string
-	var entriesMode, draftOnly, orphanOnly, hasErrors, hasMarkers, asJSON bool
+	var entriesMode, draftOnly, orphanOnly, hasErrors, hasMarkers bool
+	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, &collection)
 	fs.BoolVar(&entriesMode, "entries", false, "list dated entries instead of documents")
 	fs.StringVar(&since, "since", "", "filter items on or after ISO date (YYYY-MM-DD)")
@@ -182,32 +182,32 @@ func runList(args []string, globalCfg string, stdout, stderr io.Writer, workDir 
 	fs.BoolVar(&hasErrors, "has-errors", false, "only documents with rule errors")
 	fs.BoolVar(&hasMarkers, "has-markers", false, "only documents or entries with tracked markers")
 	fs.StringVar(&sortBy, "sort", "", "sort key: inbound|outbound|links|words|modified|date|title")
-	fs.BoolVar(&asJSON, "json", false, "emit deterministic JSON output")
+	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
-	if _, err := parseInterleaved(fs, args); err != nil {
-		return 2
+	if _, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "list"); !ok {
+		return code
 	}
 
 	switch sortBy {
 	case "", "inbound", "outbound", "links", "words", "modified", "date", "title":
 	default:
-		fmt.Fprintf(stderr, "meninx list: invalid --sort %q\n", sortBy)
+		emitCLIError(stdout, stderr, asJSON, "list", fmt.Sprintf("invalid --sort %q", sortBy))
 		return 2
 	}
 
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx list: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "list", err.Error())
 		return 2
 	}
 	if err := validateCollectionFlag(cfg, collection); err != nil {
-		fmt.Fprintf(stderr, "meninx list: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "list", err.Error())
 		return 2
 	}
 
 	v, err := vault.Load(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx list: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "list", err.Error())
 		return 2
 	}
 
@@ -447,35 +447,35 @@ type statsOutput struct {
 	Links       []linkStat        `json:"links,omitempty"`
 }
 
-func runStats(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
+func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 
 	cfgPath := globalCfg
 	var collection string
-	var showTags, showLinks, asJSON bool
+	var showTags, showLinks bool
+	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, &collection)
 	fs.BoolVar(&showTags, "tags", false, "include tag breakdown (excludes workflow_tags)")
 	fs.BoolVar(&showLinks, "links", false, "include link density breakdown")
-	fs.BoolVar(&asJSON, "json", false, "emit deterministic JSON output")
+	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
-	if _, err := parseInterleaved(fs, args); err != nil {
-		return 2
+	if _, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "stats"); !ok {
+		return code
 	}
 
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx stats: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "stats", err.Error())
 		return 2
 	}
 	if err := validateCollectionFlag(cfg, collection); err != nil {
-		fmt.Fprintf(stderr, "meninx stats: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "stats", err.Error())
 		return 2
 	}
 
 	v, err := vault.Load(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx stats: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "stats", err.Error())
 		return 2
 	}
 	g := graph.Build(v)
@@ -631,13 +631,13 @@ type searchEntryJSON struct {
 	Snippet string  `json:"snippet"`
 }
 
-func runSearch(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
+func runSearch(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 
 	cfgPath := globalCfg
 	var collection, tagFilter, since, until string
-	var entriesMode, regexMode, asJSON bool
+	var entriesMode, regexMode bool
+	asJSON := globalJSON
 	var limit int
 	bindCommonFlags(fs, &cfgPath, &collection)
 	fs.StringVar(&tagFilter, "tag", "", "filter by tag or prefix")
@@ -646,31 +646,31 @@ func runSearch(args []string, globalCfg string, stdout, stderr io.Writer, workDi
 	fs.StringVar(&until, "until", "", "filter on or before ISO date")
 	fs.BoolVar(&regexMode, "regex", false, "use Go regular expression matching")
 	fs.IntVar(&limit, "limit", 20, "maximum results (0 for unlimited)")
-	fs.BoolVar(&asJSON, "json", false, "emit deterministic JSON output")
+	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
-	posArgs, err := parseInterleaved(fs, args)
-	if err != nil {
-		return 2
+	posArgs, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "search")
+	if !ok {
+		return code
 	}
 	query := strings.TrimSpace(strings.Join(posArgs, " "))
 	if query == "" && tagFilter == "" && collection == "" && since == "" && until == "" {
-		fmt.Fprintln(stderr, "meninx search: query required")
+		emitCLIError(stdout, stderr, asJSON, "search", "query required")
 		return 2
 	}
 
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx search: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "search", err.Error())
 		return 2
 	}
 	if err := validateCollectionFlag(cfg, collection); err != nil {
-		fmt.Fprintf(stderr, "meninx search: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "search", err.Error())
 		return 2
 	}
 
 	v, err := vault.Load(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx search: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "search", err.Error())
 		return 2
 	}
 	idx := search.Build(v)
@@ -686,7 +686,7 @@ func runSearch(args []string, globalCfg string, stdout, stderr io.Writer, workDi
 	if entriesMode {
 		hits, err := idx.SearchEntries(query, opts)
 		if err != nil {
-			fmt.Fprintf(stderr, "meninx search: %v\n", err)
+			emitCLIError(stdout, stderr, asJSON, "search", err.Error())
 			return 2
 		}
 		if asJSON {
@@ -712,7 +712,7 @@ func runSearch(args []string, globalCfg string, stdout, stderr io.Writer, workDi
 
 	hits, err := idx.SearchDocs(query, opts)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx search: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "search", err.Error())
 		return 2
 	}
 	if asJSON {
@@ -757,40 +757,50 @@ type graphNodeJSON struct {
 	Orphan     bool     `json:"orphan"`
 }
 
-func runGraph(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
+func runGraph(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("graph", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 
 	cfgPath := globalCfg
+	defaultFormat := "mermaid"
+	if globalJSON {
+		defaultFormat = "json"
+	}
 	var collection, format string
 	var minDegree int
+	var asJSON bool
 	bindCommonFlags(fs, &cfgPath, &collection)
-	fs.StringVar(&format, "format", "mermaid", "output format: mermaid|dot|json")
+	fs.StringVar(&format, "format", defaultFormat, "output format: mermaid|dot|json")
 	fs.IntVar(&minDegree, "min-degree", 0, "minimum total degree (inbound + outbound)")
+	fs.BoolVar(&asJSON, "json", globalJSON, "shorthand for --format json")
 
-	if _, err := parseInterleaved(fs, args); err != nil {
-		return 2
+	preJSON := globalJSON || hasJSONFlag(args) || hasGraphJSONFormat(args)
+	if _, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, preJSON, "graph"); !ok {
+		return code
 	}
+	if asJSON {
+		format = "json"
+	}
+	jsonMode := format == "json" || asJSON
 	switch format {
 	case "mermaid", "dot", "json":
 	default:
-		fmt.Fprintf(stderr, "meninx graph: invalid --format %q (use mermaid, dot, or json)\n", format)
+		emitCLIError(stdout, stderr, jsonMode, "graph", fmt.Sprintf("invalid --format %q (use mermaid, dot, or json)", format))
 		return 2
 	}
 
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx graph: %v\n", err)
+		emitCLIError(stdout, stderr, jsonMode, "graph", err.Error())
 		return 2
 	}
 	if err := validateCollectionFlag(cfg, collection); err != nil {
-		fmt.Fprintf(stderr, "meninx graph: %v\n", err)
+		emitCLIError(stdout, stderr, jsonMode, "graph", err.Error())
 		return 2
 	}
 
 	v, err := vault.Load(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx graph: %v\n", err)
+		emitCLIError(stdout, stderr, jsonMode, "graph", err.Error())
 		return 2
 	}
 	g := graph.Build(v)
@@ -890,22 +900,22 @@ func sanitizeMermaidLabel(s string) string {
 	return r.Replace(s)
 }
 
-func runNew(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
+func runNew(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 
 	cfgPath := globalCfg
-	var dryRun, asJSON bool
+	var dryRun bool
+	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, nil)
 	fs.BoolVar(&dryRun, "dry-run", false, "preview target path and rendered template without writing to disk")
-	fs.BoolVar(&asJSON, "json", false, "emit deterministic JSON output")
+	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
-	posArgs, err := parseInterleaved(fs, args)
-	if err != nil {
-		return 2
+	posArgs, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "new")
+	if !ok {
+		return code
 	}
 	if len(posArgs) < 1 || len(posArgs) > 2 {
-		fmt.Fprintln(stderr, "usage: meninx new <collection> [target] [--dry-run]")
+		emitCLIError(stdout, stderr, asJSON, "new", "usage: meninx new <collection> [target] [--dry-run]")
 		return 2
 	}
 	colName := posArgs[0]
@@ -916,7 +926,7 @@ func runNew(args []string, globalCfg string, stdout, stderr io.Writer, workDir s
 
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx new: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "new", err.Error())
 		return 2
 	}
 
@@ -926,7 +936,7 @@ func runNew(args []string, globalCfg string, stdout, stderr io.Writer, workDir s
 		DryRun:     dryRun,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx new: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "new", err.Error())
 		return 1
 	}
 
@@ -948,7 +958,6 @@ func runNew(args []string, globalCfg string, stdout, stderr io.Writer, workDir s
 
 func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 
 	cfgPath := globalCfg
 	var host string
@@ -960,9 +969,9 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 	fs.BoolVar(&openBrowser, "open", false, "open workspace URL in local browser")
 	fs.BoolVar(&dryRun, "dry-run", false, "resolve config, target URL, and index vault without binding socket")
 
-	posArgs, err := parseInterleaved(fs, args)
-	if err != nil {
-		return 2
+	posArgs, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, false, "serve")
+	if !ok {
+		return code
 	}
 	if len(posArgs) > 1 {
 		fmt.Fprintln(stderr, "usage: meninx serve [file|dir] [--port 1313] [--open] [--dry-run]")

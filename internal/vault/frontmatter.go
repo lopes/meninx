@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -46,8 +47,18 @@ func ParseFrontmatter(raw []byte) (map[string]any, string, int, error) {
 			}
 			fm := make(map[string]any)
 			if len(bytes.TrimSpace(fmBytes)) > 0 {
+				if !utf8.Valid(fmBytes) {
+					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: frontmatter contains invalid UTF-8 bytes", ErrInvalidUTF8)}
+				}
+				var root yaml.Node
+				if err := yaml.Unmarshal(fmBytes, &root); err != nil {
+					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidFrontmatter, err)}
+				}
+				if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: frontmatter must be a YAML mapping", ErrInvalidFrontmatter)}
+				}
 				if err := yaml.Unmarshal(fmBytes, &fm); err != nil {
-					return nil, body, lineNum + 1, fmt.Errorf("invalid YAML frontmatter: %w", err)
+					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidFrontmatter, err)}
 				}
 			}
 			return fm, body, lineNum + 1, nil
