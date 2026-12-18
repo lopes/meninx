@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **BYO-CSS Dark Mode, Chrome Isolation & Hugo HTML Parity (`web/`, `internal/server`, `internal/render`):**
   - Fixed unreadable white topbar, `⌘K` search dialog, scrollbars, and form controls when using dark BYO stylesheets (such as Vigil) by inheriting `body` backgrounds (`var(--mx-bg, inherit)`), setting `color-scheme: light|dark`, adding dark-safe error/warning badge tokens, and loading `shell.css` before user stylesheets.
   - Added synchronous `/static/theme-init.js` in `<head>` (preserving strict `script-src 'self'` CSP) to eliminate white flash (FOUC) on dark-mode loads and SSE live-reloads, plus theme state labels and dark-mode graph node palettes.
+  - Made upper vault statistics counters (`Docs`, `Entries`, `Queue`, `Drafts`, `Orphans`, `Edges`, `Errors`, `Warnings`, `Markers`) clickable navigation/filter links and added distinct `filter=errors`, `filter=warnings`, `filter=violations`, and `filter=queue` explorer facets.
   - Hardened `.meninx-*` chrome against host heading/button/badge bleed, collapsed the empty TOC column when a document has no headings, wrapped Chroma blocks in Hugo-compatible `<div class="highlight">` with `language-*`/`data-lang` attributes, and added custom GitHub Alert title support (`> [!TIP] Custom Title`).
 - **Dated Entries Line Number Reporting (`internal/vault`):**
   - Passed `bodyLineOffset` into `ParseEntries` so entry and `check` diagnostic line numbers accurately reflect 1-based file lines including YAML frontmatter.

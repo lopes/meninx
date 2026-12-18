@@ -1,18 +1,8 @@
 {{define "content"}}
 <section class="meninx-stats-strip" aria-label="Vault statistics">
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Docs</span><strong>{{.Stats.Docs}}</strong></div>
-  {{- if gt .Stats.Entries 0}}
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Entries</span><strong>{{.Stats.Entries}}</strong></div>
+  {{- range .StatItems}}
+  <a class="meninx-stat-item{{if .Tone}} meninx-stat-{{.Tone}}{{end}}" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}><span class="meninx-stat-label">{{.Label}}</span><strong>{{.Value}}</strong></a>
   {{- end}}
-  {{- if gt .Stats.QueueItems 0}}
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Queue</span><strong>{{.Stats.QueueItems}}</strong></div>
-  {{- end}}
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Drafts</span><strong>{{.Stats.Drafts}}</strong></div>
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Orphans</span><strong>{{.Stats.Orphans}}</strong></div>
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Edges</span><strong>{{.Stats.Edges}}</strong></div>
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Errors</span><strong>{{.Stats.Errors}}</strong></div>
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Warnings</span><strong>{{.Stats.Warnings}}</strong></div>
-  <div class="meninx-stat-item"><span class="meninx-stat-label">Markers</span><strong>{{.Stats.Markers}}</strong></div>
 </section>
 
 <div class="meninx-explorer-grid">

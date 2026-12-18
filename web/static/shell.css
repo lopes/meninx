@@ -116,6 +116,27 @@ html.meninx-bare body {
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.meninx-stat-item:hover,
+.meninx-stat-item[aria-current="true"] {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.meninx-stat-item[aria-current="true"] {
+  outline: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.meninx-stat-err strong {
+  color: var(--mx-err, var(--mx-err-default));
+}
+
+.meninx-stat-warn strong {
+  color: var(--mx-warn, var(--mx-warn-default));
 }
 
 .meninx-stat-label {

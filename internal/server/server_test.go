@@ -352,6 +352,35 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		}
 	}
 
+	// Explorer stats strip renders clickable links for triage and navigation.
+	expRec := httptest.NewRecorder()
+	h.ServeHTTP(expRec, newLocalRequest(http.MethodGet, "/"))
+	if expRec.Code != http.StatusOK {
+		t.Fatalf("GET / returned %d", expRec.Code)
+	}
+	expHTML := expRec.Body.String()
+	for _, want := range []string{
+		`class="meninx-stat-item"`,
+		`href="/?filter=draft"`,
+		`href="/?filter=orphan"`,
+		`href="/charts"`,
+		`href="/?filter=errors"`,
+		`href="/?filter=warnings"`,
+		`href="/?filter=markers"`,
+		`href="/doc/inbox/inbox"`,
+	} {
+		if !strings.Contains(expHTML, want) {
+			t.Fatalf("explorer stats strip missing link %q", want)
+		}
+	}
+	for _, q := range []string{"/?filter=errors", "/?filter=warnings", "/?filter=violations", "/?filter=queue"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, q))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d", q, rec.Code)
+		}
+	}
+
 	// Reader view: Alpha Note (Chroma, Mermaid, Callout, KaTeX, backlinks, TOC, rewritten /log/ link).
 	docRec := httptest.NewRecorder()
 	h.ServeHTTP(docRec, newLocalRequest(http.MethodGet, "/doc/notes/alpha-note"))

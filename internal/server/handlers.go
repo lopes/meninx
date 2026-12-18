@@ -96,12 +96,21 @@ type explorerEntryView struct {
 	line    int
 }
 
+type statLink struct {
+	Label  string
+	Value  int
+	URL    string
+	Active bool
+	Tone   string
+}
+
 type explorerPageData struct {
 	layoutData
 	BasePath         string
 	SelectedTag      string
 	ClearTagURL      string
 	Stats            explorerStats
+	StatItems        []statLink
 	TagTree          []tagTreeNode
 	FilterChips      []filterChip
 	SortChips        []filterChip
@@ -203,6 +212,7 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	tagCounts := make(map[string]int)
 	includedPaths := make(map[string]bool)
 	hasAnyEntries := false
+	var queueDocs []*vault.Document
 
 	for _, doc := range snap.vault.Docs {
 		if colFilter != "" && doc.Collection != colFilter {
@@ -215,6 +225,9 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 			hasAnyEntries = true
 		}
 		stats.QueueItems += doc.ListSectionCount
+		if doc.ListSectionCount > 0 {
+			queueDocs = append(queueDocs, doc)
+		}
 		if doc.IsDraft {
 			stats.Drafts++
 		}
@@ -290,9 +303,54 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		{Label: "All", URL: buildURL(map[string]string{"filter": "", "view": ""}), Active: !entriesView && facet == ""},
 		{Label: "Draft", URL: buildURL(map[string]string{"filter": "draft", "view": ""}), Active: !entriesView && facet == "draft"},
 		{Label: "Orphan", URL: buildURL(map[string]string{"filter": "orphan", "view": ""}), Active: !entriesView && facet == "orphan"},
-		{Label: "Violations", URL: buildURL(map[string]string{"filter": "errors", "view": ""}), Active: !entriesView && facet == "errors"},
+		{Label: "Violations", URL: buildURL(map[string]string{"filter": "violations", "view": ""}), Active: !entriesView && facet == "violations"},
 		{Label: "Markers", URL: buildURL(map[string]string{"filter": "markers", "view": ""}), Active: !entriesView && facet == "markers"},
 	}
+
+	statItems := []statLink{
+		{
+			Label:  "Docs",
+			Value:  stats.Docs,
+			URL:    buildURL(map[string]string{"filter": "", "view": "", "tag": ""}),
+			Active: !entriesView && facet == "" && selectedTag == "",
+		},
+	}
+	if stats.Entries > 0 {
+		statItems = append(statItems, statLink{
+			Label:  "Entries",
+			Value:  stats.Entries,
+			URL:    buildURL(map[string]string{"view": "entries", "filter": ""}),
+			Active: entriesView,
+		})
+	}
+	if stats.QueueItems > 0 {
+		queueURL := buildURL(map[string]string{"filter": "queue", "view": ""})
+		if len(queueDocs) == 1 {
+			queueURL = docURL(queueDocs[0])
+		}
+		statItems = append(statItems, statLink{
+			Label:  "Queue",
+			Value:  stats.QueueItems,
+			URL:    queueURL,
+			Active: !entriesView && facet == "queue",
+		})
+	}
+	errTone := ""
+	if stats.Errors > 0 {
+		errTone = "err"
+	}
+	warnTone := ""
+	if stats.Warnings > 0 {
+		warnTone = "warn"
+	}
+	statItems = append(statItems,
+		statLink{Label: "Drafts", Value: stats.Drafts, URL: buildURL(map[string]string{"filter": "draft", "view": ""}), Active: !entriesView && facet == "draft"},
+		statLink{Label: "Orphans", Value: stats.Orphans, URL: buildURL(map[string]string{"filter": "orphan", "view": ""}), Active: !entriesView && facet == "orphan"},
+		statLink{Label: "Edges", Value: stats.Edges, URL: "/charts"},
+		statLink{Label: "Errors", Value: stats.Errors, URL: buildURL(map[string]string{"filter": "errors", "view": ""}), Active: !entriesView && facet == "errors", Tone: errTone},
+		statLink{Label: "Warnings", Value: stats.Warnings, URL: buildURL(map[string]string{"filter": "warnings", "view": ""}), Active: !entriesView && facet == "warnings", Tone: warnTone},
+		statLink{Label: "Markers", Value: stats.Markers, URL: buildURL(map[string]string{"filter": "markers", "view": ""}), Active: !entriesView && facet == "markers"},
+	)
 
 	sortSpecs := []struct{ key, label string }{
 		{"links", "Total Links"},
@@ -318,6 +376,7 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		SelectedTag:      selectedTag,
 		ClearTagURL:      buildURL(map[string]string{"tag": ""}),
 		Stats:            stats,
+		StatItems:        statItems,
 		TagTree:          tagTree,
 		FilterChips:      filterChips,
 		SortChips:        sortChips,
@@ -383,8 +442,20 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 				if !isOrphan {
 					continue
 				}
-			case "errors":
+			case "violations":
 				if errCount[doc.RelPath] == 0 && warnCount[doc.RelPath] == 0 {
+					continue
+				}
+			case "errors":
+				if errCount[doc.RelPath] == 0 {
+					continue
+				}
+			case "warnings":
+				if warnCount[doc.RelPath] == 0 {
+					continue
+				}
+			case "queue":
+				if doc.ListSectionCount == 0 {
 					continue
 				}
 			case "markers":
