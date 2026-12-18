@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Dependency Budget Hardening (`go.mod`, `internal/{config,rules,render}`, `arch_test.go`):**
+  - Replaced `github.com/bmatcuk/doublestar/v4` with a linear-time stdlib `path.Match` glob matcher (`config.MatchGlob`), removing all third-party imports from `internal/rules`.
+  - Replaced `github.com/yuin/goldmark-highlighting/v2` (untagged pseudo-version) with a direct `chroma/v2` Goldmark `NodeRenderer` (`internal/render/highlight.go`).
+  - Migrated from archived `gopkg.in/yaml.v3` to the actively maintained `go.yaml.in/yaml/v3`, reducing the locked direct dependency budget from 6 to 4 modules (`goldmark`, `chroma/v2`, `go.yaml.in/yaml/v3`, `fsnotify`).
 - **CI, Dependabot & Release Alignment (`.github/`):**
   - Removed the duplicated `gitleaks` job from `ci.yml` while keeping `govulncheck` and SHA-pinned GitHub Actions.
   - Added a 7-day supply-chain cooldown (`cooldown.default-days: 7`) and Scoped Commit prefixes (`deps` / `ci`) in `.github/dependabot.yml`.

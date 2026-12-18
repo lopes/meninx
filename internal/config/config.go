@@ -14,8 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bmatcuk/doublestar/v4"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 var (
@@ -518,7 +517,7 @@ func (c *Config) finalizeAndValidate() error {
 		return fmt.Errorf("invalid scope.mode %q: must be %q or %q", c.Scope.Mode, ScopeAllow, ScopeBlock)
 	}
 	for _, pat := range c.Scope.Patterns {
-		if _, err := doublestar.Match(pat, "probe.md"); err != nil {
+		if _, err := MatchGlob(pat, "probe.md"); err != nil {
 			return fmt.Errorf("invalid scope pattern %q: %w", pat, err)
 		}
 	}
@@ -652,7 +651,7 @@ func (c *Config) finalizeAndValidate() error {
 			if ov.Match == "" {
 				return fmt.Errorf("collection %q override[%d] missing match glob", name, i)
 			}
-			if _, err := doublestar.Match(ov.Match, "probe.md"); err != nil {
+			if _, err := MatchGlob(ov.Match, "probe.md"); err != nil {
 				return fmt.Errorf("collection %q override[%d] invalid match glob %q: %w", name, i, ov.Match, err)
 			}
 			if ov.Template != "" {
@@ -712,7 +711,7 @@ func validateRules(ctx string, r RulesConfig) error {
 		return fmt.Errorf("%s: invalid links.style %q", ctx, r.Links.Style)
 	}
 	for _, pat := range r.Orphans.ExemptTags {
-		if _, err := doublestar.Match(pat, "probe:tag"); err != nil {
+		if _, err := MatchGlob(pat, "probe:tag"); err != nil {
 			return fmt.Errorf("%s: invalid orphans.exempt_tags glob %q: %w", ctx, pat, err)
 		}
 	}
@@ -765,7 +764,7 @@ func (c *Config) ScopeAdmits(relPath string) bool {
 	}
 	matched := false
 	for _, pat := range c.Scope.Patterns {
-		ok, err := doublestar.Match(pat, rel)
+		ok, err := MatchGlob(pat, rel)
 		if err == nil && ok {
 			matched = true
 			break
@@ -863,7 +862,7 @@ func (c *Config) EffectiveAllowUnsafeHTML(col *CollectionConfig) bool {
 func (col *CollectionConfig) MatchesAnyOverride(relToCollection string) bool {
 	rel := normalizeVaultPath(relToCollection)
 	for _, ov := range col.Overrides {
-		if ok, err := doublestar.Match(ov.Match, rel); err == nil && ok {
+		if ok, err := MatchGlob(ov.Match, rel); err == nil && ok {
 			return true
 		}
 	}
@@ -877,7 +876,7 @@ func (col *CollectionConfig) EffectiveTemplate(relToCollection string) string {
 		if ov.Template == "" {
 			continue
 		}
-		if ok, err := doublestar.Match(ov.Match, rel); err == nil && ok {
+		if ok, err := MatchGlob(ov.Match, rel); err == nil && ok {
 			return ov.Template
 		}
 	}
@@ -893,7 +892,7 @@ func (col *CollectionConfig) EffectiveRules(relToCollection string) RulesConfig 
 	matchedAny := false
 	var merged RulesConfig
 	for _, ov := range col.Overrides {
-		if ok, err := doublestar.Match(ov.Match, rel); err == nil && ok {
+		if ok, err := MatchGlob(ov.Match, rel); err == nil && ok {
 			if !matchedAny {
 				merged = cloneRules(col.Rules)
 				matchedAny = true

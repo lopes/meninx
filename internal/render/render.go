@@ -5,9 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
 	"github.com/yuin/goldmark"
-	highlighting "github.com/yuin/goldmark-highlighting/v2"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
@@ -62,11 +60,7 @@ func newGoldmark(allowUnsafe bool) goldmark.Markdown {
 			mathExtension{},
 			mermaidExtension{},
 			alertExtension{},
-			highlighting.NewHighlighting(
-				highlighting.WithFormatOptions(
-					chromahtml.WithClasses(true),
-				),
-			),
+			chromaExtension{},
 		),
 		goldmark.WithParserOptions(
 			parser.WithAutoHeadingID(),

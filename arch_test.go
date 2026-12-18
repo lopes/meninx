@@ -18,12 +18,10 @@ const modulePath = "github.com/lopes/meninx"
 // allowedDirectModules locks the minimalist dependency budget documented in
 // AGENTS.md and docs/rfc-001-meninx.md. Any addition requires explicit approval.
 var allowedDirectModules = map[string]bool{
-	"github.com/yuin/goldmark":                 true,
-	"github.com/yuin/goldmark-highlighting/v2": true,
-	"github.com/alecthomas/chroma/v2":          true,
-	"gopkg.in/yaml.v3":                         true,
-	"github.com/fsnotify/fsnotify":             true,
-	"github.com/bmatcuk/doublestar/v4":         true,
+	"github.com/yuin/goldmark":        true,
+	"github.com/alecthomas/chroma/v2": true,
+	"go.yaml.in/yaml/v3":              true,
+	"github.com/fsnotify/fsnotify":    true,
 }
 
 type layerPolicy struct {
@@ -42,7 +40,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 	},
 	"internal/config": {
 		allowedInternal:   nil,
-		allowedThirdParty: []string{"gopkg.in/yaml.v3", "github.com/bmatcuk/doublestar/v4"},
+		allowedThirdParty: []string{"go.yaml.in/yaml/v3"},
 		forbiddenStdlib:   []string{"net/http", "os/exec"},
 	},
 	"internal/gitmeta": {
@@ -52,7 +50,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 	},
 	"internal/vault": {
 		allowedInternal:   []string{"internal/config"},
-		allowedThirdParty: []string{"github.com/yuin/goldmark", "gopkg.in/yaml.v3"},
+		allowedThirdParty: []string{"github.com/yuin/goldmark", "go.yaml.in/yaml/v3"},
 		forbiddenStdlib:   []string{"net/http", "os/exec"},
 	},
 	"internal/scaffold": {
@@ -74,14 +72,13 @@ var packageLayerPolicies = map[string]layerPolicy{
 		allowedInternal: []string{"internal/vault"},
 		allowedThirdParty: []string{
 			"github.com/yuin/goldmark",
-			"github.com/yuin/goldmark-highlighting/v2",
 			"github.com/alecthomas/chroma/v2",
 		},
 		forbiddenStdlib: []string{"net/http", "os", "os/exec"},
 	},
 	"internal/rules": {
 		allowedInternal:   []string{"internal/config", "internal/vault", "internal/graph"},
-		allowedThirdParty: []string{"github.com/bmatcuk/doublestar/v4"},
+		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
 	},
 	"internal/server": {

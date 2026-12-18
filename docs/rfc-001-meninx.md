@@ -78,7 +78,7 @@ Explicit per-setting CLI flags (such as `--port` or `--regex`) always override v
 
 ### Core Design Rules
 
-- **YAML-only config & frontmatter:** Both config and Markdown frontmatter use YAML (`---`) via a single parser (`gopkg.in/yaml.v3`). Hugo sites whose posts use YAML frontmatter (such as `cortex/posts/`) work natively out of the box; Hugo `+++` TOML frontmatter is an explicit non-goal to preserve the single-parser dependency budget.
+- **YAML-only config & frontmatter:** Both config and Markdown frontmatter use YAML (`---`) via a single parser (`go.yaml.in/yaml/v3`). Hugo sites whose posts use YAML frontmatter (such as `cortex/posts/`) work natively out of the box; Hugo `+++` TOML frontmatter is an explicit non-goal to preserve the single-parser dependency budget.
 - **Vault-root relative paths:** Paths declared inside `config.yaml` (`collections.*.path`, `collections.*.template`, `serve.stylesheets`) resolve relative to the vault root and use POSIX `/` separators internally (`filepath.ToSlash`).
 - **Longest-path collection ownership:** When one collection's `path` lives inside another (e.g., `checkpoints` at `career/checkpoints` inside `career` at `career`), every file belongs to the collection with the longest matching `path` prefix. A `layout: flat` parent allows declared child-collection directories while still rejecting any undeclared subdirectory.
 - **Mutually exclusive `scope` (`allow` vs. `block`):** File admission uses a single `scope` block with one `mode` enum (`allow` or `block`) and one `patterns` list—making conflicting allowlist/blocklist rules impossible by construction:
@@ -427,7 +427,7 @@ Running `serve` indexes the vault in RAM, binds strictly to `127.0.0.1`, and ser
    - **Link-Density & Word-Count Distributions:** Histograms highlighting dense clusters ready for essay promotion and notes approaching word-count bounds.
    - **Activity Timeline:** Creation/edit cadence derived read-only from `git log` plus journal entry frequency (gracefully omitted outside a Git repo).
 4. **Document Reader (`/doc/<collection>/<rel-slug>`):**
-   - Rendered via `goldmark` with GFM (tables, task lists, footnotes), GitHub alerts (`> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), heading anchors, and **`goldmark-highlighting` with `html.WithClasses(true)`** (emitting `.chroma` classes compatible with `vigil.css` light/dark syntax highlighting).
+   - Rendered via `goldmark` with GFM (tables, task lists, footnotes), GitHub alerts (`> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), heading anchors, and **direct `chroma/v2` highlighting with `html.WithClasses(true)`** (emitting `.chroma` classes compatible with `vigil.css` light/dark syntax highlighting).
    - Sticky scroll-spy Table of Contents sidebar (doubling as a chronological date-jump rail for `journal/YYYY-MM.md`).
    - Mermaid diagrams and LaTeX math rendered client-side from **embedded** assets. Math passthrough enables **`$$...$$`**, **`\[...\]`**, and **`\(...\)`** while keeping single **`$...$`** strictly **disabled** (preventing false math rendering on currency like `$50/month`).
    - Respects `allow_unsafe_html` (default `false`; overridable per collection, e.g., `true` on `career` for `<br>` in tables).
@@ -483,11 +483,10 @@ meninx/
 
 | Concern | Implementation | Notes |
 | :--- | :--- | :--- |
-| HTTP server, routing, SSE, templates, asset embedding, JSON, regex, flags, exec, asset `os.Stat` | **Go Standard Library** (`net/http`, `html/template`, `text/template`, `embed`, `encoding/json`, `regexp`, `flag`, `os/exec`) | Zero web frameworks (`gin`/`fiber`/`echo` prohibited). |
-| Markdown → HTML + TOC + syntax highlighting | `github.com/yuin/goldmark` + `github.com/yuin/goldmark-highlighting/v2` (+ `alecthomas/chroma/v2`) | Matches Hugo's exact Markdown parser and `.chroma` class highlighting. |
-| Config & Frontmatter parsing | `gopkg.in/yaml.v3` | Single YAML parser shared by config and frontmatter. |
+| HTTP server, routing, SSE, templates, asset embedding, JSON, regex, `**` globs, flags, exec, asset `os.Stat` | **Go Standard Library** (`net/http`, `html/template`, `text/template`, `embed`, `encoding/json`, `path`, `regexp`, `flag`, `os/exec`) | Zero web frameworks (`gin`/`fiber`/`echo` prohibited); linear DP `**` glob matcher built on stdlib `path.Match`. |
+| Markdown → HTML + TOC + syntax highlighting | `github.com/yuin/goldmark` + `github.com/alecthomas/chroma/v2` | Matches Hugo's exact Markdown parser and `.chroma` class highlighting via direct Goldmark `NodeRenderer`. |
+| Config & Frontmatter parsing | `go.yaml.in/yaml/v3` | Single actively maintained YAML parser shared by config and frontmatter. |
 | File watching | `github.com/fsnotify/fsnotify` | Cross-platform Linux (`inotify`) and macOS (`kqueue`/`FSEvents`). |
-| Glob matching (`**`) | `github.com/bmatcuk/doublestar/v4` | Clean `**` support missing from stdlib `filepath.Match`. |
 
 ### Performance & Binary Targets
 
