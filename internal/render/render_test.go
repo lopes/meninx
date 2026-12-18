@@ -131,4 +131,18 @@ Link to [Target](/notes/sample.md#sec) and wikilink [[sample|Sample Alias]] and 
 			t.Fatalf("code span/block must not trigger math passthrough:\n%s", res.HTML)
 		}
 	})
+
+	t.Run("unknown language fence escapes language class safely", func(t *testing.T) {
+		raw := "```not-a-real-lang\"><script>alert(1)</script>\nplain <tag>\n```\n"
+		res, err := Render(raw, Options{})
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if strings.Contains(res.HTML, "<script>") || strings.Contains(res.HTML, "plain <tag>") {
+			t.Fatalf("untrusted code/lang was not HTML-escaped:\n%s", res.HTML)
+		}
+		if !strings.Contains(res.HTML, "plain &lt;tag&gt;") {
+			t.Fatalf("expected escaped code body in HTML:\n%s", res.HTML)
+		}
+	})
 }

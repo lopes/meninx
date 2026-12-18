@@ -9,8 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bmatcuk/doublestar/v4"
-
 	"github.com/lopes/meninx/internal/config"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/vault"
@@ -564,7 +562,7 @@ func (e *evaluator) evalOrphans(doc *vault.Document, oRules config.OrphanRules) 
 	}
 	for _, tag := range doc.Tags {
 		for _, pat := range oRules.ExemptTags {
-			if ok, err := doublestar.Match(pat, tag); err == nil && ok {
+			if ok, err := config.MatchGlob(pat, tag); err == nil && ok {
 				return
 			}
 		}

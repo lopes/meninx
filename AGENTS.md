@@ -7,10 +7,9 @@ Authoritative product specification: [docs/rfc-001-meninx.md](docs/rfc-001-menin
 1. **Generic & reusable:** Zero vault-specific assumptions in Go code. Every collection, rule, layout, template, and stylesheet path comes from YAML config or built-in zero-config defaults.
 2. **Minimalist dependency budget:** Go standard library plus ONLY:
    - `github.com/yuin/goldmark`
-   - `github.com/yuin/goldmark-highlighting/v2` (+ `github.com/alecthomas/chroma/v2` with `html.WithClasses(true)`)
-   - `gopkg.in/yaml.v3`
+   - `github.com/alecthomas/chroma/v2` (`html.WithClasses(true)`)
+   - `go.yaml.in/yaml/v3`
    - `github.com/fsnotify/fsnotify`
-   - `github.com/bmatcuk/doublestar/v4`
    Do not add any other external Go module without explicit approval (enforced by [arch_test.go](arch_test.go)).
 3. **Strictly non-extensible:** Closed typed YAML rule catalog only—no plugins, scripting, webhooks, or custom rule DSLs.
 4. **Strictly non-mutating on existing files:** `serve`, `search`, `list`, `stats`, `check`, and `graph` are read-only. `new` uses `O_CREATE|O_EXCL` and never overwrites or appends to existing files.
@@ -26,14 +25,14 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
 | Path | Layer & Responsibility | Allowed Imports |
 | :--- | :--- | :--- |
 | [`web/`](web/) | **Embedded Assets:** HTML templates, default light/dark theme + `.meninx-shell` CSS, vanilla JS, vendored Mermaid/KaTeX (`//go:embed`). | Stdlib (`embed`) only. Zero internal or third-party imports. |
-| [`internal/config/`](internal/config/) | **Configuration & Schema:** 5-tier precedence loader, strict YAML schema, scope (`allow`/`block`), ownership, overrides, validation, typed `*config.Error`. | Stdlib (no `net/http`, `os/exec`), `gopkg.in/yaml.v3`, `github.com/bmatcuk/doublestar/v4`. Zero internal imports. |
+| [`internal/config/`](internal/config/) | **Configuration & Schema:** 5-tier precedence loader, strict YAML schema, stdlib `**` glob matcher, scope (`allow`/`block`), ownership, overrides, validation, typed `*config.Error`. | Stdlib (no `net/http`, `os/exec`), `go.yaml.in/yaml/v3`. Zero internal imports. |
 | [`internal/gitmeta/`](internal/gitmeta/) | **Git Metadata:** Read-only `git diff --cached -z` and `git log` inspection. | Stdlib (no `net/http`). Zero internal or third-party imports. |
-| [`internal/vault/`](internal/vault/) | **Vault Scanner & AST:** `EvalSymlinks` confinement, UTF-8 validation, YAML frontmatter, Goldmark AST extraction, dated entries, bundle assets, typed `*vault.Error`. | `internal/config`, stdlib (no `net/http`, `os/exec`), `goldmark`, `yaml.v3`. |
+| [`internal/vault/`](internal/vault/) | **Vault Scanner & AST:** `EvalSymlinks` confinement, UTF-8 validation, YAML frontmatter, Goldmark AST extraction, dated entries, bundle assets, typed `*vault.Error`. | `internal/config`, stdlib (no `net/http`, `os/exec`), `goldmark`, `go.yaml.in/yaml/v3`. |
 | [`internal/scaffold/`](internal/scaffold/) | **Exclusive Scaffolder:** `O_CREATE\|O_EXCL` template rendering with target-derived vars and symlink confinement, typed `*scaffold.Error`. | `internal/config`, stdlib (no `net/http`, `os/exec`). Zero third-party imports. |
 | [`internal/graph/`](internal/graph/) | **Knowledge Graph:** Cross-collection AST link resolver, `url_prefix`, backlinks, orphans, clusters. | `internal/config`, `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
 | [`internal/search/`](internal/search/) | **Search Engine:** Field-weighted BM25 + `--regex` search over documents and dated entries. | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
-| [`internal/render/`](internal/render/) | **Markdown Renderer:** Goldmark pipeline (GFM, alerts, TOC, Chroma CSS classes, Mermaid, KaTeX passthrough, `allow_unsafe_html`). | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`), `goldmark`, `goldmark-highlighting/v2`, `chroma/v2`. |
-| [`internal/rules/`](internal/rules/) | **Rule Engine:** Closed declarative rule evaluator, `--staged` / collection filtering, diagnostics. | `internal/config`, `internal/vault`, `internal/graph`, pure stdlib (no `os`, `os/exec`, `net/http`), `doublestar/v4`. |
+| [`internal/render/`](internal/render/) | **Markdown Renderer:** Goldmark pipeline (GFM, alerts, TOC, direct Chroma CSS-class renderer, Mermaid, KaTeX passthrough, `allow_unsafe_html`). | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`), `goldmark`, `chroma/v2`. |
+| [`internal/rules/`](internal/rules/) | **Rule Engine:** Closed declarative rule evaluator, `--staged` / collection filtering, diagnostics. | `internal/config`, `internal/vault`, `internal/graph`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
 | [`internal/server/`](internal/server/) | **Offline HTTP Workspace:** Loopback HTTP server, JSON APIs, confined user CSS & local image serving, `fsnotify` + SSE live-reload. | `internal/{config,gitmeta,graph,render,rules,search,vault}`, `web`, stdlib (no `os/exec`), `fsnotify`. **Never imports `internal/scaffold`.** |
 | [`cmd/meninx/`](cmd/meninx/) | **CLI Entrypoint:** Flag parsing, command dispatch, deterministic exit codes, `--json` error envelope (`{"ok": false, ...}`). | `internal/{config,gitmeta,graph,rules,scaffold,search,server,vault}`, stdlib (no `net/http`). Zero third-party imports. |
 
