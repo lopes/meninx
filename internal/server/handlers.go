@@ -18,6 +18,7 @@ import (
 
 	"github.com/lopes/meninx/internal/config"
 	"github.com/lopes/meninx/internal/graph"
+	"github.com/lopes/meninx/internal/insights"
 	"github.com/lopes/meninx/internal/render"
 	"github.com/lopes/meninx/internal/rules"
 	"github.com/lopes/meninx/internal/search"
@@ -927,420 +928,62 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	inScope := func(c string) bool {
-		return colFilter == "" || c == colFilter
-	}
 
-	errByFile := make(map[string]int)
-	warnByFile := make(map[string]int)
-	errByCol := make(map[string]int)
-	warnByCol := make(map[string]int)
-	for _, d := range snap.report.Errors {
-		errByFile[d.File]++
-		errByCol[d.Collection]++
-	}
-	for _, d := range snap.report.Warnings {
-		warnByFile[d.File]++
-		warnByCol[d.Collection]++
-	}
+	rep := insights.Compute(snap.vault, snap.graph, snap.report, colFilter)
 
-	delim := s.cfg.Tags.Delimiter
-	tagCounts := make(map[string]int)
-	domainCounts := make(map[string]int)
-	hasHierarchicalTags := false
-	entryMonths := make(map[string]int)
-
-	linkBuckets := []struct {
-		label string
-		min   int
-		max   int
-		count int
-	}{
-		{"0 (isolated)", 0, 0, 0},
-		{"1 link", 1, 1, 0},
-		{"2–3 links", 2, 3, 0},
-		{"4–6 links", 4, 6, 0},
-		{"7+ links", 7, 1 << 30, 0},
-	}
-	wordBuckets := []struct {
-		label string
-		min   int
-		max   int
-		count int
-	}{
-		{"0–63w", 0, 63, 0},
-		{"64–256w", 64, 256, 0},
-		{"257–512w", 257, 512, 0},
-		{"513–1500w", 513, 1500, 0},
-		{"1501+w", 1501, 1 << 30, 0},
-	}
-
-	type docInsightRow struct {
-		File       string `json:"file"`
-		URL        string `json:"url"`
-		Collection string `json:"collection"`
-		Title      string `json:"title"`
-		Inbound    int    `json:"inbound"`
-		Outbound   int    `json:"outbound"`
-		Degree     int    `json:"degree"`
-		Words      int    `json:"words"`
-		Errors     int    `json:"errors,omitempty"`
-		Warnings   int    `json:"warnings,omitempty"`
-		Markers    int    `json:"markers,omitempty"`
-	}
-
-	includedPaths := make(map[string]bool)
-	var scopedIDs []string
-	var wordCounts []int
-	var allHubs []docInsightRow
-	var allOrphans []docInsightRow
-	var allWeak []docInsightRow
-	var allAttention []docInsightRow
-	var allDocs []docInsightRow
-
-	var docsCount, connectedCount, orphansCount, isolatedCount, totalWords, totalDegree, draftsCount, markersCount, queueItemsCount int
-	var errsCount, warnsCount int
-	queueAnchor := ""
-
-	for _, doc := range snap.vault.Docs {
-		if !inScope(doc.Collection) {
-			continue
-		}
-		includedPaths[doc.RelPath] = true
-		scopedIDs = append(scopedIDs, doc.RelPath)
-		docsCount++
-		totalWords += doc.WordCount
-		wordCounts = append(wordCounts, doc.WordCount)
-		if doc.ListSectionCount > 0 {
-			queueItemsCount += doc.ListSectionCount
-			if queueAnchor == "" && s.cfg.IsHomeCollection(doc.Collection) {
-				queueAnchor = "#home-" + doc.Collection
+	attachURLs := func(rows []insights.DocRow) []insights.DocRow {
+		out := make([]insights.DocRow, len(rows))
+		for i, row := range rows {
+			if doc := snap.vault.ByRelPath[row.File]; doc != nil {
+				row.URL = docURL(doc)
 			}
+			out[i] = row
 		}
-		if doc.IsDraft {
-			draftsCount++
-		}
-		markersCount += len(doc.Markers)
-
-		inC := snap.graph.InboundCount(doc.RelPath)
-		outC := snap.graph.OutboundCount(doc.RelPath)
-		deg := inC + outC
-		totalDegree += deg
-		if deg > 0 {
-			connectedCount++
-		} else {
-			isolatedCount++
-		}
-		isOrphan := snap.graph.IsOrphan(doc.RelPath)
-		if isOrphan {
-			orphansCount++
-		}
-
-		row := docInsightRow{
-			File:       doc.RelPath,
-			URL:        docURL(doc),
-			Collection: doc.Collection,
-			Title:      doc.Title,
-			Inbound:    inC,
-			Outbound:   outC,
-			Degree:     deg,
-			Words:      doc.WordCount,
-			Errors:     errByFile[doc.RelPath],
-			Warnings:   warnByFile[doc.RelPath],
-			Markers:    len(doc.Markers),
-		}
-		allDocs = append(allDocs, row)
-		if deg > 0 {
-			allHubs = append(allHubs, row)
-		}
-		if isOrphan {
-			allOrphans = append(allOrphans, row)
-		}
-		if deg == 1 && !doc.IsOrphanExempt() {
-			allWeak = append(allWeak, row)
-		}
-		if row.Errors > 0 || row.Warnings > 0 || row.Markers > 0 {
-			allAttention = append(allAttention, row)
-		}
-
-		for _, t := range doc.TopicTags {
-			tagCounts[t]++
-			if delim != "" {
-				if idx := strings.Index(t, delim); idx > 0 {
-					hasHierarchicalTags = true
-					domainCounts[t[:idx]]++
-				} else {
-					domainCounts[t]++
-				}
-			}
-		}
-		for i := range linkBuckets {
-			if deg >= linkBuckets[i].min && deg <= linkBuckets[i].max {
-				linkBuckets[i].count++
-				break
-			}
-		}
-		for i := range wordBuckets {
-			if doc.WordCount >= wordBuckets[i].min && doc.WordCount <= wordBuckets[i].max {
-				wordBuckets[i].count++
-				break
-			}
-		}
-		for _, e := range doc.Entries {
-			if len(e.Date) >= 7 {
-				entryMonths[e.Date[:7]]++
-			}
-		}
-	}
-
-	for _, d := range snap.report.Errors {
-		if inScope(d.Collection) {
-			errsCount++
-		}
-	}
-	for _, d := range snap.report.Warnings {
-		if inScope(d.Collection) {
-			warnsCount++
-		}
-	}
-
-	var scopedEdges []graph.Edge
-	for _, e := range snap.graph.Edges {
-		if includedPaths[e.Source] && includedPaths[e.Target] {
-			scopedEdges = append(scopedEdges, e)
-		}
-	}
-	subClusters := computeSubgraphClusters(scopedIDs, scopedEdges)
-	multiClusters := 0
-	for _, c := range subClusters {
-		if len(c) >= 2 {
-			multiClusters++
-		}
-	}
-
-	avgWords := 0
-	medianWords := 0
-	avgDegree := 0.0
-	connectedPct := 0.0
-	if docsCount > 0 {
-		avgWords = int(math.Round(float64(totalWords) / float64(docsCount)))
-		sort.Ints(wordCounts)
-		mid := len(wordCounts) / 2
-		if len(wordCounts)%2 == 1 {
-			medianWords = wordCounts[mid]
-		} else {
-			medianWords = (wordCounts[mid-1] + wordCounts[mid]) / 2
-		}
-		avgDegree = math.Round((float64(totalDegree)/float64(docsCount))*100) / 100
-		connectedPct = math.Round((float64(connectedCount)*100/float64(docsCount))*10) / 10
-	}
-
-	type tagRow struct {
-		Tag   string `json:"tag"`
-		Count int    `json:"count"`
-	}
-	sortTagMap := func(m map[string]int) []tagRow {
-		out := make([]tagRow, 0, len(m))
-		for t, c := range m {
-			out = append(out, tagRow{Tag: t, Count: c})
-		}
-		sort.Slice(out, func(i, j int) bool {
-			if out[i].Count != out[j].Count {
-				return out[i].Count > out[j].Count
-			}
-			return out[i].Tag < out[j].Tag
-		})
 		return out
 	}
-	tags := sortTagMap(tagCounts)
-	domains := []tagRow{}
-	if hasHierarchicalTags {
-		domains = sortTagMap(domainCounts)
-	}
 
-	sort.Slice(allHubs, func(i, j int) bool {
-		if allHubs[i].Degree != allHubs[j].Degree {
-			return allHubs[i].Degree > allHubs[j].Degree
-		}
-		if allHubs[i].Inbound != allHubs[j].Inbound {
-			return allHubs[i].Inbound > allHubs[j].Inbound
-		}
-		return allHubs[i].File < allHubs[j].File
-	})
-	topHubs := allHubs
-	if len(topHubs) > 10 {
-		topHubs = topHubs[:10]
-	}
-
-	sort.Slice(allOrphans, func(i, j int) bool { return allOrphans[i].File < allOrphans[j].File })
-	orphansTotal := len(allOrphans)
-	if len(allOrphans) > 12 {
-		allOrphans = allOrphans[:12]
-	}
-
-	sort.Slice(allWeak, func(i, j int) bool { return allWeak[i].File < allWeak[j].File })
-	weakTotal := len(allWeak)
-	if len(allWeak) > 12 {
-		allWeak = allWeak[:12]
-	}
-
-	sort.Slice(allAttention, func(i, j int) bool {
-		if allAttention[i].Errors != allAttention[j].Errors {
-			return allAttention[i].Errors > allAttention[j].Errors
-		}
-		if allAttention[i].Warnings != allAttention[j].Warnings {
-			return allAttention[i].Warnings > allAttention[j].Warnings
-		}
-		if allAttention[i].Markers != allAttention[j].Markers {
-			return allAttention[i].Markers > allAttention[j].Markers
-		}
-		return allAttention[i].File < allAttention[j].File
-	})
-	attentionTotal := len(allAttention)
-	if len(allAttention) > 12 {
-		allAttention = allAttention[:12]
-	}
-
-	longest := make([]docInsightRow, len(allDocs))
-	copy(longest, allDocs)
-	sort.Slice(longest, func(i, j int) bool {
-		if longest[i].Words != longest[j].Words {
-			return longest[i].Words > longest[j].Words
-		}
-		return longest[i].File < longest[j].File
-	})
-	if len(longest) > 5 {
-		longest = longest[:5]
-	}
-
-	shortest := make([]docInsightRow, len(allDocs))
-	copy(shortest, allDocs)
-	sort.Slice(shortest, func(i, j int) bool {
-		if shortest[i].Words != shortest[j].Words {
-			return shortest[i].Words < shortest[j].Words
-		}
-		return shortest[i].File < shortest[j].File
-	})
-	if len(shortest) > 5 {
-		shortest = shortest[:5]
-	}
-
-	type colOverviewRow struct {
-		Name      string  `json:"name"`
-		Docs      int     `json:"docs"`
-		Words     int     `json:"words"`
-		AvgWords  int     `json:"avg_words"`
-		Orphans   int     `json:"orphans"`
-		AvgDegree float64 `json:"avg_degree"`
-		Errors    int     `json:"errors"`
-		Warnings  int     `json:"warnings"`
-	}
-	colOverview := make([]colOverviewRow, 0, len(s.cfg.CollectionOrder))
-	if colFilter == "" {
-		for _, name := range s.cfg.CollectionOrder {
-			docs := snap.vault.ByCollection[name]
-			var cw, co, cdeg int
-			for _, d := range docs {
-				cw += d.WordCount
-				if snap.graph.IsOrphan(d.RelPath) {
-					co++
-				}
-				cdeg += snap.graph.TotalLinks(d.RelPath)
-			}
-			cAvgW := 0
-			cAvgD := 0.0
-			if len(docs) > 0 {
-				cAvgW = int(math.Round(float64(cw) / float64(len(docs))))
-				cAvgD = math.Round((float64(cdeg)/float64(len(docs)))*100) / 100
-			}
-			colOverview = append(colOverview, colOverviewRow{
-				Name:      name,
-				Docs:      len(docs),
-				Words:     cw,
-				AvgWords:  cAvgW,
-				Orphans:   co,
-				AvgDegree: cAvgD,
-				Errors:    errByCol[name],
-				Warnings:  warnByCol[name],
-			})
-		}
-	}
-
-	type histRow struct {
-		Bucket string `json:"bucket"`
-		Count  int    `json:"count"`
-	}
-	linkHist := make([]histRow, 0, len(linkBuckets))
-	for _, b := range linkBuckets {
-		linkHist = append(linkHist, histRow{Bucket: b.label, Count: b.count})
-	}
-	wordHist := make([]histRow, 0, len(wordBuckets))
-	for _, b := range wordBuckets {
-		wordHist = append(wordHist, histRow{Bucket: b.label, Count: b.count})
-	}
-
-	type entryActRow struct {
-		Period string `json:"period"`
-		Count  int    `json:"count"`
-	}
-	entryAct := make([]entryActRow, 0, len(entryMonths))
-	for p, c := range entryMonths {
-		entryAct = append(entryAct, entryActRow{Period: p, Count: c})
-	}
-	sort.Slice(entryAct, func(i, j int) bool {
-		return entryAct[i].Period < entryAct[j].Period
-	})
-
-	if topHubs == nil {
-		topHubs = []docInsightRow{}
-	}
-	if allOrphans == nil {
-		allOrphans = []docInsightRow{}
-	}
-	if allWeak == nil {
-		allWeak = []docInsightRow{}
-	}
-	if allAttention == nil {
-		allAttention = []docInsightRow{}
+	colOverview := rep.Collections
+	if colFilter != "" {
+		colOverview = []insights.CollectionSummary{}
 	}
 
 	writeJSONResponse(w, http.StatusOK, map[string]any{
 		"collection": colFilter,
 		"summary": map[string]any{
-			"docs":          docsCount,
-			"connected":     connectedCount,
-			"connected_pct": connectedPct,
-			"orphans":       orphansCount,
-			"isolated":      isolatedCount,
-			"clusters":      multiClusters,
-			"edges":         len(scopedEdges),
-			"avg_degree":    avgDegree,
-			"total_words":   totalWords,
-			"avg_words":     avgWords,
-			"median_words":  medianWords,
-			"queue_items":   queueItemsCount,
-			"queue_anchor":  queueAnchor,
-			"drafts":        draftsCount,
-			"errors":        errsCount,
-			"warnings":      warnsCount,
-			"markers":       markersCount,
+			"docs":          rep.Summary.Docs,
+			"connected":     rep.Summary.Connected,
+			"connected_pct": rep.Summary.ConnectedPct,
+			"orphans":       rep.Summary.Orphans,
+			"isolated":      rep.Summary.Isolated,
+			"clusters":      rep.Summary.Clusters,
+			"edges":         rep.Summary.Edges,
+			"avg_degree":    rep.Summary.AvgDegree,
+			"total_words":   rep.Summary.Words,
+			"avg_words":     rep.Summary.AvgWords,
+			"median_words":  rep.Summary.MedianWords,
+			"queue_items":   rep.Summary.QueueItems,
+			"queue_anchor":  rep.QueueAnchor,
+			"drafts":        rep.Summary.Drafts,
+			"errors":        rep.Summary.Errors,
+			"warnings":      rep.Summary.Warnings,
+			"markers":       rep.Summary.Markers,
 		},
-		"domains":          domains,
-		"tags":             tags,
-		"link_histogram":   linkHist,
-		"word_histogram":   wordHist,
-		"top_hubs":         topHubs,
-		"orphans":          allOrphans,
-		"orphans_total":    orphansTotal,
-		"weak_links":       allWeak,
-		"weak_links_total": weakTotal,
-		"attention_docs":   allAttention,
-		"attention_total":  attentionTotal,
-		"shortest_docs":    shortest,
-		"longest_docs":     longest,
+		"domains":          rep.Domains,
+		"tags":             rep.Tags,
+		"link_histogram":   rep.LinkHistogram,
+		"word_histogram":   rep.WordHistogram,
+		"top_hubs":         attachURLs(rep.TopHubs),
+		"orphans":          attachURLs(rep.Orphans),
+		"orphans_total":    rep.OrphansTotal,
+		"weak_links":       attachURLs(rep.WeakLinks),
+		"weak_links_total": rep.WeakLinksTotal,
+		"attention_docs":   attachURLs(rep.AttentionDocs),
+		"attention_total":  rep.AttentionTotal,
+		"shortest_docs":    attachURLs(rep.ShortestDocs),
+		"longest_docs":     attachURLs(rep.LongestDocs),
 		"collections":      colOverview,
 		"git_activity":     snap.gitActivity,
-		"entry_activity":   entryAct,
+		"entry_activity":   rep.EntryActivity,
 	})
 }
 

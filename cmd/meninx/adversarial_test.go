@@ -510,6 +510,42 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 			wantCode:   2,
 			wantSubstr: "invalid --sort",
 		},
+		{
+			name:       "list_negative_limit",
+			args:       []string{"list", "--limit", "-1", "--json"},
+			wantCode:   2,
+			wantSubstr: "--limit",
+		},
+		{
+			name:       "list_invalid_link_bounds",
+			args:       []string{"list", "--min-links", "5", "--max-links", "2", "--json"},
+			wantCode:   2,
+			wantSubstr: "--min-links",
+		},
+		{
+			name:       "inspect_missing_arg",
+			args:       []string{"inspect", "--json"},
+			wantCode:   2,
+			wantSubstr: "usage",
+		},
+		{
+			name:       "inspect_unknown_target",
+			args:       []string{"inspect", "notes/does-not-exist.md", "--json"},
+			wantCode:   1,
+			wantSubstr: "not found",
+		},
+		{
+			name:       "config_unknown_collection",
+			args:       []string{"config", "-c", "nonexistent", "--json"},
+			wantCode:   2,
+			wantSubstr: "unknown collection",
+		},
+		{
+			name:       "config_unknown_flag",
+			args:       []string{"config", "--bogus-flag", "--json"},
+			wantCode:   2,
+			wantSubstr: "bogus-flag",
+		},
 	}
 
 	for _, tc := range cases {
@@ -529,7 +565,7 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 	})
 
 	t.Run("subcommand --help exits 0", func(t *testing.T) {
-		for _, sub := range []string{"check", "list", "stats", "search", "graph", "new", "serve"} {
+		for _, sub := range []string{"check", "list", "stats", "search", "graph", "inspect", "config", "new", "serve"} {
 			var out, errBuf bytes.Buffer
 			code := run([]string{sub, "--help"}, &out, &errBuf, root)
 			if code != 0 {

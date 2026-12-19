@@ -20,6 +20,7 @@ import (
 	"github.com/lopes/meninx/internal/config"
 	"github.com/lopes/meninx/internal/gitmeta"
 	"github.com/lopes/meninx/internal/graph"
+	"github.com/lopes/meninx/internal/insights"
 	"github.com/lopes/meninx/internal/rules"
 	"github.com/lopes/meninx/internal/scaffold"
 	"github.com/lopes/meninx/internal/search"
@@ -147,22 +148,23 @@ func printDiagnostic(w io.Writer, d rules.Diagnostic) {
 }
 
 type listDocRow struct {
-	Collection string   `json:"collection"`
-	File       string   `json:"file"`
-	Slug       string   `json:"slug"`
-	Title      string   `json:"title"`
-	Date       string   `json:"date,omitempty"`
-	Tags       []string `json:"tags"`
-	Draft      bool     `json:"draft"`
-	Orphan     bool     `json:"orphan"`
-	Words      int      `json:"words"`
-	Inbound    int      `json:"inbound"`
-	Outbound   int      `json:"outbound"`
-	Links      int      `json:"links"`
-	Errors     int      `json:"errors"`
-	Warnings   int      `json:"warnings"`
-	Markers    int      `json:"markers"`
-	Modified   string   `json:"modified"`
+	Collection  string   `json:"collection"`
+	File        string   `json:"file"`
+	Slug        string   `json:"slug"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Date        string   `json:"date,omitempty"`
+	Tags        []string `json:"tags"`
+	Draft       bool     `json:"draft"`
+	Orphan      bool     `json:"orphan"`
+	Words       int      `json:"words"`
+	Inbound     int      `json:"inbound"`
+	Outbound    int      `json:"outbound"`
+	Links       int      `json:"links"`
+	Errors      int      `json:"errors"`
+	Warnings    int      `json:"warnings"`
+	Markers     int      `json:"markers"`
+	Modified    string   `json:"modified"`
 }
 
 func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
@@ -170,7 +172,8 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 
 	cfgPath := globalCfg
 	var collection, since, until, tagFilter, sortBy string
-	var entriesMode, draftOnly, orphanOnly, hasErrors, hasMarkers bool
+	var entriesMode, draftOnly, orphanOnly, hasErrors, hasWarnings, hasMarkers bool
+	var limit, minLinks, maxLinks int
 	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, &collection)
 	fs.BoolVar(&entriesMode, "entries", false, "list dated entries instead of documents")
@@ -180,7 +183,11 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 	fs.BoolVar(&draftOnly, "draft", false, "only draft documents")
 	fs.BoolVar(&orphanOnly, "orphan", false, "only orphan documents (0 inbound & 0 outbound)")
 	fs.BoolVar(&hasErrors, "has-errors", false, "only documents with rule errors")
+	fs.BoolVar(&hasWarnings, "has-warnings", false, "only documents with rule warnings")
 	fs.BoolVar(&hasMarkers, "has-markers", false, "only documents or entries with tracked markers")
+	fs.IntVar(&minLinks, "min-links", -1, "minimum total links (inbound + outbound)")
+	fs.IntVar(&maxLinks, "max-links", -1, "maximum total links (inbound + outbound)")
+	fs.IntVar(&limit, "limit", 0, "maximum results (0 for unlimited)")
 	fs.StringVar(&sortBy, "sort", "", "sort key: inbound|outbound|links|words|modified|date|title")
 	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
@@ -192,6 +199,22 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 	case "", "inbound", "outbound", "links", "words", "modified", "date", "title":
 	default:
 		emitCLIError(stdout, stderr, asJSON, "list", fmt.Sprintf("invalid --sort %q", sortBy))
+		return 2
+	}
+	if limit < 0 {
+		emitCLIError(stdout, stderr, asJSON, "list", "--limit must be >= 0")
+		return 2
+	}
+	if minLinks < -1 {
+		emitCLIError(stdout, stderr, asJSON, "list", "--min-links must be >= 0")
+		return 2
+	}
+	if maxLinks < -1 {
+		emitCLIError(stdout, stderr, asJSON, "list", "--max-links must be >= 0")
+		return 2
+	}
+	if minLinks >= 0 && maxLinks >= 0 && minLinks > maxLinks {
+		emitCLIError(stdout, stderr, asJSON, "list", "--min-links cannot exceed --max-links")
 		return 2
 	}
 
@@ -248,6 +271,9 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 			}
 			return entries[i].Line < entries[j].Line
 		})
+		if limit > 0 && len(entries) > limit {
+			entries = entries[:limit]
+		}
 		if asJSON {
 			_ = writeJSON(stdout, entries)
 			return 0
@@ -304,33 +330,44 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 		if hasErrors && errCount[doc.RelPath] == 0 {
 			continue
 		}
+		if hasWarnings && warnCount[doc.RelPath] == 0 {
+			continue
+		}
 		if hasMarkers && len(doc.Markers) == 0 {
+			continue
+		}
+		inC := g.InboundCount(doc.RelPath)
+		outC := g.OutboundCount(doc.RelPath)
+		totalLinks := inC + outC
+		if minLinks >= 0 && totalLinks < minLinks {
+			continue
+		}
+		if maxLinks >= 0 && totalLinks > maxLinks {
 			continue
 		}
 		tags := doc.Tags
 		if tags == nil {
 			tags = []string{}
 		}
-		inC := g.InboundCount(doc.RelPath)
-		outC := g.OutboundCount(doc.RelPath)
 		modTimes[doc.RelPath] = doc.ModTime
 		rows = append(rows, listDocRow{
-			Collection: doc.Collection,
-			File:       doc.RelPath,
-			Slug:       doc.Slug,
-			Title:      doc.Title,
-			Date:       doc.Date,
-			Tags:       tags,
-			Draft:      doc.IsDraft,
-			Orphan:     isOrphan,
-			Words:      doc.WordCount,
-			Inbound:    inC,
-			Outbound:   outC,
-			Links:      inC + outC,
-			Errors:     errCount[doc.RelPath],
-			Warnings:   warnCount[doc.RelPath],
-			Markers:    len(doc.Markers),
-			Modified:   doc.ModTime.UTC().Format(time.RFC3339),
+			Collection:  doc.Collection,
+			File:        doc.RelPath,
+			Slug:        doc.Slug,
+			Title:       doc.Title,
+			Description: doc.Description,
+			Date:        doc.Date,
+			Tags:        tags,
+			Draft:       doc.IsDraft,
+			Orphan:      isOrphan,
+			Words:       doc.WordCount,
+			Inbound:     inC,
+			Outbound:    outC,
+			Links:       totalLinks,
+			Errors:      errCount[doc.RelPath],
+			Warnings:    warnCount[doc.RelPath],
+			Markers:     len(doc.Markers),
+			Modified:    doc.ModTime.UTC().Format(time.RFC3339),
 		})
 	}
 
@@ -371,6 +408,10 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 		return a.File < b.File
 	})
 
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+
 	if asJSON {
 		_ = writeJSON(stdout, rows)
 		return 0
@@ -400,35 +441,23 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 }
 
 type statsSummary struct {
-	Docs       int     `json:"docs"`
-	Entries    int     `json:"entries"`
-	QueueItems int     `json:"queue_items"`
-	Drafts     int     `json:"drafts"`
-	Orphans    int     `json:"orphans"`
-	Words      int     `json:"words"`
-	Edges      int     `json:"edges"`
-	AvgLinks   float64 `json:"avg_links"`
-	Errors     int     `json:"errors"`
-	Warnings   int     `json:"warnings"`
-	Markers    int     `json:"markers"`
-}
-
-type collectionStats struct {
-	Name       string `json:"name"`
-	Docs       int    `json:"docs"`
-	Entries    int    `json:"entries"`
-	QueueItems int    `json:"queue_items"`
-	Drafts     int    `json:"drafts"`
-	Orphans    int    `json:"orphans"`
-	Words      int    `json:"words"`
-	Errors     int    `json:"errors"`
-	Warnings   int    `json:"warnings"`
-	Markers    int    `json:"markers"`
-}
-
-type tagCount struct {
-	Tag   string `json:"tag"`
-	Count int    `json:"count"`
+	Docs         int     `json:"docs"`
+	Entries      int     `json:"entries"`
+	QueueItems   int     `json:"queue_items"`
+	Drafts       int     `json:"drafts"`
+	Connected    int     `json:"connected"`
+	ConnectedPct float64 `json:"connected_pct"`
+	Orphans      int     `json:"orphans"`
+	Isolated     int     `json:"isolated"`
+	Clusters     int     `json:"clusters"`
+	Words        int     `json:"words"`
+	AvgWords     int     `json:"avg_words"`
+	MedianWords  int     `json:"median_words"`
+	Edges        int     `json:"edges"`
+	AvgLinks     float64 `json:"avg_links"`
+	Errors       int     `json:"errors"`
+	Warnings     int     `json:"warnings"`
+	Markers      int     `json:"markers"`
 }
 
 type linkStat struct {
@@ -441,10 +470,23 @@ type linkStat struct {
 }
 
 type statsOutput struct {
-	Summary     statsSummary      `json:"summary"`
-	Collections []collectionStats `json:"collections"`
-	Tags        []tagCount        `json:"tags,omitempty"`
-	Links       []linkStat        `json:"links,omitempty"`
+	Summary        statsSummary                 `json:"summary"`
+	Collections    []insights.CollectionSummary `json:"collections"`
+	Tags           []insights.TagCount          `json:"tags,omitempty"`
+	Links          []linkStat                   `json:"links,omitempty"`
+	Domains        []insights.TagCount          `json:"domains,omitempty"`
+	LinkHistogram  []insights.HistBucket        `json:"link_histogram,omitempty"`
+	WordHistogram  []insights.HistBucket        `json:"word_histogram,omitempty"`
+	TopHubs        []insights.DocRow            `json:"top_hubs,omitempty"`
+	Orphans        []insights.DocRow            `json:"orphans,omitempty"`
+	OrphansTotal   int                          `json:"orphans_total,omitempty"`
+	WeakLinks      []insights.DocRow            `json:"weak_links,omitempty"`
+	WeakLinksTotal int                          `json:"weak_links_total,omitempty"`
+	AttentionDocs  []insights.DocRow            `json:"attention_docs,omitempty"`
+	AttentionTotal int                          `json:"attention_total,omitempty"`
+	ShortestDocs   []insights.DocRow            `json:"shortest_docs,omitempty"`
+	LongestDocs    []insights.DocRow            `json:"longest_docs,omitempty"`
+	EntryActivity  []insights.ActivityRow       `json:"entry_activity,omitempty"`
 }
 
 func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
@@ -452,11 +494,12 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 
 	cfgPath := globalCfg
 	var collection string
-	var showTags, showLinks bool
+	var showTags, showLinks, showInsights bool
 	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, &collection)
 	fs.BoolVar(&showTags, "tags", false, "include tag breakdown (excludes workflow_tags)")
 	fs.BoolVar(&showLinks, "links", false, "include link density breakdown")
+	fs.BoolVar(&showInsights, "insights", false, "include dashboard insights (hubs, weak links, outliers, histograms, domains)")
 	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
 	if _, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "stats"); !ok {
@@ -480,47 +523,19 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	}
 	g := graph.Build(v)
 	rep := rules.Evaluate(v, g)
+	ins := insights.Compute(v, g, rep, collection)
 
-	colErrs := make(map[string]int)
-	colWarns := make(map[string]int)
-	for _, d := range rep.Errors {
-		colErrs[d.Collection]++
-	}
-	for _, d := range rep.Warnings {
-		colWarns[d.Collection]++
-	}
-
-	out := statsOutput{}
-	tagCounts := make(map[string]int)
-	var linkStats []linkStat
+	// Keep edges/avg_links backward-compatible: when scoped to a collection, edges counts
+	// outgoing edges from that collection (matching prior stats CLI semantics), while
+	// avg_links matches insights.AvgDegree for full-vault and edge-based avg when scoped.
 	includedPaths := make(map[string]bool)
-
+	var linkStats []linkStat
 	for _, colName := range cfg.CollectionOrder {
 		if collection != "" && colName != collection {
 			continue
 		}
-		cs := collectionStats{
-			Name:     colName,
-			Errors:   colErrs[colName],
-			Warnings: colWarns[colName],
-		}
 		for _, doc := range v.ByCollection[colName] {
 			includedPaths[doc.RelPath] = true
-			cs.Docs++
-			cs.Entries += len(doc.Entries)
-			cs.QueueItems += doc.ListSectionCount
-			cs.Words += doc.WordCount
-			cs.Markers += len(doc.Markers)
-			if doc.IsDraft {
-				cs.Drafts++
-			}
-			if g.IsOrphan(doc.RelPath) {
-				cs.Orphans++
-			}
-			// Exclude workflow_tags (use TopicTags).
-			for _, t := range doc.TopicTags {
-				tagCounts[t]++
-			}
 			inC := g.InboundCount(doc.RelPath)
 			outC := g.OutboundCount(doc.RelPath)
 			linkStats = append(linkStats, linkStat{
@@ -532,47 +547,46 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 				Total:      inC + outC,
 			})
 		}
-		out.Collections = append(out.Collections, cs)
-		out.Summary.Docs += cs.Docs
-		out.Summary.Entries += cs.Entries
-		out.Summary.QueueItems += cs.QueueItems
-		out.Summary.Drafts += cs.Drafts
-		out.Summary.Orphans += cs.Orphans
-		out.Summary.Words += cs.Words
-		out.Summary.Errors += cs.Errors
-		out.Summary.Warnings += cs.Warnings
-		out.Summary.Markers += cs.Markers
 	}
-
 	edgeCount := 0
 	for _, e := range g.Edges {
 		if collection == "" || includedPaths[e.Source] {
 			edgeCount++
 		}
 	}
-	out.Summary.Edges = edgeCount
-	if out.Summary.Docs > 0 {
-		out.Summary.AvgLinks = float64(edgeCount*2) / float64(out.Summary.Docs)
-		out.Summary.AvgLinks = float64(int(out.Summary.AvgLinks*100+0.5)) / 100
+	avgLinks := 0.0
+	if ins.Summary.Docs > 0 {
+		avgLinks = float64(edgeCount*2) / float64(ins.Summary.Docs)
+		avgLinks = float64(int(avgLinks*100+0.5)) / 100
+	}
+
+	out := statsOutput{
+		Summary: statsSummary{
+			Docs:         ins.Summary.Docs,
+			Entries:      ins.Summary.Entries,
+			QueueItems:   ins.Summary.QueueItems,
+			Drafts:       ins.Summary.Drafts,
+			Connected:    ins.Summary.Connected,
+			ConnectedPct: ins.Summary.ConnectedPct,
+			Orphans:      ins.Summary.Orphans,
+			Isolated:     ins.Summary.Isolated,
+			Clusters:     ins.Summary.Clusters,
+			Words:        ins.Summary.Words,
+			AvgWords:     ins.Summary.AvgWords,
+			MedianWords:  ins.Summary.MedianWords,
+			Edges:        edgeCount,
+			AvgLinks:     avgLinks,
+			Errors:       ins.Summary.Errors,
+			Warnings:     ins.Summary.Warnings,
+			Markers:      ins.Summary.Markers,
+		},
+		Collections: ins.Collections,
 	}
 
 	if showTags {
-		tags := make([]tagCount, 0, len(tagCounts))
-		for t, c := range tagCounts {
-			tags = append(tags, tagCount{Tag: t, Count: c})
-		}
-		// Deterministic tie-breaker: (-count, tag_asc).
-		sort.Slice(tags, func(i, j int) bool {
-			if tags[i].Count != tags[j].Count {
-				return tags[i].Count > tags[j].Count
-			}
-			return tags[i].Tag < tags[j].Tag
-		})
-		out.Tags = tags
+		out.Tags = ins.Tags
 	}
-
 	if showLinks {
-		// Deterministic tie-breaker: (-total_links, path_asc).
 		sort.Slice(linkStats, func(i, j int) bool {
 			if linkStats[i].Total != linkStats[j].Total {
 				return linkStats[i].Total > linkStats[j].Total
@@ -581,15 +595,32 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		})
 		out.Links = linkStats
 	}
+	if showInsights {
+		out.Domains = ins.Domains
+		out.LinkHistogram = ins.LinkHistogram
+		out.WordHistogram = ins.WordHistogram
+		out.TopHubs = ins.TopHubs
+		out.Orphans = ins.Orphans
+		out.OrphansTotal = ins.OrphansTotal
+		out.WeakLinks = ins.WeakLinks
+		out.WeakLinksTotal = ins.WeakLinksTotal
+		out.AttentionDocs = ins.AttentionDocs
+		out.AttentionTotal = ins.AttentionTotal
+		out.ShortestDocs = ins.ShortestDocs
+		out.LongestDocs = ins.LongestDocs
+		out.EntryActivity = ins.EntryActivity
+	}
 
 	if asJSON {
 		_ = writeJSON(stdout, out)
 		return 0
 	}
 
-	fmt.Fprintf(stdout, "Vault: %d docs, %d entries, %d queue items, %d drafts, %d orphans, %d words, %d edges (avg %.2f links/doc), %d errors, %d warnings, %d markers\n\n",
-		out.Summary.Docs, out.Summary.Entries, out.Summary.QueueItems, out.Summary.Drafts,
-		out.Summary.Orphans, out.Summary.Words, out.Summary.Edges, out.Summary.AvgLinks,
+	fmt.Fprintf(stdout, "Vault: %d docs (%d connected, %.1f%%), %d entries, %d queue items, %d drafts, %d orphans, %d words (med %dw / avg %dw), %d edges (avg %.2f links/doc), %d errors, %d warnings, %d markers\n\n",
+		out.Summary.Docs, out.Summary.Connected, out.Summary.ConnectedPct,
+		out.Summary.Entries, out.Summary.QueueItems, out.Summary.Drafts,
+		out.Summary.Orphans, out.Summary.Words, out.Summary.MedianWords, out.Summary.AvgWords,
+		out.Summary.Edges, out.Summary.AvgLinks,
 		out.Summary.Errors, out.Summary.Warnings, out.Summary.Markers)
 
 	fmt.Fprintf(stdout, "%-14s %5s %7s %5s %6s %7s %7s %6s %7s\n",
@@ -609,6 +640,53 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		fmt.Fprintln(stdout, "\nLinks:")
 		for _, ls := range out.Links {
 			fmt.Fprintf(stdout, "  %-42s total=%-3d in=%-3d out=%-3d\n", ls.File, ls.Total, ls.Inbound, ls.Outbound)
+		}
+	}
+	if showInsights {
+		fmt.Fprintln(stdout, "\nTop Connected Hubs:")
+		if len(out.TopHubs) == 0 {
+			fmt.Fprintln(stdout, "  (none)")
+		}
+		for _, h := range out.TopHubs {
+			fmt.Fprintf(stdout, "  %-42s deg=%-3d (in=%d out=%d)  %s\n", h.File, h.Degree, h.Inbound, h.Outbound, h.Title)
+		}
+		if out.OrphansTotal > 0 || out.WeakLinksTotal > 0 || out.AttentionTotal > 0 {
+			fmt.Fprintln(stdout, "\nNeeds Attention:")
+			if out.OrphansTotal > 0 {
+				fmt.Fprintf(stdout, "  Tracked Orphans (%d):\n", out.OrphansTotal)
+				for _, d := range out.Orphans {
+					fmt.Fprintf(stdout, "    %-42s %dw  %s\n", d.File, d.Words, d.Title)
+				}
+			}
+			if out.WeakLinksTotal > 0 {
+				fmt.Fprintf(stdout, "  Weakly Linked — 1 link (%d):\n", out.WeakLinksTotal)
+				for _, d := range out.WeakLinks {
+					fmt.Fprintf(stdout, "    %-42s (in=%d out=%d)  %s\n", d.File, d.Inbound, d.Outbound, d.Title)
+				}
+			}
+			if out.AttentionTotal > 0 {
+				fmt.Fprintf(stdout, "  Diagnostics / Markers (%d):\n", out.AttentionTotal)
+				for _, d := range out.AttentionDocs {
+					fmt.Fprintf(stdout, "    %-42s err=%d warn=%d markers=%d  %s\n", d.File, d.Errors, d.Warnings, d.Markers, d.Title)
+				}
+			}
+		}
+		if len(out.Domains) > 0 {
+			fmt.Fprintln(stdout, "\nTag Domains:")
+			for _, dom := range out.Domains {
+				fmt.Fprintf(stdout, "  %-24s %d\n", dom.Tag, dom.Count)
+			}
+		}
+		if len(out.LongestDocs) > 0 {
+			fmt.Fprintln(stdout, "\nWord Count Outliers:")
+			fmt.Fprintln(stdout, "  Longest:")
+			for _, d := range out.LongestDocs[:min(3, len(out.LongestDocs))] {
+				fmt.Fprintf(stdout, "    %-42s %dw  %s\n", d.File, d.Words, d.Title)
+			}
+			fmt.Fprintln(stdout, "  Shortest:")
+			for _, d := range out.ShortestDocs[:min(3, len(out.ShortestDocs))] {
+				fmt.Fprintf(stdout, "    %-42s %dw  %s\n", d.File, d.Words, d.Title)
+			}
 		}
 	}
 	return 0

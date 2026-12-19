@@ -391,3 +391,235 @@ collections:
 		t.Fatalf("list --orphan = %+v, want only notes/unlinked-note.md", rows)
 	}
 }
+
+func TestCLIInspectConfigStatsInsightsAndListFilters(t *testing.T) {
+	root := makeSyntheticCLIVault(t)
+
+	t.Run("inspect resolves by path, bundle dir, collection/slug, and bare slug", func(t *testing.T) {
+		for _, target := range []string{
+			"notes/alpha-note.md",
+			"notes/alpha-note",
+			"alpha-note",
+		} {
+			var out, errBuf bytes.Buffer
+			if code := run([]string{"inspect", target, "--json"}, &out, &errBuf, root); code != 0 {
+				t.Fatalf("inspect %q exited %d: stdout=%s stderr=%s", target, code, out.String(), errBuf.String())
+			}
+			var doc struct {
+				Collection string `json:"collection"`
+				File       string `json:"file"`
+				Title      string `json:"title"`
+				Draft      bool   `json:"draft"`
+				Inbound    []struct {
+					File string `json:"file"`
+				} `json:"inbound"`
+				Outbound []struct {
+					File string `json:"file"`
+				} `json:"outbound"`
+				Frontmatter map[string]any `json:"frontmatter"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+				t.Fatalf("inspect %q invalid JSON: %v\n%s", target, err, out.String())
+			}
+			if doc.Collection != "notes" || doc.File != "notes/alpha-note.md" || doc.Title != "Alpha Backpressure" || !doc.Draft {
+				t.Fatalf("inspect %q unexpected doc: %+v", target, doc)
+			}
+			if len(doc.Inbound) != 2 || len(doc.Outbound) != 2 {
+				t.Fatalf("inspect %q expected 2 inbound (beta, journal) & 2 outbound (beta, sample-post), got in=%+v out=%+v", target, doc.Inbound, doc.Outbound)
+			}
+			if doc.Frontmatter["title"] != "Alpha Backpressure" {
+				t.Fatalf("inspect %q missing frontmatter title: %+v", target, doc.Frontmatter)
+			}
+		}
+
+		// Bundle directory resolution + bundle_files + plain-text output.
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"inspect", "posts/sample-post", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("inspect posts/sample-post exited %d: %s", code, errBuf.String())
+		}
+		var postDoc struct {
+			File        string `json:"file"`
+			Description string `json:"description"`
+			Image       string `json:"image"`
+			BundleFiles []struct {
+				Name string `json:"name"`
+			} `json:"bundle_files"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &postDoc); err != nil {
+			t.Fatal(err)
+		}
+		if postDoc.File != "posts/sample-post/index.md" || postDoc.Description != "Synthetic post" || postDoc.Image != "og.webp" || len(postDoc.BundleFiles) != 1 {
+			t.Fatalf("unexpected bundle inspect: %+v", postDoc)
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"inspect", "posts/sample-post"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("plain inspect exited %d: %s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "Sample Post") || !strings.Contains(out.String(), "Inbound (1):") {
+			t.Fatalf("unexpected plain inspect output:\n%s", out.String())
+		}
+	})
+
+	t.Run("inspect detects ambiguous bare slug across collections", func(t *testing.T) {
+		ambRoot := t.TempDir()
+		writeCLITestFile(t, ambRoot, ".config/meninx/config.yaml", `
+version: 1
+scope: { mode: allow, patterns: ["notes/**", "posts/**"] }
+collections:
+  notes: { path: "notes", layout: "flat" }
+  posts: { path: "posts", layout: "bundle", index_file: "index.md" }
+`)
+		writeCLITestFile(t, ambRoot, "notes/shared-slug.md", "---\ntitle: Note Copy\n---\nBody.\n")
+		writeCLITestFile(t, ambRoot, "posts/shared-slug/index.md", "---\ntitle: Post Copy\n---\nBody.\n")
+
+		var out, errBuf bytes.Buffer
+		code := run([]string{"inspect", "shared-slug", "--json"}, &out, &errBuf, ambRoot)
+		if code != 1 {
+			t.Fatalf("expected exit 1 on ambiguous slug, got %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "ambiguous") || !strings.Contains(out.String(), "notes/shared-slug.md") {
+			t.Fatalf("expected actionable ambiguous error listing candidates: %s", out.String())
+		}
+	})
+
+	t.Run("config --json and scoped -c report active schema and collections", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"config", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("config exited %d: %s", code, errBuf.String())
+		}
+		var cfgResp struct {
+			Version     int    `json:"version"`
+			Source      string `json:"source"`
+			VaultRoot   string `json:"vault_root"`
+			Collections []struct {
+				Name   string `json:"name"`
+				Layout string `json:"layout"`
+				Rules  struct {
+					Frontmatter struct {
+						Required []string `json:"required"`
+					} `json:"frontmatter"`
+				} `json:"rules"`
+			} `json:"collections"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &cfgResp); err != nil {
+			t.Fatalf("invalid config JSON: %v\n%s", err, out.String())
+		}
+		if cfgResp.Version != 1 || cfgResp.Source != "repo" || len(cfgResp.Collections) != 4 {
+			t.Fatalf("unexpected config output: %+v", cfgResp)
+		}
+		if cfgResp.Collections[0].Name != "notes" || len(cfgResp.Collections[0].Rules.Frontmatter.Required) != 2 {
+			t.Fatalf("unexpected notes collection schema: %+v", cfgResp.Collections[0])
+		}
+
+		// Collection-scoped config + plain text.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"config", "-c", "posts"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("config -c posts exited %d: %s", code, errBuf.String())
+		}
+		_, tablePart, found := strings.Cut(out.String(), "COLLECTION")
+		if !found || !strings.Contains(tablePart, "posts") || strings.Contains(tablePart, "journal") {
+			t.Fatalf("unexpected scoped config text:\n%s", out.String())
+		}
+	})
+
+	t.Run("stats --insights --json exposes dashboard insights matching HTTP API", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"stats", "--insights", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("stats --insights exited %d: %s", code, errBuf.String())
+		}
+		var st struct {
+			Summary struct {
+				Docs         int     `json:"docs"`
+				Connected    int     `json:"connected"`
+				ConnectedPct float64 `json:"connected_pct"`
+				MedianWords  int     `json:"median_words"`
+				AvgWords     int     `json:"avg_words"`
+			} `json:"summary"`
+			Domains []struct {
+				Tag   string `json:"tag"`
+				Count int    `json:"count"`
+			} `json:"domains"`
+			TopHubs []struct {
+				File   string `json:"file"`
+				Degree int    `json:"degree"`
+			} `json:"top_hubs"`
+			WeakLinks []struct {
+				File string `json:"file"`
+			} `json:"weak_links"`
+			LongestDocs []struct {
+				File string `json:"file"`
+			} `json:"longest_docs"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &st); err != nil {
+			t.Fatalf("invalid stats --insights JSON: %v\n%s", err, out.String())
+		}
+		if st.Summary.Docs != 5 || st.Summary.Connected != 4 || st.Summary.ConnectedPct != 80.0 {
+			t.Fatalf("unexpected insights summary: %+v", st.Summary)
+		}
+		if len(st.TopHubs) == 0 || st.TopHubs[0].File != "notes/alpha-note.md" {
+			t.Fatalf("expected alpha-note as top hub, got %+v", st.TopHubs)
+		}
+		if len(st.Domains) < 2 || len(st.LongestDocs) == 0 {
+			t.Fatalf("expected domains and longest_docs populated: domains=%+v longest=%+v", st.Domains, st.LongestDocs)
+		}
+
+		// Plain text --insights renders cleanly.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"stats", "--insights"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("plain stats --insights exited %d: %s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "Top Connected Hubs:") || !strings.Contains(out.String(), "Alpha Backpressure") {
+			t.Fatalf("expected hubs section in plain stats --insights:\n%s", out.String())
+		}
+	})
+
+	t.Run("list supports --limit, --min-links, --max-links, --has-warnings, and description in JSON", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"list", "--sort", "links", "--limit", "2", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("list --limit exited %d: %s", code, errBuf.String())
+		}
+		var rows []struct {
+			File        string `json:"file"`
+			Description string `json:"description"`
+			Links       int    `json:"links"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0].File != "notes/alpha-note.md" {
+			t.Fatalf("expected top 2 linked docs starting with alpha-note, got %+v", rows)
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"list", "-c", "posts", "--min-links", "1", "--max-links", "1", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("list --min-links/--max-links exited %d: %s", code, errBuf.String())
+		}
+		rows = nil
+		if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].File != "posts/sample-post/index.md" || rows[0].Description != "Synthetic post" {
+			t.Fatalf("expected sample-post with description, got %+v", rows)
+		}
+
+		// Add an orphan warning note to verify --has-warnings.
+		writeCLITestFile(t, root, "notes/lonely-note.md", "---\ntitle: Lonely Note\ntags: [eng:go]\n---\nIsolated note.\n")
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"list", "--has-warnings", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("list --has-warnings exited %d: %s", code, errBuf.String())
+		}
+		rows = nil
+		if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].File != "notes/lonely-note.md" {
+			t.Fatalf("expected only notes/lonely-note.md with warning, got %+v", rows)
+		}
+	})
+}

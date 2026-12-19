@@ -117,13 +117,13 @@ type Config struct {
 }
 
 type ScopeConfig struct {
-	Mode     ScopeMode `yaml:"mode"`
-	Patterns []string  `yaml:"patterns"`
+	Mode     ScopeMode `yaml:"mode" json:"mode"`
+	Patterns []string  `yaml:"patterns" json:"patterns"`
 }
 
 type TagsConfig struct {
-	Delimiter      string `yaml:"delimiter"`
-	InlineHashtags bool   `yaml:"inline_hashtags"`
+	Delimiter      string `yaml:"delimiter" json:"delimiter"`
+	InlineHashtags bool   `yaml:"inline_hashtags" json:"inline_hashtags"`
 }
 
 type ServeConfig struct {
@@ -171,9 +171,9 @@ type CollectionConfig struct {
 }
 
 type OverrideConfig struct {
-	Match    string      `yaml:"match"`
-	Template string      `yaml:"template"`
-	Rules    RulesConfig `yaml:"rules"`
+	Match    string      `yaml:"match" json:"match"`
+	Template string      `yaml:"template" json:"template,omitempty"`
+	Rules    RulesConfig `yaml:"rules" json:"rules"`
 }
 
 // KnownRuleNames lists the closed catalog of suppressible rule IDs.
@@ -199,17 +199,17 @@ func IsValidIgnoreRule(name string) bool {
 }
 
 type RulesConfig struct {
-	Ignore      []string         `yaml:"ignore"`
-	Slug        SlugRules        `yaml:"slug"`
-	Frontmatter FrontmatterRules `yaml:"frontmatter"`
-	Tags        TagRules         `yaml:"tags"`
-	WordCount   WordCountRules   `yaml:"word_count"`
-	Headings    HeadingRules     `yaml:"headings"`
-	Entries     EntryRules       `yaml:"entries"`
-	Links       LinkRules        `yaml:"links"`
-	Assets      AssetRules       `yaml:"assets"`
-	Orphans     OrphanRules      `yaml:"orphans"`
-	Markers     MarkerRules      `yaml:"markers"`
+	Ignore      []string         `yaml:"ignore" json:"ignore,omitempty"`
+	Slug        SlugRules        `yaml:"slug" json:"slug"`
+	Frontmatter FrontmatterRules `yaml:"frontmatter" json:"frontmatter"`
+	Tags        TagRules         `yaml:"tags" json:"tags"`
+	WordCount   WordCountRules   `yaml:"word_count" json:"word_count"`
+	Headings    HeadingRules     `yaml:"headings" json:"headings"`
+	Entries     EntryRules       `yaml:"entries" json:"entries"`
+	Links       LinkRules        `yaml:"links" json:"links"`
+	Assets      AssetRules       `yaml:"assets" json:"assets"`
+	Orphans     OrphanRules      `yaml:"orphans" json:"orphans"`
+	Markers     MarkerRules      `yaml:"markers" json:"markers"`
 }
 
 // Ignores reports whether rule is suppressed by RulesConfig.Ignore (exact match or "*").
@@ -223,51 +223,51 @@ func (r RulesConfig) Ignores(rule string) bool {
 }
 
 type SlugRules struct {
-	Pattern   string `yaml:"pattern"`
-	MaxLength *int   `yaml:"max_length"`
+	Pattern   string `yaml:"pattern" json:"pattern,omitempty"`
+	MaxLength *int   `yaml:"max_length" json:"max_length,omitempty"`
 }
 
 type FrontmatterRules struct {
-	Required        []string          `yaml:"required"`
-	MaxLength       map[string]int    `yaml:"max_length"`
-	Equals          map[string]string `yaml:"equals"`
-	MatchSlug       string            `yaml:"match_slug"`
-	MatchSlugGroups map[string]int    `yaml:"match_slug_groups"`
-	DraftField      string            `yaml:"draft_field"`
-	IgnoreField     string            `yaml:"ignore_field"`
+	Required        []string          `yaml:"required" json:"required,omitempty"`
+	MaxLength       map[string]int    `yaml:"max_length" json:"max_length,omitempty"`
+	Equals          map[string]string `yaml:"equals" json:"equals,omitempty"`
+	MatchSlug       string            `yaml:"match_slug" json:"match_slug,omitempty"`
+	MatchSlugGroups map[string]int    `yaml:"match_slug_groups" json:"match_slug_groups,omitempty"`
+	DraftField      string            `yaml:"draft_field" json:"draft_field,omitempty"`
+	IgnoreField     string            `yaml:"ignore_field" json:"ignore_field,omitempty"`
 }
 
 type TagRules struct {
-	Pattern       string   `yaml:"pattern"`
-	AllowedValues []string `yaml:"allowed_values"`
-	WorkflowTags  []string `yaml:"workflow_tags"`
-	Min           *int     `yaml:"min"`
-	Max           *int     `yaml:"max"`
+	Pattern       string   `yaml:"pattern" json:"pattern,omitempty"`
+	AllowedValues []string `yaml:"allowed_values" json:"allowed_values,omitempty"`
+	WorkflowTags  []string `yaml:"workflow_tags" json:"workflow_tags,omitempty"`
+	Min           *int     `yaml:"min" json:"min,omitempty"`
+	Max           *int     `yaml:"max" json:"max,omitempty"`
 }
 
 type WordCountRules struct {
-	Min             *int     `yaml:"min"`
-	Max             *int     `yaml:"max"`
-	TargetMax       *int     `yaml:"target_max"`
-	ExcludeSections []string `yaml:"exclude_sections"`
+	Min             *int     `yaml:"min" json:"min,omitempty"`
+	Max             *int     `yaml:"max" json:"max,omitempty"`
+	TargetMax       *int     `yaml:"target_max" json:"target_max,omitempty"`
+	ExcludeSections []string `yaml:"exclude_sections" json:"exclude_sections,omitempty"`
 }
 
 type HeadingRules struct {
-	Required          []string `yaml:"required"`
-	RequiredPatterns  []string `yaml:"required_patterns"`
-	Forbidden         []string `yaml:"forbidden"`
-	ForbiddenPatterns []string `yaml:"forbidden_patterns"`
+	Required          []string `yaml:"required" json:"required,omitempty"`
+	RequiredPatterns  []string `yaml:"required_patterns" json:"required_patterns,omitempty"`
+	Forbidden         []string `yaml:"forbidden" json:"forbidden,omitempty"`
+	ForbiddenPatterns []string `yaml:"forbidden_patterns" json:"forbidden_patterns,omitempty"`
 }
 
 type EntryRules struct {
-	HeadingPattern       string `yaml:"heading_pattern"`
-	DateGroup            *int   `yaml:"date_group"`
-	TitleGroup           *int   `yaml:"title_group"`
-	ValidateCalendarDate *bool  `yaml:"validate_calendar_date"`
-	RequirePeriodMatch   *bool  `yaml:"require_period_match"`
-	Order                string `yaml:"order"`
-	SubheadingsMinLevel  *int   `yaml:"subheadings_min_level"`
-	InlineTagsPrefix     string `yaml:"inline_tags_prefix"`
+	HeadingPattern       string `yaml:"heading_pattern" json:"heading_pattern,omitempty"`
+	DateGroup            *int   `yaml:"date_group" json:"date_group,omitempty"`
+	TitleGroup           *int   `yaml:"title_group" json:"title_group,omitempty"`
+	ValidateCalendarDate *bool  `yaml:"validate_calendar_date" json:"validate_calendar_date,omitempty"`
+	RequirePeriodMatch   *bool  `yaml:"require_period_match" json:"require_period_match,omitempty"`
+	Order                string `yaml:"order" json:"order,omitempty"`
+	SubheadingsMinLevel  *int   `yaml:"subheadings_min_level" json:"subheadings_min_level,omitempty"`
+	InlineTagsPrefix     string `yaml:"inline_tags_prefix" json:"inline_tags_prefix,omitempty"`
 }
 
 func (e EntryRules) Enabled() bool {
@@ -275,21 +275,21 @@ func (e EntryRules) Enabled() bool {
 }
 
 type LinkRules struct {
-	Style                string   `yaml:"style"`
-	AllowParentTraversal *bool    `yaml:"allow_parent_traversal"`
-	AllowSelf            *bool    `yaml:"allow_self"`
-	RequireMDTarget      *bool    `yaml:"require_md_target"`
-	AllowedTargets       []string `yaml:"allowed_targets"`
-	IgnorePrefixes       []string `yaml:"ignore_prefixes"`
+	Style                string   `yaml:"style" json:"style,omitempty"`
+	AllowParentTraversal *bool    `yaml:"allow_parent_traversal" json:"allow_parent_traversal,omitempty"`
+	AllowSelf            *bool    `yaml:"allow_self" json:"allow_self,omitempty"`
+	RequireMDTarget      *bool    `yaml:"require_md_target" json:"require_md_target,omitempty"`
+	AllowedTargets       []string `yaml:"allowed_targets" json:"allowed_targets,omitempty"`
+	IgnorePrefixes       []string `yaml:"ignore_prefixes" json:"ignore_prefixes,omitempty"`
 }
 
 type AssetRules struct {
-	MatchExtensions   []string `yaml:"match_extensions"`
-	Required          []string `yaml:"required"`
-	AllowedExtensions []string `yaml:"allowed_extensions"`
-	MaxBytes          *int64   `yaml:"max_bytes"`
-	MaxNameLength     *int     `yaml:"max_name_length"`
-	DraftSkip         []string `yaml:"draft_skip"`
+	MatchExtensions   []string `yaml:"match_extensions" json:"match_extensions,omitempty"`
+	Required          []string `yaml:"required" json:"required,omitempty"`
+	AllowedExtensions []string `yaml:"allowed_extensions" json:"allowed_extensions,omitempty"`
+	MaxBytes          *int64   `yaml:"max_bytes" json:"max_bytes,omitempty"`
+	MaxNameLength     *int     `yaml:"max_name_length" json:"max_name_length,omitempty"`
+	DraftSkip         []string `yaml:"draft_skip" json:"draft_skip,omitempty"`
 }
 
 func (a AssetRules) Enabled() bool {
@@ -298,12 +298,12 @@ func (a AssetRules) Enabled() bool {
 }
 
 type OrphanRules struct {
-	Warn       *bool    `yaml:"warn"`
-	ExemptTags []string `yaml:"exempt_tags"`
+	Warn       *bool    `yaml:"warn" json:"warn,omitempty"`
+	ExemptTags []string `yaml:"exempt_tags" json:"exempt_tags,omitempty"`
 }
 
 type MarkerRules struct {
-	Track []string `yaml:"track"`
+	Track []string `yaml:"track" json:"track,omitempty"`
 }
 
 // Load resolves configuration via strict 5-tier first-match precedence.

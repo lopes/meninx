@@ -118,7 +118,7 @@ meninx list -c journal --entries --since 2026-01-01 --json
 
 ### 4. Deterministic `--json` Contract for Scripts & AI Agents
 
-Every query/scaffolding verb (`check`, `list`, `stats`, `search`, `graph --format json`, `new`, `version`) emits deterministic JSON on `stdout` and honors a strict error envelope on every failure path (`exit 1` for rule/scaffold failures, `exit 2` for flag/config/load errors):
+Every query/scaffolding verb (`check`, `list`, `stats`, `search`, `graph --format json`, `inspect`, `config`, `new`, `version`) emits deterministic JSON on `stdout` and honors a strict error envelope on every failure path (`exit 1` for rule/scaffold/not-found failures, `exit 2` for flag/config/load errors):
 
 ```json
 {
@@ -152,10 +152,12 @@ Every query verb supports `--config <path>`, `-c / --collection <name>`, and `--
 | :--- | :--- | :--- |
 | `meninx serve [file\|dir]` | Start ephemeral offline HTML workspace on `127.0.0.1` | `--host`, `--port 1313`, `--open`, `--dry-run` |
 | `meninx check` | Validate declarative rules (exit `0` clean, `1` errors, `2` config/usage) | `-c`, `--staged`, `--json` |
-| `meninx list` | Filterable, sortable document or dated-entry inventory | `-c`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-markers`, `--sort`, `--json` |
-| `meninx stats` | Quantitative dashboard (counts, drafts, orphans, tags, links, markers) | `-c`, `--tags`, `--links`, `--json` |
+| `meninx list` | Filterable, sortable document or dated-entry inventory | `-c`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-warnings`, `--has-markers`, `--min-links`, `--max-links`, `--limit`, `--sort`, `--json` |
+| `meninx stats` | Quantitative dashboard (counts, drafts, orphans, tags, links, insights) | `-c`, `--tags`, `--links`, `--insights`, `--json` |
 | `meninx search <query>` | Field-weighted BM25 or `--regex` search across docs or entries | `-c`, `--tag`, `--entries`, `--since`, `--until`, `--regex`, `--limit`, `--json` |
 | `meninx graph` | Export cross-collection knowledge graph | `-c`, `--format <mermaid\|dot\|json>`, `--min-degree`, `--json` |
+| `meninx inspect <path\|slug>` | Deep single-document inspection (metadata, links, headings, diagnostics, assets) | `--json` |
+| `meninx config` | Introspect active vault configuration, collections, rules, and templates | `-c`, `--json` |
 | `meninx new <collection> [target]` | Exclusive-create scaffold from Go `text/template` (`O_CREATE\|O_EXCL`) | `--dry-run`, `--json` |
 | `meninx version` | Print binary version | `--json` |
 
