@@ -93,6 +93,10 @@ func run(args []string, stdout, stderr io.Writer, workDir string) int {
 		return runSearch(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "graph":
 		return runGraph(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
+	case "inspect":
+		return runInspect(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
+	case "config":
+		return runConfig(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "new":
 		return runNew(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "serve":
@@ -182,9 +186,11 @@ Usage:
 Commands:
   check      Validate declarative collection rules (exit 0 clean, 1 violations)
   list       Filterable, sortable document or entry inventory
-  stats      Quantitative vault dashboard (counts, tags, links, markers)
+  stats      Quantitative vault dashboard (counts, tags, links, insights)
   search     Ranked BM25 or --regex search across documents or entries
   graph      Export cross-collection knowledge graph (mermaid, dot, json)
+  inspect    Deep single-document inspection (metadata, links, headings, rules)
+  config     Introspect active vault configuration, collections, and rules
   new        Scaffold a new document via exclusive create (O_CREATE|O_EXCL)
   serve      Start ephemeral offline HTML workspace on 127.0.0.1
   version    Print version

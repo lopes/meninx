@@ -346,10 +346,12 @@ Every read/query verb supports `--json` for deterministic consumption by shell p
 | :--- | :--- | :--- |
 | **`serve [file\|dir]`** | Start ephemeral in-memory HTML workspace on `127.0.0.1` with live-reload | `--port 1313`, `--open`, `--dry-run` |
 | **`search <query>`** | Ranked full-text, title, slug, frontmatter, tag, and entry search across collections | `--tag`, `--collection`, `--entries`, `--since`, `--until`, `--regex`, `--limit`, `--json` |
-| **`list`** | Filterable, sortable document (or entry) inventory with graph & rule metadata | `--collection`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-markers`, `--sort <inbound\|outbound\|links\|words\|modified\|date\|title>`, `--json` |
-| **`stats`** | Quantitative vault dashboard (counts, entries, queue items, drafts, orphans, tags, link density, markers) | `--collection`, `--tags`, `--links`, `--json` |
+| **`list`** | Filterable, sortable document (or entry) inventory with graph & rule metadata | `--collection`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-warnings`, `--has-markers`, `--min-links`, `--max-links`, `--limit`, `--sort <inbound\|outbound\|links\|words\|modified\|date\|title>`, `--json` |
+| **`stats`** | Quantitative vault dashboard (counts, entries, queue items, drafts, orphans, tags, link density, insights, markers) | `--collection`, `--tags`, `--links`, `--insights`, `--json` |
 | **`check`** | Run declarative collection rules; exit `0` (clean) or `1` (violations) | `--collection`, `--staged` (Git pre-commit), `--json` |
 | **`graph`** | Export resolved cross-collection knowledge graph or connected clusters | `--collection`, `--format <mermaid\|dot\|json>`, `--min-degree N` |
+| **`inspect <path\|slug>`** | Deep single-document inspection (frontmatter, metadata, bounds, headings, inbound/outbound/unresolved links, diagnostics, bundle assets) | `--json` |
+| **`config`** | Introspect active vault configuration, scope, serve settings, collections, rules, and templates | `--collection`, `--json` |
 | **`new <collection> [target]`** | Scaffold a new file from the collection (or matching override) Go `text/template` (`O_CREATE\|O_EXCL`) | `--dry-run` *(omitting `[target]` expands `default_slug`, e.g., `date:2006-01`)* |
 
 ### Deterministic Sorting, `--staged` & `new` Semantics
@@ -460,6 +462,7 @@ meninx/
 │   ├── vault/                  # Scope filter (allow|block), longest-path collection owner, frontmatter, entry & asset loader
 │   ├── graph/                  # Cross-collection AST link resolver, url_prefix, backlinks, orphans, clusters
 │   ├── rules/                  # Closed declarative rule engine (incl. overrides, entries & assets) & violation types
+│   ├── insights/               # Pure shared vault analytics (hubs, orphans, weak links, histograms, domains)
 │   ├── search/                 # In-memory field-weighted BM25 + optional regex matcher
 │   ├── render/                 # Goldmark pipeline (GFM, alerts, math passthrough, TOC, Chroma CSS classes)
 │   ├── gitmeta/                # Optional read-only git log stats & --staged file list

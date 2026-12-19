@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **CLI ↔ Web UI & AI-Agent Parity (`internal/{config,insights,server}`, `cmd/meninx`, `AGENTS.md`):**
+  - Added `meninx inspect <path|slug> [--json]` for surgical single-document inspection (frontmatter, metadata, word bounds, headings, inbound/outbound/unresolved links, markers, entries, bundle assets, and diagnostics) resolving by vault path, bundle dir, `<collection>/<slug>`, or unique bare slug.
+  - Added `meninx config [-c <col>] [--json]` to introspect active config source, vault root, scope, serve theme mode, collections, overrides, templates, and rules in one deterministic call.
+  - Extracted pure shared `internal/insights` package consumed identically by `/api/stats` and `meninx stats [--insights] [--json]` (exposing connected ratio, median/avg words, top hubs, tracked orphans, 1-link weak docs, attention docs, word/link histograms, tag domains, and outliers).
+  - Extended `meninx list` with `--limit N`, `--min-links N`, `--max-links N`, `--has-warnings`, and `description` in `--json` output.
+  - Strengthened `AGENTS.md` with the **Web UI ↔ CLI `--json` Parity** Golden Rule, a **New Web View / API Endpoint** checklist, and branching/parallel-agent safety rules.
 - **Dashboard Homepage, Pinned Home Collections & Collection Navigation (`internal/{config,server}`, `web/`):**
   - Promoted the Vault Health & Knowledge Graph dashboard directly to `/` (via the `meninx` brand link), moved the full-vault Explorer to `/all`, and redirected legacy `/charts` routes cleanly to `/` and `/c/<collection>`.
   - Added `serve.home_collections` in YAML config to render pinned collections (e.g., an inbox or capture queue) inline below a divider on `/` with full Markdown rendering and automatic omission from the top navigation bar.

@@ -33,8 +33,9 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
 | [`internal/search/`](internal/search/) | **Search Engine:** Field-weighted BM25 + `--regex` search over documents and dated entries. | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
 | [`internal/render/`](internal/render/) | **Markdown Renderer:** Goldmark pipeline (GFM, alerts, TOC, direct Chroma CSS-class renderer, Mermaid, KaTeX passthrough, `allow_unsafe_html`). | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`), `goldmark`, `chroma/v2`. |
 | [`internal/rules/`](internal/rules/) | **Rule Engine:** Closed declarative rule evaluator, `--staged` / collection filtering, diagnostics. | `internal/config`, `internal/vault`, `internal/graph`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
-| [`internal/server/`](internal/server/) | **Offline HTTP Workspace:** Loopback HTTP server, JSON APIs, confined user CSS & local image serving, `fsnotify` + SSE live-reload. | `internal/{config,gitmeta,graph,render,rules,search,vault}`, `web`, stdlib (no `os/exec`), `fsnotify`. **Never imports `internal/scaffold`.** |
-| [`cmd/meninx/`](cmd/meninx/) | **CLI Entrypoint:** Flag parsing, command dispatch, deterministic exit codes, `--json` error envelope (`{"ok": false, ...}`). | `internal/{config,gitmeta,graph,rules,scaffold,search,server,vault}`, stdlib (no `net/http`). Zero third-party imports. |
+| [`internal/insights/`](internal/insights/) | **Vault Insights:** Pure shared analytics (hubs, orphans, weak links, attention docs, word/link histograms, tag domains, collection summaries) consumed identically by CLI and HTTP server. | `internal/config`, `internal/vault`, `internal/graph`, `internal/rules`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
+| [`internal/server/`](internal/server/) | **Offline HTTP Workspace:** Loopback HTTP server, JSON APIs, confined user CSS & local image serving, `fsnotify` + SSE live-reload. | `internal/{config,gitmeta,graph,insights,render,rules,search,vault}`, `web`, stdlib (no `os/exec`), `fsnotify`. **Never imports `internal/scaffold`.** |
+| [`cmd/meninx/`](cmd/meninx/) | **CLI Entrypoint:** Flag parsing, command dispatch, deterministic exit codes, `--json` error envelope (`{"ok": false, ...}`). | `internal/{config,gitmeta,graph,insights,rules,scaffold,search,server,vault}`, stdlib (no `net/http`). Zero third-party imports. |
 
 ---
 
@@ -46,9 +47,16 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
    - Prove every parser or CLI hardening fix with a table-driven test in [cmd/meninx/adversarial_test.go](cmd/meninx/adversarial_test.go).
 2. **Strict Test-Driven Development (`Red -> Green -> Refactor`):**
    - Write a failing unit or adversarial test first, implement the minimal change to turn it green, then refactor while keeping all verification gates at 0 errors.
-3. **Minimalist Dependency Gate:**
+3. **Every Capability Is CLI + `--json` Drivable (Web UI ↔ CLI Parity):**
+   - Everything rendered in the browser workspace must have an equivalent deterministic CLI + `--json` path—never leave vault analytics, schema metadata, or backlink views exclusively inside `internal/server`:
+     - `meninx config [-c <col>] --json` — Introspect active config source, scope, serve settings, collections, templates, and rules.
+     - `meninx inspect <path|slug> --json` — Deep single-document inspection (frontmatter, bounds, headings, inbound/outbound/unresolved links, diagnostics, markers, bundle assets).
+     - `meninx stats [-c <col>] [--tags] [--links] [--insights] --json` — Vault health summary, hubs, orphans, weak links, outliers, histograms, and tag domains (shared via `internal/insights`).
+     - `meninx list [-c <col>] [--tag ...] [--min-links N] [--max-links N] [--limit N] [--draft|--orphan|--has-errors|--has-warnings|--has-markers] [--entries] --json` — Filterable, sortable inventory.
+     - `meninx search <query> [--entries] [--regex] --json` · `meninx graph --format json` · `meninx check [--staged] --json` · `meninx new <col> [target] [--dry-run] --json`.
+4. **Minimalist Dependency Gate:**
    - Solve problems with the Go standard library first. Never add a module to `go.mod` without explicit maintainer approval; [arch_test.go](arch_test.go) fails `go test` on any unapproved direct dependency or third-party import.
-4. **Repo Hygiene & Link Integrity:**
+5. **Repo Hygiene & Link Integrity:**
    - Never commit workstation paths, local file-URI links, personal identifiers, or broken relative Markdown links; [hygiene_test.go](hygiene_test.go) scans `git ls-files -z`, `README.md`, and `docs/` on every test run.
 
 ---
@@ -56,11 +64,12 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
 ## 4. Checklists ("How to Add X")
 
 - **New Rule:** Add typed field + merge/validation in [`internal/config/config.go`](internal/config/config.go) -> implement evaluation in [`internal/rules/rules.go`](internal/rules/rules.go) -> add config & rule unit tests (`config_test.go`, `rules_test.go`) -> document semantics in [`docs/rfc-001-meninx.md`](docs/rfc-001-meninx.md) and [`README.md`](README.md).
-- **New CLI Command:** Wire dispatch in [`cmd/meninx/main.go`](cmd/meninx/main.go) -> implement handler in [`cmd/meninx/commands.go`](cmd/meninx/commands.go) using `parseSubcommandFlags` and `emitCLIError` (supporting `--config`, `--json` success + `{"ok": false, ...}` error envelope, and `--help` exit `0`) -> add E2E & adversarial tests in [`cmd/meninx/cli_test.go`](cmd/meninx/cli_test.go) and [`cmd/meninx/adversarial_test.go`](cmd/meninx/adversarial_test.go) -> update [`README.md`](README.md).
+- **New CLI Command:** Wire dispatch in [`cmd/meninx/main.go`](cmd/meninx/main.go) -> implement handler in [`cmd/meninx/`](cmd/meninx/) using `parseSubcommandFlags` and `emitCLIError` (supporting `--config`, `--json` success + `{"ok": false, ...}` error envelope, and `--help` exit `0`) -> add E2E & adversarial tests in [`cmd/meninx/cli_test.go`](cmd/meninx/cli_test.go) and [`cmd/meninx/adversarial_test.go`](cmd/meninx/adversarial_test.go) -> update [`README.md`](README.md) and [`AGENTS.md`](AGENTS.md).
+- **New Web View / API Endpoint:** Keep shared computation in pure core packages (`internal/{insights,graph,search,rules}`) so CLI parity stays 1:1 -> wire read-only `GET`/`HEAD` route in [`internal/server/server.go`](internal/server/server.go) with strict CSP & `EvalSymlinks` confinement -> scope CSS strictly to `.meninx-*` (dark & light BYO-CSS safe) -> add tests in [`internal/server/server_test.go`](internal/server/server_test.go).
 
 ---
 
-## 5. Verification Gates & Git Workflow
+## 5. Verification Gates, Branching & Parallel Safety
 
 Run all gates (0 errors) before committing—or enable the tracked pre-commit hook once via `git config core.hooksPath .githooks`:
 
@@ -72,4 +81,5 @@ go test -race -count=1 ./...
 CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/meninx ./cmd/meninx
 ```
 
-- Follow [Scoped Commits](https://scopedcommits.com/) (`<scope>: <imperative description>`, lowercase scope, no trailing period, cryptographically signed).
+- **Branching & Scoped Commits:** Never commit directly to `main` (`git checkout -b <branch-name>`). Follow [Scoped Commits](https://scopedcommits.com/) (`<scope>: <imperative description>`, lowercase scope, no trailing period, zero AI trailers, cryptographically signed).
+- **Parallel Agents & Shared Files:** Isolate concurrent agents in separate worktrees/branches (`share` / `branch`). Keep edits to shared routing/config files (`main.go`, `commands.go`, `config.go`, `handlers.go`) small and surgical, re-reading target lines immediately before editing.
