@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -137,6 +138,12 @@ type docPageData struct {
 	Errors         []rules.Diagnostic
 	Warnings       []rules.Diagnostic
 	WordBoundLabel string
+}
+
+type chartsPageData struct {
+	layoutData
+	SelectedCollection string
+	TotalDocs          int
 }
 
 func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layoutData {
@@ -343,10 +350,14 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	if stats.Warnings > 0 {
 		warnTone = "warn"
 	}
+	chartsURL := "/charts"
+	if colFilter != "" {
+		chartsURL = "/charts?c=" + url.QueryEscape(colFilter)
+	}
 	statItems = append(statItems,
 		statLink{Label: "Drafts", Value: stats.Drafts, URL: buildURL(map[string]string{"filter": "draft", "view": ""}), Active: !entriesView && facet == "draft"},
 		statLink{Label: "Orphans", Value: stats.Orphans, URL: buildURL(map[string]string{"filter": "orphan", "view": ""}), Active: !entriesView && facet == "orphan"},
-		statLink{Label: "Edges", Value: stats.Edges, URL: "/charts"},
+		statLink{Label: "Edges", Value: stats.Edges, URL: chartsURL},
 		statLink{Label: "Errors", Value: stats.Errors, URL: buildURL(map[string]string{"filter": "errors", "view": ""}), Active: !entriesView && facet == "errors", Tone: errTone},
 		statLink{Label: "Warnings", Value: stats.Warnings, URL: buildURL(map[string]string{"filter": "warnings", "view": ""}), Active: !entriesView && facet == "warnings", Tone: warnTone},
 		statLink{Label: "Markers", Value: stats.Markers, URL: buildURL(map[string]string{"filter": "markers", "view": ""}), Active: !entriesView && facet == "markers"},
@@ -624,7 +635,7 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 		Outbound:       outbound,
 		Errors:         snap.report.ErrorsForPath(doc.RelPath),
 		Warnings:       snap.report.WarningsForPath(doc.RelPath),
-		WordBoundLabel: formatWordBounds(doc.WordCount, doc.EffectiveRules.WordCount),
+		WordBoundLabel: formatWordBounds(doc.WordCount, doc.EffectiveRules.WordCount, doc.IgnoresRule("word_count")),
 	}
 
 	s.renderHTML(w, s.docTmpl, data)
@@ -632,9 +643,25 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCharts(w http.ResponseWriter, r *http.Request) {
 	snap := s.current()
-	layout := s.buildLayoutData(snap, "Charts & Knowledge Graph", "charts")
+	colFilter := strings.TrimSpace(r.URL.Query().Get("c"))
+	if colFilter != "" {
+		if _, ok := s.cfg.Collections[colFilter]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	title := "Insights & Knowledge Graph"
+	if colFilter != "" {
+		title = colFilter + " — Insights & Knowledge Graph"
+	}
+	layout := s.buildLayoutData(snap, title, "charts")
 	layout.IncludeCharts = true
-	s.renderHTML(w, s.chartsTmpl, layout)
+	data := chartsPageData{
+		layoutData:         layout,
+		SelectedCollection: colFilter,
+		TotalDocs:          len(snap.vault.Docs),
+	}
+	s.renderHTML(w, s.chartsTmpl, data)
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
@@ -755,20 +782,44 @@ func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 	snap := s.current()
+	colFilter := strings.TrimSpace(r.URL.Query().Get("c"))
+	if colFilter != "" {
+		if _, ok := s.cfg.Collections[colFilter]; !ok {
+			writeJSONResponse(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("unknown collection %q", colFilter)})
+			return
+		}
+	}
 
+	errByFile := make(map[string]int)
+	warnByFile := make(map[string]int)
+	errByCol := make(map[string]int)
+	warnByCol := make(map[string]int)
+	for _, d := range snap.report.Errors {
+		errByFile[d.File]++
+		errByCol[d.Collection]++
+	}
+	for _, d := range snap.report.Warnings {
+		warnByFile[d.File]++
+		warnByCol[d.Collection]++
+	}
+
+	delim := s.cfg.Tags.Delimiter
 	tagCounts := make(map[string]int)
+	domainCounts := make(map[string]int)
+	hasHierarchicalTags := false
 	entryMonths := make(map[string]int)
+
 	linkBuckets := []struct {
 		label string
 		min   int
 		max   int
 		count int
 	}{
-		{"0 (orphan)", 0, 0, 0},
-		{"1–2 links", 1, 2, 0},
-		{"3–5 links", 3, 5, 0},
-		{"6–10 links", 6, 10, 0},
-		{"11+ links", 11, 1 << 30, 0},
+		{"0 (isolated)", 0, 0, 0},
+		{"1 link", 1, 1, 0},
+		{"2–3 links", 2, 3, 0},
+		{"4–6 links", 4, 6, 0},
+		{"7+ links", 7, 1 << 30, 0},
 	}
 	wordBuckets := []struct {
 		label string
@@ -783,11 +834,98 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 		{"1501+w", 1501, 1 << 30, 0},
 	}
 
+	type docInsightRow struct {
+		File       string `json:"file"`
+		URL        string `json:"url"`
+		Collection string `json:"collection"`
+		Title      string `json:"title"`
+		Inbound    int    `json:"inbound"`
+		Outbound   int    `json:"outbound"`
+		Degree     int    `json:"degree"`
+		Words      int    `json:"words"`
+		Errors     int    `json:"errors,omitempty"`
+		Warnings   int    `json:"warnings,omitempty"`
+		Markers    int    `json:"markers,omitempty"`
+	}
+
+	includedPaths := make(map[string]bool)
+	var scopedIDs []string
+	var wordCounts []int
+	var allHubs []docInsightRow
+	var allOrphans []docInsightRow
+	var allWeak []docInsightRow
+	var allAttention []docInsightRow
+	var allDocs []docInsightRow
+
+	var docsCount, connectedCount, orphansCount, isolatedCount, totalWords, totalDegree, draftsCount, markersCount int
+	var errsCount, warnsCount int
+
 	for _, doc := range snap.vault.Docs {
+		if colFilter != "" && doc.Collection != colFilter {
+			continue
+		}
+		includedPaths[doc.RelPath] = true
+		scopedIDs = append(scopedIDs, doc.RelPath)
+		docsCount++
+		totalWords += doc.WordCount
+		wordCounts = append(wordCounts, doc.WordCount)
+		if doc.IsDraft {
+			draftsCount++
+		}
+		markersCount += len(doc.Markers)
+
+		inC := snap.graph.InboundCount(doc.RelPath)
+		outC := snap.graph.OutboundCount(doc.RelPath)
+		deg := inC + outC
+		totalDegree += deg
+		if deg > 0 {
+			connectedCount++
+		} else {
+			isolatedCount++
+		}
+		isOrphan := snap.graph.IsOrphan(doc.RelPath)
+		if isOrphan {
+			orphansCount++
+		}
+
+		row := docInsightRow{
+			File:       doc.RelPath,
+			URL:        docURL(doc),
+			Collection: doc.Collection,
+			Title:      doc.Title,
+			Inbound:    inC,
+			Outbound:   outC,
+			Degree:     deg,
+			Words:      doc.WordCount,
+			Errors:     errByFile[doc.RelPath],
+			Warnings:   warnByFile[doc.RelPath],
+			Markers:    len(doc.Markers),
+		}
+		allDocs = append(allDocs, row)
+		if deg > 0 {
+			allHubs = append(allHubs, row)
+		}
+		if isOrphan {
+			allOrphans = append(allOrphans, row)
+		}
+		if deg == 1 && !doc.IsOrphanExempt() {
+			allWeak = append(allWeak, row)
+		}
+		if row.Errors > 0 || row.Warnings > 0 || row.Markers > 0 {
+			allAttention = append(allAttention, row)
+		}
+
 		for _, t := range doc.TopicTags {
 			tagCounts[t]++
+			if delim != "" {
+				if idx := strings.Index(t, delim); idx > 0 {
+					hasHierarchicalTags = true
+					domainCounts[t[:idx]]++
+				} else {
+					domainCounts[t]++
+				}
+			}
 		}
-		deg := snap.graph.TotalLinks(doc.RelPath)
 		for i := range linkBuckets {
 			if deg >= linkBuckets[i].min && deg <= linkBuckets[i].max {
 				linkBuckets[i].count++
@@ -807,20 +945,178 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	for _, d := range snap.report.Errors {
+		if colFilter == "" || d.Collection == colFilter {
+			errsCount++
+		}
+	}
+	for _, d := range snap.report.Warnings {
+		if colFilter == "" || d.Collection == colFilter {
+			warnsCount++
+		}
+	}
+
+	var scopedEdges []graph.Edge
+	for _, e := range snap.graph.Edges {
+		if includedPaths[e.Source] && includedPaths[e.Target] {
+			scopedEdges = append(scopedEdges, e)
+		}
+	}
+	subClusters := computeSubgraphClusters(scopedIDs, scopedEdges)
+	multiClusters := 0
+	for _, c := range subClusters {
+		if len(c) >= 2 {
+			multiClusters++
+		}
+	}
+
+	avgWords := 0
+	medianWords := 0
+	avgDegree := 0.0
+	connectedPct := 0.0
+	if docsCount > 0 {
+		avgWords = int(math.Round(float64(totalWords) / float64(docsCount)))
+		sort.Ints(wordCounts)
+		mid := len(wordCounts) / 2
+		if len(wordCounts)%2 == 1 {
+			medianWords = wordCounts[mid]
+		} else {
+			medianWords = (wordCounts[mid-1] + wordCounts[mid]) / 2
+		}
+		avgDegree = math.Round((float64(totalDegree)/float64(docsCount))*100) / 100
+		connectedPct = math.Round((float64(connectedCount)*100/float64(docsCount))*10) / 10
+	}
+
 	type tagRow struct {
 		Tag   string `json:"tag"`
 		Count int    `json:"count"`
 	}
-	tags := make([]tagRow, 0, len(tagCounts))
-	for t, c := range tagCounts {
-		tags = append(tags, tagRow{Tag: t, Count: c})
-	}
-	sort.Slice(tags, func(i, j int) bool {
-		if tags[i].Count != tags[j].Count {
-			return tags[i].Count > tags[j].Count
+	sortTagMap := func(m map[string]int) []tagRow {
+		out := make([]tagRow, 0, len(m))
+		for t, c := range m {
+			out = append(out, tagRow{Tag: t, Count: c})
 		}
-		return tags[i].Tag < tags[j].Tag
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Count != out[j].Count {
+				return out[i].Count > out[j].Count
+			}
+			return out[i].Tag < out[j].Tag
+		})
+		return out
+	}
+	tags := sortTagMap(tagCounts)
+	domains := []tagRow{}
+	if hasHierarchicalTags {
+		domains = sortTagMap(domainCounts)
+	}
+
+	sort.Slice(allHubs, func(i, j int) bool {
+		if allHubs[i].Degree != allHubs[j].Degree {
+			return allHubs[i].Degree > allHubs[j].Degree
+		}
+		if allHubs[i].Inbound != allHubs[j].Inbound {
+			return allHubs[i].Inbound > allHubs[j].Inbound
+		}
+		return allHubs[i].File < allHubs[j].File
 	})
+	topHubs := allHubs
+	if len(topHubs) > 10 {
+		topHubs = topHubs[:10]
+	}
+
+	sort.Slice(allOrphans, func(i, j int) bool { return allOrphans[i].File < allOrphans[j].File })
+	orphansTotal := len(allOrphans)
+	if len(allOrphans) > 12 {
+		allOrphans = allOrphans[:12]
+	}
+
+	sort.Slice(allWeak, func(i, j int) bool { return allWeak[i].File < allWeak[j].File })
+	weakTotal := len(allWeak)
+	if len(allWeak) > 12 {
+		allWeak = allWeak[:12]
+	}
+
+	sort.Slice(allAttention, func(i, j int) bool {
+		if allAttention[i].Errors != allAttention[j].Errors {
+			return allAttention[i].Errors > allAttention[j].Errors
+		}
+		if allAttention[i].Warnings != allAttention[j].Warnings {
+			return allAttention[i].Warnings > allAttention[j].Warnings
+		}
+		if allAttention[i].Markers != allAttention[j].Markers {
+			return allAttention[i].Markers > allAttention[j].Markers
+		}
+		return allAttention[i].File < allAttention[j].File
+	})
+	attentionTotal := len(allAttention)
+	if len(allAttention) > 12 {
+		allAttention = allAttention[:12]
+	}
+
+	longest := make([]docInsightRow, len(allDocs))
+	copy(longest, allDocs)
+	sort.Slice(longest, func(i, j int) bool {
+		if longest[i].Words != longest[j].Words {
+			return longest[i].Words > longest[j].Words
+		}
+		return longest[i].File < longest[j].File
+	})
+	if len(longest) > 5 {
+		longest = longest[:5]
+	}
+
+	shortest := make([]docInsightRow, len(allDocs))
+	copy(shortest, allDocs)
+	sort.Slice(shortest, func(i, j int) bool {
+		if shortest[i].Words != shortest[j].Words {
+			return shortest[i].Words < shortest[j].Words
+		}
+		return shortest[i].File < shortest[j].File
+	})
+	if len(shortest) > 5 {
+		shortest = shortest[:5]
+	}
+
+	type colOverviewRow struct {
+		Name      string  `json:"name"`
+		Docs      int     `json:"docs"`
+		Words     int     `json:"words"`
+		AvgWords  int     `json:"avg_words"`
+		Orphans   int     `json:"orphans"`
+		AvgDegree float64 `json:"avg_degree"`
+		Errors    int     `json:"errors"`
+		Warnings  int     `json:"warnings"`
+	}
+	colOverview := make([]colOverviewRow, 0, len(s.cfg.CollectionOrder))
+	if colFilter == "" {
+		for _, name := range s.cfg.CollectionOrder {
+			docs := snap.vault.ByCollection[name]
+			var cw, co, cdeg int
+			for _, d := range docs {
+				cw += d.WordCount
+				if snap.graph.IsOrphan(d.RelPath) {
+					co++
+				}
+				cdeg += snap.graph.TotalLinks(d.RelPath)
+			}
+			cAvgW := 0
+			cAvgD := 0.0
+			if len(docs) > 0 {
+				cAvgW = int(math.Round(float64(cw) / float64(len(docs))))
+				cAvgD = math.Round((float64(cdeg)/float64(len(docs)))*100) / 100
+			}
+			colOverview = append(colOverview, colOverviewRow{
+				Name:      name,
+				Docs:      len(docs),
+				Words:     cw,
+				AvgWords:  cAvgW,
+				Orphans:   co,
+				AvgDegree: cAvgD,
+				Errors:    errByCol[name],
+				Warnings:  warnByCol[name],
+			})
+		}
+	}
 
 	type histRow struct {
 		Bucket string `json:"bucket"`
@@ -847,17 +1143,66 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 		return entryAct[i].Period < entryAct[j].Period
 	})
 
+	if topHubs == nil {
+		topHubs = []docInsightRow{}
+	}
+	if allOrphans == nil {
+		allOrphans = []docInsightRow{}
+	}
+	if allWeak == nil {
+		allWeak = []docInsightRow{}
+	}
+	if allAttention == nil {
+		allAttention = []docInsightRow{}
+	}
+
 	writeJSONResponse(w, http.StatusOK, map[string]any{
-		"tags":           tags,
-		"link_histogram": linkHist,
-		"word_histogram": wordHist,
-		"git_activity":   snap.gitActivity,
-		"entry_activity": entryAct,
+		"collection": colFilter,
+		"summary": map[string]any{
+			"docs":          docsCount,
+			"connected":     connectedCount,
+			"connected_pct": connectedPct,
+			"orphans":       orphansCount,
+			"isolated":      isolatedCount,
+			"clusters":      multiClusters,
+			"edges":         len(scopedEdges),
+			"avg_degree":    avgDegree,
+			"total_words":   totalWords,
+			"avg_words":     avgWords,
+			"median_words":  medianWords,
+			"drafts":        draftsCount,
+			"errors":        errsCount,
+			"warnings":      warnsCount,
+			"markers":       markersCount,
+		},
+		"domains":          domains,
+		"tags":             tags,
+		"link_histogram":   linkHist,
+		"word_histogram":   wordHist,
+		"top_hubs":         topHubs,
+		"orphans":          allOrphans,
+		"orphans_total":    orphansTotal,
+		"weak_links":       allWeak,
+		"weak_links_total": weakTotal,
+		"attention_docs":   allAttention,
+		"attention_total":  attentionTotal,
+		"shortest_docs":    shortest,
+		"longest_docs":     longest,
+		"collections":      colOverview,
+		"git_activity":     snap.gitActivity,
+		"entry_activity":   entryAct,
 	})
 }
 
 func (s *Server) handleAPIGraph(w http.ResponseWriter, r *http.Request) {
 	snap := s.current()
+	colFilter := strings.TrimSpace(r.URL.Query().Get("c"))
+	if colFilter != "" {
+		if _, ok := s.cfg.Collections[colFilter]; !ok {
+			writeJSONResponse(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("unknown collection %q", colFilter)})
+			return
+		}
+	}
 	delim := s.cfg.Tags.Delimiter
 
 	type nodeJSON struct {
@@ -867,14 +1212,22 @@ func (s *Server) handleAPIGraph(w http.ResponseWriter, r *http.Request) {
 		Title      string   `json:"title"`
 		Domain     string   `json:"domain"`
 		Tags       []string `json:"tags"`
+		Words      int      `json:"words"`
 		Inbound    int      `json:"inbound"`
 		Outbound   int      `json:"outbound"`
 		Degree     int      `json:"degree"`
 		Orphan     bool     `json:"orphan"`
+		Isolated   bool     `json:"isolated"`
 	}
 
 	nodes := make([]nodeJSON, 0, len(snap.vault.Docs))
+	included := make(map[string]bool, len(snap.vault.Docs))
+	nodeIDs := make([]string, 0, len(snap.vault.Docs))
+
 	for _, doc := range snap.vault.Docs {
+		if colFilter != "" && doc.Collection != colFilter {
+			continue
+		}
 		domain := ""
 		if len(doc.TopicTags) > 0 {
 			domain = doc.TopicTags[0]
@@ -890,6 +1243,8 @@ func (s *Server) handleAPIGraph(w http.ResponseWriter, r *http.Request) {
 		if tags == nil {
 			tags = []string{}
 		}
+		included[doc.RelPath] = true
+		nodeIDs = append(nodeIDs, doc.RelPath)
 		nodes = append(nodes, nodeJSON{
 			ID:         doc.RelPath,
 			URL:        docURL(doc),
@@ -897,27 +1252,67 @@ func (s *Server) handleAPIGraph(w http.ResponseWriter, r *http.Request) {
 			Title:      doc.Title,
 			Domain:     domain,
 			Tags:       tags,
+			Words:      doc.WordCount,
 			Inbound:    inC,
 			Outbound:   outC,
 			Degree:     inC + outC,
-			Orphan:     inC == 0 && outC == 0,
+			Orphan:     snap.graph.IsOrphan(doc.RelPath),
+			Isolated:   snap.graph.IsIsolated(doc.RelPath),
 		})
 	}
 
-	edges := snap.graph.Edges
-	if edges == nil {
-		edges = []graph.Edge{}
+	edges := make([]graph.Edge, 0, len(snap.graph.Edges))
+	for _, e := range snap.graph.Edges {
+		if included[e.Source] && included[e.Target] {
+			edges = append(edges, e)
+		}
 	}
-	clusters := snap.graph.Clusters()
-	if clusters == nil {
-		clusters = [][]string{}
-	}
+	clusters := computeSubgraphClusters(nodeIDs, edges)
 
 	writeJSONResponse(w, http.StatusOK, map[string]any{
-		"nodes":    nodes,
-		"edges":    edges,
-		"clusters": clusters,
+		"collection": colFilter,
+		"nodes":      nodes,
+		"edges":      edges,
+		"clusters":   clusters,
 	})
+}
+
+func computeSubgraphClusters(nodeIDs []string, edges []graph.Edge) [][]string {
+	adj := make(map[string][]string, len(nodeIDs))
+	for _, e := range edges {
+		adj[e.Source] = append(adj[e.Source], e.Target)
+		adj[e.Target] = append(adj[e.Target], e.Source)
+	}
+	visited := make(map[string]bool, len(nodeIDs))
+	clusters := make([][]string, 0)
+	for _, id := range nodeIDs {
+		if visited[id] {
+			continue
+		}
+		visited[id] = true
+		queue := []string{id}
+		var comp []string
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			comp = append(comp, cur)
+			for _, nxt := range adj[cur] {
+				if !visited[nxt] {
+					visited[nxt] = true
+					queue = append(queue, nxt)
+				}
+			}
+		}
+		sort.Strings(comp)
+		clusters = append(clusters, comp)
+	}
+	sort.Slice(clusters, func(i, j int) bool {
+		if len(clusters[i]) != len(clusters[j]) {
+			return len(clusters[i]) > len(clusters[j])
+		}
+		return clusters[i][0] < clusters[j][0]
+	})
+	return clusters
 }
 
 var allowedDocAssetExts = map[string]bool{
@@ -1166,7 +1561,10 @@ func buildHierarchicalTagTree(counts map[string]int, delim string, urlFor func(s
 	return nodes
 }
 
-func formatWordBounds(words int, r config.WordCountRules) string {
+func formatWordBounds(words int, r config.WordCountRules, ignored bool) string {
+	if ignored {
+		return fmt.Sprintf("%d words", words)
+	}
 	var parts []string
 	if r.Min != nil {
 		parts = append(parts, fmt.Sprintf("min %d", *r.Min))

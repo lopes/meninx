@@ -175,7 +175,30 @@ type OverrideConfig struct {
 	Rules    RulesConfig `yaml:"rules"`
 }
 
+// KnownRuleNames lists the closed catalog of suppressible rule IDs.
+var KnownRuleNames = []string{
+	"assets",
+	"entries",
+	"forbidden_extensions",
+	"frontmatter",
+	"headings",
+	"layout",
+	"links",
+	"orphans",
+	"required_files",
+	"slug",
+	"strict_overrides",
+	"tags",
+	"word_count",
+}
+
+// IsValidIgnoreRule reports whether name is a recognized rule ID or "*" (suppress all rules).
+func IsValidIgnoreRule(name string) bool {
+	return name == "*" || slices.Contains(KnownRuleNames, name)
+}
+
 type RulesConfig struct {
+	Ignore      []string         `yaml:"ignore"`
 	Slug        SlugRules        `yaml:"slug"`
 	Frontmatter FrontmatterRules `yaml:"frontmatter"`
 	Tags        TagRules         `yaml:"tags"`
@@ -186,6 +209,16 @@ type RulesConfig struct {
 	Assets      AssetRules       `yaml:"assets"`
 	Orphans     OrphanRules      `yaml:"orphans"`
 	Markers     MarkerRules      `yaml:"markers"`
+}
+
+// Ignores reports whether rule is suppressed by RulesConfig.Ignore (exact match or "*").
+func (r RulesConfig) Ignores(rule string) bool {
+	for _, ig := range r.Ignore {
+		if ig == "*" || ig == rule {
+			return true
+		}
+	}
+	return false
 }
 
 type SlugRules struct {
@@ -200,6 +233,7 @@ type FrontmatterRules struct {
 	MatchSlug       string            `yaml:"match_slug"`
 	MatchSlugGroups map[string]int    `yaml:"match_slug_groups"`
 	DraftField      string            `yaml:"draft_field"`
+	IgnoreField     string            `yaml:"ignore_field"`
 }
 
 type TagRules struct {
@@ -679,6 +713,11 @@ func (c *Config) finalizeAndValidate() error {
 }
 
 func validateRules(ctx string, r RulesConfig) error {
+	for _, ig := range r.Ignore {
+		if !IsValidIgnoreRule(ig) {
+			return fmt.Errorf("%s: invalid rules.ignore entry %q (allowed: %s or \"*\")", ctx, ig, strings.Join(KnownRuleNames, ", "))
+		}
+	}
 	if r.Slug.Pattern != "" {
 		if _, err := regexp.Compile(r.Slug.Pattern); err != nil {
 			return fmt.Errorf("%s: invalid slug.pattern: %w", ctx, err)
@@ -908,6 +947,7 @@ func (col *CollectionConfig) EffectiveRules(relToCollection string) RulesConfig 
 
 func cloneRules(r RulesConfig) RulesConfig {
 	out := r
+	out.Ignore = slices.Clone(r.Ignore)
 	out.Slug.MaxLength = cloneIntPtr(r.Slug.MaxLength)
 
 	out.Frontmatter.Required = slices.Clone(r.Frontmatter.Required)
@@ -958,6 +998,7 @@ func cloneRules(r RulesConfig) RulesConfig {
 
 func mergeRules(base, ov RulesConfig) RulesConfig {
 	out := cloneRules(base)
+	out.Ignore = unionStrings(out.Ignore, ov.Ignore)
 
 	if ov.Slug.Pattern != "" {
 		out.Slug.Pattern = ov.Slug.Pattern
@@ -975,6 +1016,9 @@ func mergeRules(base, ov RulesConfig) RulesConfig {
 	}
 	if ov.Frontmatter.DraftField != "" {
 		out.Frontmatter.DraftField = ov.Frontmatter.DraftField
+	}
+	if ov.Frontmatter.IgnoreField != "" {
+		out.Frontmatter.IgnoreField = ov.Frontmatter.IgnoreField
 	}
 
 	if ov.Tags.Pattern != "" {

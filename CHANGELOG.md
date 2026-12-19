@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Declarative Rule Ignores & Consistent Orphan Exemptions (`internal/{config,vault,graph,rules}`, `cmd/meninx`, `internal/server`):**
+  - Added typed `rules.ignore: [<rule>, ...]` (supporting the closed rule catalog and `"*"`) at collection level and per-path/folder glob via `overrides`, plus opt-in `frontmatter.ignore_field` for per-document rule opt-outs with strict validation against unknown rule IDs.
+  - Made orphan exemptions (`rules.ignore: ["orphans"]` and `orphans.exempt_tags`) consistent across `check`, `stats`, `list --orphan`, `graph --json`, Explorer counters/badges/filters, and `/charts` insights while keeping raw zero-edge topology available as `IsIsolated` / `isolated`.
+- **Scoped Insights Dashboard & Settled Knowledge Graph (`internal/server`, `web/`):**
+  - Added `?c=<collection>` scoping to `/charts`, `/api/stats`, and `/api/graph`, with top-of-page collection pills, Explorer `Edges` deep-links (`/charts?c=<col>`), and automatic `Tag Domain` graph coloring when scoped to a single collection.
+  - Upgraded `/charts` with a summary KPI strip (connected %, tracked orphans, clusters, median/average words), **Top Connected Hubs**, **Needs Attention** (tracked orphans, 1-link weakly-connected docs, diagnostics/markers), **Tag Domains / Top Tags** toggle, **Word Count Outliers** (longest/shortest), finer link-density buckets, and a **Collections Overview** table.
 - **Visual Identity & Documentation (`assets/`, `README.md`):**
   - Added minimalist geometric monochrome logo (`assets/meninx-logo.svg`) and dark-card offline architecture diagram (`assets/architecture-overview.svg`).
   - Upgraded `README.md` with hero branding, badge strip, etymology and philosophy, concrete CLI sample output, explicit non-goals, and governance links.
@@ -37,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Knowledge Graph Layout & Performance (`web/static/charts.js`, `web/templates/charts.html`):**
+  - Replaced the unstable live startup force simulation (which slammed nodes against canvas borders and spun an idle 60fps `requestAnimationFrame` loop) with a deterministic synchronous component-aware Fruchterman-Reingold layout, 2D shelf packing, auto-fit viewport scaling, isolated-node bottom band (unchecked by default), pan/zoom/fit controls, inline color legend, non-overlapping hub labels, hover neighborhood focus with directed arrowheads, and on-demand rendering with live theme redraw.
 - **BYO-CSS Dark Mode, Chrome Isolation & Hugo HTML Parity (`web/`, `internal/server`, `internal/render`):**
   - Fixed unreadable white topbar, `⌘K` search dialog, scrollbars, and form controls when using dark BYO stylesheets (such as Vigil) by inheriting `body` backgrounds (`var(--mx-bg, inherit)`), setting `color-scheme: light|dark`, adding dark-safe error/warning badge tokens, and loading `shell.css` before user stylesheets.
   - Added synchronous `/static/theme-init.js` in `<head>` (preserving strict `script-src 'self'` CSP) to eliminate white flash (FOUC) on dark-mode loads and SSE live-reloads, plus theme state labels and dark-mode graph node palettes.

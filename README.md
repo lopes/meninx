@@ -130,7 +130,7 @@ Every query/scaffolding verb (`check`, `list`, `stats`, `search`, `graph --forma
 
 ### 5. Ephemeral Offline HTML Workspace (`serve`)
 
-Browse your vault with a hierarchical tag navigator, chronological journal timeline, `Cmd+K` BM25/regex search, AST-rendered reader (GFM, GitHub alerts, TOC, Chroma CSS classes, Mermaid, KaTeX, backlinks), graph/stats charts, and `fsnotify` SSE live-reload:
+Browse your vault with a hierarchical tag navigator, chronological journal timeline, `Cmd+K` BM25/regex search, AST-rendered reader (GFM, GitHub alerts, TOC, Chroma CSS classes, Mermaid, KaTeX, backlinks), collection-scoped `/charts` insights & settled knowledge graph, and `fsnotify` SSE live-reload:
 
 ```bash
 meninx serve notes/backpressure-queues.md --dry-run
@@ -240,6 +240,7 @@ collections:
         max_length: 64
       frontmatter:
         required: ["title", "tags"]
+        ignore_field: "meninx_ignore"     # optional per-doc rule opt-out, e.g. [word_count]
         max_length:
           title: 64
       tags:
@@ -270,6 +271,7 @@ collections:
     template: ".config/meninx/templates/journal.md"
     default_slug: "date:2006-01"
     rules:
+      ignore: ["orphans"]
       slug:
         pattern: "^(20\\d{2})-(0[1-9]|1[0-2])$"
       frontmatter:
@@ -292,6 +294,7 @@ collections:
     layout: "single_file"
     count_list_section: "## Queue"
     rules:
+      ignore: ["orphans"]
       frontmatter:
         required: ["title"]
       headings:

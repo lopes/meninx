@@ -319,9 +319,21 @@ func (g *Graph) TotalLinks(relPath string) int {
 	return len(g.Inbound[relPath]) + len(g.Outbound[relPath])
 }
 
-// IsOrphan reports true when relPath has zero inbound and zero outbound edges.
-func (g *Graph) IsOrphan(relPath string) bool {
+// IsIsolated reports true when relPath has zero inbound and zero outbound edges (raw topology).
+func (g *Graph) IsIsolated(relPath string) bool {
 	return len(g.Inbound[relPath]) == 0 && len(g.Outbound[relPath]) == 0
+}
+
+// IsOrphan reports true when relPath has zero inbound and zero outbound edges
+// and is not exempted from orphan tracking via rules.ignore or orphans.exempt_tags.
+func (g *Graph) IsOrphan(relPath string) bool {
+	if !g.IsIsolated(relPath) {
+		return false
+	}
+	if doc := g.Vault.ByRelPath[relPath]; doc != nil && doc.IsOrphanExempt() {
+		return false
+	}
+	return true
 }
 
 // Clusters computes undirected connected components across all indexed documents,

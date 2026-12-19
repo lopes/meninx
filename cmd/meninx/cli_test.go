@@ -334,3 +334,60 @@ func TestCLICheckStagedSemantics(t *testing.T) {
 		t.Fatalf("expected staged bundle asset error mapped to posts/sample-post/index.md: %s", out.String())
 	}
 }
+
+func TestCLIStatsAndListRespectOrphanIgnores(t *testing.T) {
+	root := t.TempDir()
+	writeCLITestFile(t, root, ".config/meninx/config.yaml", `
+version: 1
+scope:
+  mode: allow
+  patterns: ["notes/**", "inbox.md"]
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    rules:
+      orphans:
+        warn: true
+        exempt_tags: ["random:*"]
+  inbox:
+    path: "inbox.md"
+    layout: "single_file"
+    rules:
+      ignore: ["orphans"]
+`)
+	writeCLITestFile(t, root, "notes/unlinked-note.md", "---\ntitle: Unlinked\ntags: [eng:go]\n---\nBody.\n")
+	writeCLITestFile(t, root, "notes/random-note.md", "---\ntitle: Random\ntags: [random:quote]\n---\nBody.\n")
+	writeCLITestFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n- Queue item\n")
+
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"stats", "--json"}, &out, &errBuf, root); code != 0 {
+		t.Fatalf("stats exited %d: %s", code, errBuf.String())
+	}
+	var st struct {
+		Summary struct {
+			Orphans int `json:"orphans"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Summary.Orphans != 1 {
+		t.Fatalf("Summary.Orphans = %d, want 1 (inbox ignored, random:* exempt)", st.Summary.Orphans)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"list", "--orphan", "--json"}, &out, &errBuf, root); code != 0 {
+		t.Fatalf("list --orphan exited %d: %s", code, errBuf.String())
+	}
+	var rows []struct {
+		File string `json:"file"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].File != "notes/unlinked-note.md" {
+		t.Fatalf("list --orphan = %+v, want only notes/unlinked-note.md", rows)
+	}
+}

@@ -192,6 +192,9 @@ func Evaluate(v *vault.Vault, g *graph.Graph) *Report {
 
 	// 1. Structural layout & required_files issues from vault scan.
 	for _, li := range v.LayoutIssues {
+		if col := v.Config.Collections[li.Collection]; col != nil && col.Rules.Ignores(li.Rule) {
+			continue
+		}
 		ev.addError(li.Path, li.Collection, li.Rule, 0, li.Message)
 	}
 
@@ -210,23 +213,23 @@ func (e *evaluator) evalDocument(col *config.CollectionConfig, doc *vault.Docume
 	r := doc.EffectiveRules
 
 	// strict_overrides
-	if col != nil && col.StrictOverrides && !doc.MatchesOverride {
+	if !doc.IgnoresRule("strict_overrides") && col != nil && col.StrictOverrides && !doc.MatchesOverride {
 		e.addError(doc.RelPath, doc.Collection, "strict_overrides", 0,
 			fmt.Sprintf("file %q does not match any declared override in collection %q", doc.RelToCollection, doc.Collection))
 	}
 
-	// slug
+	// slug (compute submatches even when slug rule is ignored so frontmatter match_slug_groups still works).
 	var slugSubmatches []string
 	if r.Slug.Pattern != "" {
 		if re := e.compile(r.Slug.Pattern); re != nil {
 			slugSubmatches = re.FindStringSubmatch(doc.Slug)
-			if slugSubmatches == nil {
+			if slugSubmatches == nil && !doc.IgnoresRule("slug") {
 				e.addError(doc.RelPath, doc.Collection, "slug", 0,
 					fmt.Sprintf("slug %q does not match pattern %q", doc.Slug, r.Slug.Pattern))
 			}
 		}
 	}
-	if r.Slug.MaxLength != nil {
+	if !doc.IgnoresRule("slug") && r.Slug.MaxLength != nil {
 		if n := utf8.RuneCountInString(doc.Slug); n > *r.Slug.MaxLength {
 			e.addError(doc.RelPath, doc.Collection, "slug", 0,
 				fmt.Sprintf("slug %q length %d exceeds max_length %d", doc.Slug, n, *r.Slug.MaxLength))
@@ -234,38 +237,56 @@ func (e *evaluator) evalDocument(col *config.CollectionConfig, doc *vault.Docume
 	}
 
 	// frontmatter
-	e.evalFrontmatter(doc, r.Frontmatter, slugSubmatches)
+	if !doc.IgnoresRule("frontmatter") {
+		e.evalFrontmatter(doc, r.Frontmatter, slugSubmatches)
+	}
 
 	// tags
-	e.evalTags(doc, r.Tags)
+	if !doc.IgnoresRule("tags") {
+		e.evalTags(doc, r.Tags)
+	}
 
 	// word_count
-	e.evalWordCount(doc, r.WordCount)
+	if !doc.IgnoresRule("word_count") {
+		e.evalWordCount(doc, r.WordCount)
+	}
 
 	// headings
-	e.evalHeadings(doc, r.Headings)
+	if !doc.IgnoresRule("headings") {
+		e.evalHeadings(doc, r.Headings)
+	}
 
 	// entries
-	for _, ei := range doc.EntryIssues {
-		e.addError(doc.RelPath, doc.Collection, "entries", ei.Line, ei.Message)
+	if !doc.IgnoresRule("entries") {
+		for _, ei := range doc.EntryIssues {
+			e.addError(doc.RelPath, doc.Collection, "entries", ei.Line, ei.Message)
+		}
 	}
 
 	// links
-	e.evalLinks(doc, r.Links)
+	if !doc.IgnoresRule("links") {
+		e.evalLinks(doc, r.Links)
+	}
 
 	// assets (bundle companion files)
-	if r.Assets.Enabled() {
+	if !doc.IgnoresRule("assets") && r.Assets.Enabled() {
 		e.evalAssets(doc, r.Assets)
 	}
 
 	// orphans
-	e.evalOrphans(doc, r.Orphans)
+	if !doc.IgnoresRule("orphans") {
+		e.evalOrphans(doc, r.Orphans)
+	}
 }
 
 func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.FrontmatterRules, slugSubmatches []string) {
 	if doc.FrontmatterErr != nil {
 		e.addError(doc.RelPath, doc.Collection, "frontmatter", 1, doc.FrontmatterErr.Error())
 		return
+	}
+	for _, badRule := range doc.InvalidIgnoredRules {
+		e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
+			fmt.Sprintf("frontmatter field %q contains unknown rule %q", fmRules.IgnoreField, badRule))
 	}
 
 	// required
@@ -559,13 +580,6 @@ func (e *evaluator) evalOrphans(doc *vault.Document, oRules config.OrphanRules) 
 	}
 	if !e.g.IsOrphan(doc.RelPath) {
 		return
-	}
-	for _, tag := range doc.Tags {
-		for _, pat := range oRules.ExemptTags {
-			if ok, err := config.MatchGlob(pat, tag); err == nil && ok {
-				return
-			}
-		}
 	}
 	e.addWarning(doc.RelPath, doc.Collection, "orphans", 0,
 		"document is an orphan (zero inbound and zero outbound links)")

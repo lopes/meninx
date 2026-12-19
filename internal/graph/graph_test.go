@@ -153,3 +153,86 @@ No links here.
 		t.Fatalf("unexpected clusters: %#v", clusters)
 	}
 }
+
+func TestGraphOrphanExemptionsVsIsolated(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "notes/**"
+    - "journal/**"
+    - "inbox.md"
+collections:
+  notes:
+    path: "notes"
+    layout: "tree"
+    rules:
+      frontmatter:
+        ignore_field: "meninx_ignore"
+      orphans:
+        warn: true
+        exempt_tags: ["random:*"]
+    overrides:
+      - match: "archive/**"
+        rules:
+          ignore: ["orphans"]
+  journal:
+    path: "journal"
+    layout: "flat"
+    rules:
+      ignore: ["orphans"]
+  inbox:
+    path: "inbox.md"
+    layout: "single_file"
+    rules:
+      ignore: ["orphans"]
+`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeGraphFile(t, root, "notes/real-orphan.md", "---\ntitle: Real Orphan\ntags: [eng:go]\n---\nNo links.\n")
+	writeGraphFile(t, root, "notes/random-note.md", "---\ntitle: Random\ntags: [random:quote]\n---\nNo links.\n")
+	writeGraphFile(t, root, "notes/fm-exempt.md", "---\ntitle: Inline Exempt\ntags: [eng:go]\nmeninx_ignore: [orphans]\n---\nNo links.\n")
+	writeGraphFile(t, root, "notes/archive/old-note.md", "---\ntitle: Archived\ntags: [eng:go]\n---\nNo links.\n")
+	writeGraphFile(t, root, "journal/2026-12.md", "---\ntitle: 2026-12 Journal\n---\nNo links.\n")
+	writeGraphFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n- Item\n")
+
+	v, err := vault.Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Build(v)
+
+	// Every file has 0 edges, so IsIsolated is true for all of them.
+	for _, p := range []string{
+		"notes/real-orphan.md",
+		"notes/random-note.md",
+		"notes/fm-exempt.md",
+		"notes/archive/old-note.md",
+		"journal/2026-12.md",
+		"inbox.md",
+	} {
+		if !g.IsIsolated(p) {
+			t.Fatalf("expected IsIsolated(%q) == true", p)
+		}
+	}
+
+	// Only notes/real-orphan.md should be a tracked orphan.
+	if !g.IsOrphan("notes/real-orphan.md") {
+		t.Fatalf("expected notes/real-orphan.md to be orphan")
+	}
+	for _, exempt := range []string{
+		"notes/random-note.md",
+		"notes/fm-exempt.md",
+		"notes/archive/old-note.md",
+		"journal/2026-12.md",
+		"inbox.md",
+	} {
+		if g.IsOrphan(exempt) {
+			t.Fatalf("expected %q to be exempt from IsOrphan", exempt)
+		}
+	}
+}

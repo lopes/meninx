@@ -250,3 +250,98 @@ func hasDiag(diags []Diagnostic, path, rule string) bool {
 	}
 	return false
 }
+
+func TestRulesIgnoreCollectionOverridesAndFrontmatter(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "notes/**"
+    - "journal/**"
+collections:
+  notes:
+    path: "notes"
+    layout: "tree"
+    rules:
+      frontmatter:
+        required: ["title", "tags"]
+        ignore_field: "meninx_ignore"
+      word_count:
+        min: 10
+        max: 20
+      headings:
+        required: ["## Sources"]
+      orphans:
+        warn: true
+    overrides:
+      - match: "archive/**"
+        rules:
+          ignore: ["*"]
+      - match: "override-long.md"
+        rules:
+          ignore: ["word_count", "orphans"]
+  journal:
+    path: "journal"
+    layout: "flat"
+    rules:
+      ignore: ["orphans"]
+      orphans:
+        warn: true
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+
+	// 1. Long note waived via frontmatter ignore_field (word_count + orphans), still enforces headings!
+	writeRuleFile(t, root, "notes/fm-long.md", "---\ntitle: Long Note\ntags: [eng:go]\nmeninx_ignore: [word_count, orphans]\n---\n\n"+repeatWords(40)+"\n\n## Sources\n- Example\n")
+
+	// 2. Long note waived via frontmatter for word_count ONLY -> still fails missing ## Sources and warns orphan.
+	writeRuleFile(t, root, "notes/fm-partial.md", "---\ntitle: Partial Ignore\ntags: [eng:go]\nmeninx_ignore: word_count\n---\n\n"+repeatWords(40)+"\n")
+
+	// 3. Typo in frontmatter ignore_field -> surfaces frontmatter error so typos never silently pass.
+	writeRuleFile(t, root, "notes/fm-typo.md", "---\ntitle: Typo Ignore\ntags: [eng:go]\nmeninx_ignore: [wordcount]\n---\n\n"+repeatWords(15)+"\n\n## Sources\n- Example\n")
+
+	// 4. Folder-level wildcard ignore via overrides ("archive/**") suppresses every violation.
+	writeRuleFile(t, root, "notes/archive/legacy.md", "No frontmatter, too short, no sources, orphan.\n")
+
+	// 5. File-level override ignore ("override-long.md").
+	writeRuleFile(t, root, "notes/override-long.md", "---\ntitle: Override Long\ntags: [eng:go]\n---\n\n"+repeatWords(40)+"\n\n## Sources\n- Example\n")
+
+	// 6. Collection-level ignore ("journal" ignores orphans even with warn: true).
+	writeRuleFile(t, root, "journal/2026-12.md", "---\ntitle: 2026-12 Journal\n---\nEntry.\n")
+
+	v, err := vault.Load(cfg)
+	if err != nil {
+		t.Fatalf("vault.Load: %v", err)
+	}
+	g := graph.Build(v)
+	rep := Evaluate(v, g)
+
+	for _, clean := range []string{"notes/fm-long.md", "notes/archive/legacy.md", "notes/override-long.md", "journal/2026-12.md"} {
+		if errs := rep.ErrorsForPath(clean); len(errs) != 0 {
+			t.Fatalf("expected 0 errors for %q, got %+v", clean, errs)
+		}
+		if warns := rep.WarningsForPath(clean); len(warns) != 0 {
+			t.Fatalf("expected 0 warnings for %q, got %+v", clean, warns)
+		}
+	}
+
+	// fm-partial ignored word_count, so NO word_count error, BUT headings error and orphans warning remain.
+	if hasDiag(rep.Errors, "notes/fm-partial.md", "word_count") {
+		t.Fatalf("word_count should be ignored on fm-partial.md")
+	}
+	if !hasDiag(rep.Errors, "notes/fm-partial.md", "headings") {
+		t.Fatalf("expected headings error on fm-partial.md; got %+v", rep.ErrorsForPath("notes/fm-partial.md"))
+	}
+	if !hasDiag(rep.Warnings, "notes/fm-partial.md", "orphans") {
+		t.Fatalf("expected orphans warning on fm-partial.md; got %+v", rep.WarningsForPath("notes/fm-partial.md"))
+	}
+
+	// fm-typo must emit a frontmatter error naming the unknown rule.
+	typoErrs := rep.ErrorsForPath("notes/fm-typo.md")
+	if !hasDiag(typoErrs, "notes/fm-typo.md", "frontmatter") || !strings.Contains(typoErrs[0].Message, "wordcount") {
+		t.Fatalf("expected frontmatter unknown-rule error on fm-typo.md, got %+v", typoErrs)
+	}
+}
