@@ -719,3 +719,44 @@ collections:
 		t.Fatalf("expected invalid rule ignore error, got %v", err)
 	}
 }
+
+func TestServeHomeCollectionsValidation(t *testing.T) {
+	cfg, err := Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns: ["notes/**", "inbox.md"]
+serve:
+  home_collections: ["inbox", "inbox"]
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+  inbox:
+    path: "inbox.md"
+    layout: "single_file"
+`), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+
+	if !slices.Equal(cfg.Serve.HomeCollections, []string{"inbox"}) {
+		t.Fatalf("HomeCollections = %#v, want [inbox] (deduped)", cfg.Serve.HomeCollections)
+	}
+	if !cfg.IsHomeCollection("inbox") || cfg.IsHomeCollection("notes") {
+		t.Fatalf("IsHomeCollection mismatch")
+	}
+
+	// Unknown home_collections entry must fail validation.
+	_, err = Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**"] }
+serve:
+  home_collections: ["nonexistent"]
+collections:
+  notes: { path: "notes", layout: "flat" }
+`), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "nonexistent") {
+		t.Fatalf("expected unknown home_collections error, got %v", err)
+	}
+}

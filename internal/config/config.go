@@ -130,6 +130,7 @@ type ServeConfig struct {
 	Port            int       `yaml:"port"`
 	Stylesheets     *[]string `yaml:"stylesheets"`
 	AllowUnsafeHTML bool      `yaml:"allow_unsafe_html"`
+	HomeCollections []string  `yaml:"home_collections"`
 }
 
 // UsesDefaultTheme reports true only when serve.stylesheets was omitted.
@@ -708,6 +709,23 @@ func (c *Config) finalizeAndValidate() error {
 		}
 	}
 
+	if len(c.Serve.HomeCollections) > 0 {
+		dedup := make([]string, 0, len(c.Serve.HomeCollections))
+		for _, hc := range c.Serve.HomeCollections {
+			hc = strings.TrimSpace(hc)
+			if hc == "" {
+				return fmt.Errorf("serve.home_collections cannot contain empty collection name")
+			}
+			if _, ok := c.Collections[hc]; !ok {
+				return fmt.Errorf("serve.home_collections references unknown collection %q", hc)
+			}
+			if !slices.Contains(dedup, hc) {
+				dedup = append(dedup, hc)
+			}
+		}
+		c.Serve.HomeCollections = dedup
+	}
+
 	c.buildOwnershipOrder()
 	return nil
 }
@@ -887,6 +905,11 @@ func (c *Config) ChildCollections(colName string) []*CollectionConfig {
 		}
 	}
 	return children
+}
+
+// IsHomeCollection reports whether colName is pinned to the workspace homepage via serve.home_collections.
+func (c *Config) IsHomeCollection(colName string) bool {
+	return slices.Contains(c.Serve.HomeCollections, colName)
 }
 
 // EffectiveAllowUnsafeHTML resolves allow_unsafe_html for a collection (falling back to serve).

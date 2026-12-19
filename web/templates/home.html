@@ -1,43 +1,35 @@
 {{define "content"}}
-<div id="meninx-insights-root" data-initial-collection="{{.SelectedCollection}}">
-  <nav class="meninx-toolbar" aria-label="Insights scope">
-    <div id="meninx-scope-tabs" class="meninx-filter-group">
-      <a class="meninx-chip" href="/charts" data-collection=""{{if eq .SelectedCollection ""}} aria-current="true"{{end}}>All <span class="meninx-count">{{.TotalDocs}}</span></a>
-      {{- range .Collections}}
-      <a class="meninx-chip" href="/charts?c={{.Name}}" data-collection="{{.Name}}"{{if eq $.SelectedCollection .Name}} aria-current="true"{{end}}>{{.Name}} <span class="meninx-count">{{.Count}}</span></a>
-      {{- end}}
-    </div>
-  </nav>
-
-  <section id="meninx-insights-kpis" class="meninx-stats-strip" aria-label="Scope summary"></section>
-
+<div id="meninx-insights-root" data-mode="home" data-collection="" data-base-path="/all">
   <div class="meninx-charts-grid">
     <section class="meninx-card meninx-card-full">
       <div class="meninx-toolbar meninx-toolbar-tight">
         <strong>Knowledge Graph</strong>
         <div class="meninx-filter-group">
-          <label class="meninx-chip">Color:
+          <label class="meninx-chip">Color by:
             <select id="meninx-graph-color">
               <option value="collection">Collection</option>
               <option value="domain">Tag Domain</option>
             </select>
           </label>
-          <label class="meninx-chip">Cluster:
-            <select id="meninx-graph-cluster">
-              <option value="all">All</option>
-            </select>
-          </label>
           <label class="meninx-chip">
-            <input id="meninx-graph-isolated" type="checkbox"> Show isolated
+            <input id="meninx-graph-isolated" type="checkbox"> <span id="meninx-graph-isolated-label">Show isolated</span>
           </label>
           <button type="button" id="meninx-graph-zoom-out" class="meninx-btn" title="Zoom out" aria-label="Zoom out">−</button>
           <button type="button" id="meninx-graph-fit" class="meninx-btn" title="Fit graph to view">Fit</button>
           <button type="button" id="meninx-graph-zoom-in" class="meninx-btn" title="Zoom in" aria-label="Zoom in">+</button>
         </div>
       </div>
+      <div id="meninx-graph-collections" class="meninx-graph-collections" aria-label="Filter graph by collection"></div>
       <div id="meninx-graph-legend" class="meninx-graph-legend" aria-label="Graph color legend"></div>
       <canvas id="meninx-graph-canvas" class="meninx-graph-canvas"></canvas>
       <div id="meninx-graph-tooltip" class="meninx-graph-status">Hover to inspect neighbors; click to open; drag canvas to pan or scroll to zoom.</div>
+    </section>
+
+    <section class="meninx-card" aria-label="Vault health summary">
+      <div class="meninx-card-head">
+        <h2 class="meninx-sidebar-title">Summary</h2>
+      </div>
+      <div id="meninx-insights-kpis" class="meninx-summary-list">Loading...</div>
     </section>
 
     <section class="meninx-card">
@@ -94,5 +86,27 @@
       <div id="meninx-chart-activity">Loading...</div>
     </section>
   </div>
+
+  {{- if .HomeDocs}}
+  <hr class="meninx-divider">
+  <div class="meninx-home-docs">
+    {{- range .HomeDocs}}
+    <section id="home-{{.Collection}}" class="meninx-card meninx-home-doc">
+      <div class="meninx-home-doc-head">
+        <div class="meninx-filter-group">
+          <strong>{{.Title}}</strong>
+          <span class="meninx-badge">{{.Collection}}</span>
+          {{- if gt .QueueItems 0}}<span class="meninx-badge">{{.QueueItems}} queued</span>{{end}}
+          <span class="meninx-count">{{.Words}}w</span>
+        </div>
+        <a class="meninx-chip" href="{{.URL}}">Open full page →</a>
+      </div>
+      <div class="article-body">
+        {{.RenderedHTML}}
+      </div>
+    </section>
+    {{- end}}
+  </div>
+  {{- end}}
 </div>
 {{end}}

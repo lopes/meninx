@@ -40,15 +40,21 @@ html.meninx-bare body {
   position: sticky;
   top: 0;
   z-index: 40;
+  padding: 0.65rem 1.5rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background-color: var(--mx-bg, inherit);
+  color: inherit;
+}
+
+.meninx-topbar-inner {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.55rem 1.25rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  background-color: var(--mx-bg, inherit);
-  color: inherit;
 }
 
 .meninx-topbar-left,
@@ -66,6 +72,12 @@ html.meninx-bare body {
   text-decoration: none;
   color: inherit;
   margin-right: 0.5rem;
+  padding: 0.15rem 0.35rem;
+  border-radius: 4px;
+}
+
+.meninx-brand[aria-current="page"] {
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .meninx-tab,
@@ -96,39 +108,55 @@ html.meninx-bare body {
 .meninx-main {
   flex: 1;
   width: 100%;
-  max-width: 1280px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 1.25rem 1.25rem 3rem;
+  padding: 1.5rem 1.5rem 3.5rem;
   box-sizing: border-box;
 }
 
-.meninx-stats-strip {
+.meninx-summary-widget {
+  padding: 0.75rem 0.85rem;
+  margin-bottom: 1.1rem;
+}
+
+.meninx-summary-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem 1.25rem;
-  padding: 0.65rem 0.85rem;
-  margin-bottom: 1.25rem;
-  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  font-size: 0.85rem;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .meninx-stat-item {
-  display: inline-flex;
+  display: flex;
   align-items: baseline;
-  gap: 0.35rem;
-  padding: 0.15rem 0.4rem;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.24rem 0.4rem;
+  margin: 0 -0.4rem;
   border-radius: 4px;
   color: inherit;
   text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 7%, transparent);
 }
 
-.meninx-stat-item:hover,
+.meninx-stat-item:last-child {
+  border-bottom: none;
+}
+
+a.meninx-stat-item:hover,
 .meninx-stat-item[aria-current="true"] {
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
-.meninx-stat-item[aria-current="true"] {
-  outline: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+.meninx-stat-item[aria-current="true"] .meninx-stat-label {
+  opacity: 1;
+  font-weight: 600;
+}
+
+.meninx-stat-item strong {
+  white-space: nowrap;
+  text-align: right;
 }
 
 .meninx-stat-err strong {
@@ -140,25 +168,37 @@ html.meninx-bare body {
 }
 
 .meninx-stat-label {
-  opacity: 0.7;
+  opacity: 0.72;
   font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.meninx-sidebar-section {
+  margin-top: 0.25rem;
+}
+
+.meninx-sidebar-section .meninx-sidebar-title {
+  padding-bottom: 0.45rem;
+  margin-bottom: 0.65rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
 }
 
 .meninx-explorer-grid {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 1.75rem;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 2rem;
   align-items: start;
+}
+
+.meninx-explorer-main {
+  min-width: 0;
 }
 
 .meninx-sidebar {
   position: sticky;
-  top: 3.75rem;
-  max-height: calc(100vh - 4.5rem);
+  top: 4rem;
+  max-height: calc(100vh - 4.75rem);
   overflow-y: auto;
-  padding-right: 0.5rem;
   font-size: 0.86rem;
 }
 
@@ -259,16 +299,57 @@ html.meninx-bare body {
 .meninx-doc-list {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
 }
 
 .meninx-doc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+  padding: 0.95rem 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.meninx-doc-row:first-child {
+  padding-top: 0.25rem;
+}
+
+.meninx-doc-row:last-child {
+  border-bottom: none;
+}
+
+.meninx-doc-row--with-thumb {
+  grid-template-columns: minmax(0, 1fr) 168px;
+}
+
+.meninx-doc-body {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
-  padding: 0.75rem 0.9rem;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.meninx-doc-desc {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  opacity: 0.76;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.meninx-doc-thumb {
+  display: block;
+}
+
+.meninx-doc-thumb img {
+  width: 168px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
   border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  border-radius: 4px;
 }
 
 .meninx-doc-row-head {
@@ -281,6 +362,8 @@ html.meninx-bare body {
 
 .meninx-doc-title {
   font-weight: 600;
+  font-size: 1.05rem;
+  line-height: 1.25;
   text-decoration: none;
 }
 
@@ -315,9 +398,9 @@ html.meninx-bare body {
 
 .meninx-reader-grid {
   display: grid;
-  grid-template-columns: minmax(0, 72ch) 240px;
+  grid-template-columns: 230px minmax(0, 72ch);
   justify-content: center;
-  gap: 2.5rem;
+  gap: 3rem;
   align-items: start;
 }
 
@@ -332,12 +415,84 @@ html.meninx-bare body {
 
 .meninx-reader-meta {
   padding-bottom: 1rem;
-  margin-bottom: 1.5rem;
+  margin-bottom: 1.75rem;
   border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
 }
 
+.meninx-reader-meta:has(.meninx-reader-hero) {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
 .meninx-reader-meta h1 {
-  margin-top: 0.45rem;
+  margin-top: 0;
+  margin-bottom: 0.45rem;
+}
+
+.meninx-reader-desc {
+  font-style: italic;
+  font-size: 1.04rem;
+  line-height: 1.5;
+  opacity: 0.78;
+  margin: 0 0 0.75rem;
+}
+
+.meninx-reader-tags {
+  margin-top: 0.5rem;
+}
+
+.meninx-reader-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 1.1rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.meninx-meta-item {
+  min-width: 0;
+}
+
+.meninx-meta-label {
+  font-family: var(--mx-font-ui, inherit);
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.65;
+  line-height: 1.2;
+}
+
+.meninx-meta-value {
+  font-size: 0.84rem;
+  margin-top: 0.15rem;
+  line-height: 1.35;
+}
+
+.meninx-meta-value a {
+  text-decoration: none;
+}
+
+.meninx-meta-value a:hover {
+  text-decoration: underline;
+}
+
+.meninx-meta-path {
+  opacity: 0.78;
+  overflow-wrap: anywhere;
+}
+
+.meninx-reader-hero {
+  margin: 1.35rem 0 0;
+}
+
+.meninx-reader-hero img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .meninx-toc {
@@ -345,29 +500,47 @@ html.meninx-bare body {
   top: 4rem;
   max-height: calc(100vh - 5rem);
   overflow-y: auto;
-  padding-left: 0.85rem;
-  border-left: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   font-size: 0.82rem;
+}
+
+.meninx-toc .meninx-sidebar-title {
+  padding-bottom: 0.45rem;
+  margin-bottom: 0.65rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.meninx-toc-sub {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 0.75rem;
+}
+
+.meninx-toc-collapsible > li:not(.is-expanded) > .meninx-toc-sub {
+  display: none;
 }
 
 .meninx-toc-link {
   display: block;
-  padding: 0.18rem 0;
+  padding: 0.2rem 0 0.2rem 0.55rem;
+  border-left: 2px solid transparent;
   text-decoration: none;
   color: inherit;
   opacity: 0.72;
 }
 
-.meninx-toc-link.is-active,
 .meninx-toc-link:hover {
   opacity: 1;
-  font-weight: 600;
 }
 
-.meninx-toc-l3 { padding-left: 0.75rem; }
-.meninx-toc-l4 { padding-left: 1.5rem; }
-.meninx-toc-l5 { padding-left: 2.25rem; }
-.meninx-toc-l6 { padding-left: 3rem; }
+.meninx-toc-link.is-active {
+  opacity: 1;
+  font-weight: 600;
+  border-left-color: currentColor;
+}
+
+.meninx-toc-l4 { padding-left: 1.15rem; }
+.meninx-toc-l5 { padding-left: 1.75rem; }
+.meninx-toc-l6 { padding-left: 2.35rem; }
 
 .meninx-backlinks {
   margin-top: 2.5rem;
@@ -399,7 +572,7 @@ html.meninx-bare body {
 
 .meninx-charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
   gap: 1.25rem;
 }
 
@@ -439,6 +612,18 @@ html.meninx-bare body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.meninx-graph-collections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.55rem;
+}
+
+.meninx-graph-collections .meninx-chip.is-dimmed {
+  opacity: 0.5;
 }
 
 .meninx-graph-legend {
@@ -569,6 +754,63 @@ html.meninx-bare body {
   font-weight: 600;
 }
 
+.meninx-divider {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  margin: 1.75rem 0 1.5rem;
+}
+
+.meninx-home-docs {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.meninx-home-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.9rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.meninx-collection-overview {
+  margin-bottom: 1.5rem;
+  padding-bottom: 1.35rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.meninx-collection-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+  gap: 1.1rem;
+  align-items: stretch;
+}
+
+.meninx-collection-overview-grid[hidden] {
+  display: none;
+}
+
+.meninx-graph-canvas-compact {
+  height: 320px;
+}
+
+.meninx-collection-insights {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.meninx-collection-tab-panel {
+  flex: 1;
+  min-height: 0;
+  max-height: 365px;
+  overflow-y: auto;
+}
+
 .meninx-dialog {
   width: min(680px, 92vw);
   max-height: 80vh;
@@ -653,7 +895,8 @@ html[data-theme="dark"] .meninx-dialog::backdrop {
 
 @media (max-width: 960px) {
   .meninx-explorer-grid,
-  .meninx-reader-grid {
+  .meninx-reader-grid,
+  .meninx-collection-overview-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .meninx-sidebar,
@@ -662,5 +905,17 @@ html[data-theme="dark"] .meninx-dialog::backdrop {
     max-height: none;
     border-left: none;
     padding-left: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .meninx-doc-row--with-thumb {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .meninx-doc-thumb {
+    order: -1;
+  }
+  .meninx-doc-thumb img {
+    width: 100%;
   }
 }

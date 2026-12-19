@@ -1,45 +1,46 @@
 {{define "content"}}
-<section class="meninx-stats-strip" aria-label="Vault statistics">
-  {{- range .StatItems}}
-  <a class="meninx-stat-item{{if .Tone}} meninx-stat-{{.Tone}}{{end}}" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}><span class="meninx-stat-label">{{.Label}}</span><strong>{{.Value}}</strong></a>
-  {{- end}}
+{{- if .ShowCollectionOverview}}
+<section id="meninx-collection-overview" class="meninx-collection-overview" aria-label="Collection overview">
+  <div class="meninx-toolbar meninx-toolbar-tight">
+    <strong>Collection Overview</strong>
+    <button type="button" id="meninx-toggle-overview" class="meninx-btn" aria-expanded="true">Hide overview</button>
+  </div>
+  <div id="meninx-insights-root" class="meninx-collection-overview-grid" data-mode="collection" data-collection="{{.OverviewCollection}}" data-base-path="{{.BasePath}}">
+    <section class="meninx-card">
+      <div class="meninx-toolbar meninx-toolbar-tight">
+        <div class="meninx-filter-group">
+          <label class="meninx-chip">
+            <input id="meninx-graph-isolated" type="checkbox"> <span id="meninx-graph-isolated-label">Show isolated</span>
+          </label>
+        </div>
+        <div class="meninx-filter-group">
+          <button type="button" id="meninx-graph-zoom-out" class="meninx-btn" title="Zoom out" aria-label="Zoom out">−</button>
+          <button type="button" id="meninx-graph-fit" class="meninx-btn" title="Fit graph to view">Fit</button>
+          <button type="button" id="meninx-graph-zoom-in" class="meninx-btn" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+      <div id="meninx-graph-legend" class="meninx-graph-legend" aria-label="Graph color legend"></div>
+      <canvas id="meninx-graph-canvas" class="meninx-graph-canvas meninx-graph-canvas-compact"></canvas>
+      <div id="meninx-graph-tooltip" class="meninx-graph-status">Hover to inspect neighbors; click to open; drag canvas to pan or scroll to zoom.</div>
+    </section>
+
+    <section class="meninx-card meninx-collection-insights">
+      <div class="meninx-card-head">
+        <div id="meninx-collection-tabs" class="meninx-filter-group" role="tablist">
+          <button type="button" class="meninx-chip" data-collection-tab="hubs" aria-current="true">Hubs</button>
+          <button type="button" class="meninx-chip" data-collection-tab="attention">Attention</button>
+          <button type="button" class="meninx-chip" data-collection-tab="tags">Tags</button>
+          <button type="button" class="meninx-chip" data-collection-tab="words">Words</button>
+        </div>
+      </div>
+      <div id="meninx-collection-tab-panel" class="meninx-collection-tab-panel">Loading...</div>
+    </section>
+  </div>
 </section>
+{{- end}}
 
 <div class="meninx-explorer-grid">
-  <aside class="meninx-sidebar" aria-label="Tag navigator">
-    <h2 class="meninx-sidebar-title">Tags</h2>
-    {{- if .SelectedTag}}
-    <p><a class="meninx-chip" href="{{.ClearTagURL}}">Clear tag: {{.SelectedTag}} ×</a></p>
-    {{- end}}
-    {{- if .TagTree}}
-    <ul class="meninx-tag-tree">
-      {{- range .TagTree}}
-      <li>
-        <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
-          <span>{{.Label}}</span>
-          <span class="meninx-count">{{.Count}}</span>
-        </a>
-        {{- if .Children}}
-        <ul class="meninx-tag-children">
-          {{- range .Children}}
-          <li>
-            <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
-              <span>{{.Label}}</span>
-              <span class="meninx-count">{{.Count}}</span>
-            </a>
-          </li>
-          {{- end}}
-        </ul>
-        {{- end}}
-      </li>
-      {{- end}}
-    </ul>
-    {{- else}}
-    <p class="meninx-doc-meta">No tags indexed.</p>
-    {{- end}}
-  </aside>
-
-  <section>
+  <section class="meninx-explorer-main">
     <div class="meninx-toolbar">
       <div class="meninx-filter-group" aria-label="Facet filters">
         {{- range .FilterChips}}
@@ -86,29 +87,89 @@
       <p class="meninx-doc-meta">No documents match the current filters.</p>
       {{- end}}
       {{- range .Docs}}
-      <article class="meninx-doc-row">
-        <div class="meninx-doc-row-head">
-          <a class="meninx-doc-title" href="{{.URL}}">{{.Title}}</a>
+      <article class="meninx-doc-row{{if .ThumbURL}} meninx-doc-row--with-thumb{{end}}">
+        <div class="meninx-doc-body">
+          <div class="meninx-doc-row-head">
+            <a class="meninx-doc-title" href="{{.URL}}">{{.Title}}</a>
+            <div class="meninx-doc-meta">
+              <span class="meninx-badge">{{.Collection}}</span>
+              {{- if .Date}}<span>{{.Date}}</span>{{end}}
+              <span>{{.Words}}w</span>
+              <span title="{{.Inbound}} inbound, {{.Outbound}} outbound" aria-label="{{.Inbound}} inbound, {{.Outbound}} outbound">▼{{.Inbound}} ▲{{.Outbound}}</span>
+            </div>
+          </div>
+          {{- if .Description}}
+          <p class="meninx-doc-desc">{{.Description}}</p>
+          {{- end}}
           <div class="meninx-doc-meta">
-            <span class="meninx-badge">{{.Collection}}</span>
-            {{- if .Date}}<span>{{.Date}}</span>{{end}}
-            <span>{{.Words}}w</span>
-            <span title="Inbound / Outbound links">{{.Inbound}} in / {{.Outbound}} out</span>
+            <span>{{.File}}</span>
+            {{- if .Draft}}<span class="meninx-badge">draft</span>{{end}}
+            {{- if .Orphan}}<span class="meninx-badge">orphan</span>{{end}}
+            {{- if gt .Errors 0}}<span class="meninx-badge meninx-badge-err">{{.Errors}} err</span>{{end}}
+            {{- if gt .Warnings 0}}<span class="meninx-badge meninx-badge-warn">{{.Warnings}} warn</span>{{end}}
+            {{- if gt .Markers 0}}<span class="meninx-badge">{{.Markers}} markers</span>{{end}}
+            {{- range .Tags}}<a class="meninx-badge" href="{{$.BasePath}}?tag={{.}}">{{.}}</a>{{end}}
           </div>
         </div>
-        <div class="meninx-doc-meta">
-          <span>{{.File}}</span>
-          {{- if .Draft}}<span class="meninx-badge">draft</span>{{end}}
-          {{- if .Orphan}}<span class="meninx-badge">orphan</span>{{end}}
-          {{- if gt .Errors 0}}<span class="meninx-badge meninx-badge-err">{{.Errors}} err</span>{{end}}
-          {{- if gt .Warnings 0}}<span class="meninx-badge meninx-badge-warn">{{.Warnings}} warn</span>{{end}}
-          {{- if gt .Markers 0}}<span class="meninx-badge">{{.Markers}} markers</span>{{end}}
-          {{- range .Tags}}<a class="meninx-badge" href="{{$.BasePath}}?tag={{.}}">{{.}}</a>{{end}}
-        </div>
+        {{- if .ThumbURL}}
+        <a class="meninx-doc-thumb" href="{{.URL}}" tabindex="-1">
+          <img src="{{.ThumbURL}}" alt="{{.Title}}" loading="lazy">
+        </a>
+        {{- end}}
       </article>
       {{- end}}
     </div>
     {{- end}}
   </section>
+
+  <aside class="meninx-sidebar" aria-label="Summary and tags">
+    {{- if .StatItems}}
+    <section class="meninx-card meninx-summary-widget" aria-label="Vault statistics">
+      <h2 class="meninx-sidebar-title">Summary</h2>
+      <div class="meninx-summary-list">
+        {{- range .StatItems}}
+        {{- if .URL}}
+        <a class="meninx-stat-item{{if .Tone}} meninx-stat-{{.Tone}}{{end}}" href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}><span class="meninx-stat-label">{{.Label}}</span><strong>{{.Value}}</strong></a>
+        {{- else}}
+        <span class="meninx-stat-item{{if .Tone}} meninx-stat-{{.Tone}}{{end}}"><span class="meninx-stat-label">{{.Label}}</span><strong>{{.Value}}</strong></span>
+        {{- end}}
+        {{- end}}
+      </div>
+    </section>
+    {{- end}}
+
+    {{- if or .TagTree .SelectedTag}}
+    <section class="meninx-sidebar-section" aria-label="Tag navigator">
+      <h2 class="meninx-sidebar-title">Tags</h2>
+      {{- if .SelectedTag}}
+      <p><a class="meninx-chip" href="{{.ClearTagURL}}">Clear tag: {{.SelectedTag}} ×</a></p>
+      {{- end}}
+      {{- if .TagTree}}
+      <ul class="meninx-tag-tree">
+        {{- range .TagTree}}
+        <li>
+          <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
+            <span>{{.Label}}</span>
+            <span class="meninx-count">{{.Count}}</span>
+          </a>
+          {{- if .Children}}
+          <ul class="meninx-tag-children">
+            {{- range .Children}}
+            <li>
+              <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
+                <span>{{.Label}}</span>
+                <span class="meninx-count">{{.Count}}</span>
+              </a>
+            </li>
+            {{- end}}
+          </ul>
+          {{- end}}
+        </li>
+        {{- end}}
+      </ul>
+      {{- end}}
+    </section>
+    {{- end}}
+  </aside>
 </div>
 {{end}}

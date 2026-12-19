@@ -81,6 +81,8 @@ type Document struct {
 	Title               string
 	Description         string
 	Date                string
+	Image               string
+	HideTOC             bool
 	Tags                []string
 	TopicTags           []string
 	WorkflowTags        []string
@@ -852,6 +854,22 @@ func (v *Vault) loadDocument(t docTask) (*Document, error) {
 	}
 	if desc, ok := CoerceScalar(fm["description"]); ok {
 		doc.Description = desc
+	}
+	if img, ok := CoerceScalar(fm["image"]); ok {
+		doc.Image = img
+	}
+	if tocRaw, ok := fm["toc"]; ok {
+		switch tv := tocRaw.(type) {
+		case bool:
+			doc.HideTOC = !tv
+		default:
+			if s, ok := CoerceScalar(tv); ok {
+				ls := strings.ToLower(strings.TrimSpace(s))
+				if ls == "false" || ls == "no" || ls == "0" {
+					doc.HideTOC = true
+				}
+			}
+		}
 	}
 	for _, dateKey := range []string{"date", "updated", "period"} {
 		if d, ok := CoerceScalar(fm[dateKey]); ok {

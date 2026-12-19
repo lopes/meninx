@@ -56,6 +56,7 @@ func newGoldmark(allowUnsafe bool) goldmark.Markdown {
 		goldmark.WithExtensions(
 			extension.GFM,
 			extension.Footnote,
+			extension.Typographer,
 			vault.WikilinkExtension{},
 			mathExtension{},
 			mermaidExtension{},
