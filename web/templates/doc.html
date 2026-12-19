@@ -1,26 +1,78 @@
 {{define "content"}}
 <div class="meninx-reader-grid{{if not .TOC}} meninx-reader-grid--no-toc{{end}}">
+  {{- if .TOC}}
+  <aside class="meninx-toc" aria-label="Table of Contents">
+    <h2 class="meninx-sidebar-title">{{if .Doc.Entries}}Date Jump / Contents{{else}}Contents{{end}}</h2>
+    <ul class="meninx-toc-list{{if .CollapseTOCSub}} meninx-toc-collapsible{{end}}">
+      {{- range .TOC}}
+      <li>
+        <a class="meninx-toc-link meninx-toc-l{{.Level}}" href="#{{.ID}}">{{.Text}}</a>
+        {{- if .Children}}
+        <ul class="meninx-toc-sub">
+          {{- range .Children}}
+          <li><a class="meninx-toc-link meninx-toc-l{{.Level}}" href="#{{.ID}}">{{.Text}}</a></li>
+          {{- end}}
+        </ul>
+        {{- end}}
+      </li>
+      {{- end}}
+    </ul>
+  </aside>
+  {{- end}}
+
   <article class="meninx-reader-article">
     <header class="meninx-reader-meta">
-      <div class="meninx-doc-meta">
-        <a class="meninx-badge" href="/c/{{.Doc.Collection}}">{{.Doc.Collection}}</a>
-        <span>{{.Doc.RelPath}}</span>
-        {{- if .Doc.Date}}<span>{{.Doc.Date}}</span>{{end}}
-        {{- if .Doc.IsDraft}}<span class="meninx-badge">draft</span>{{end}}
-        <span>{{.WordBoundLabel}}</span>
-        <span>{{len .Inbound}} in / {{len .Outbound}} out</span>
-        {{- if .Doc.Markers}}<span>{{len .Doc.Markers}} markers</span>{{end}}
-      </div>
       <h1>{{.Doc.Title}}</h1>
       {{- if .Doc.Description}}
-      <p class="meninx-doc-meta">{{.Doc.Description}}</p>
+      <p class="meninx-reader-desc">{{.Doc.Description}}</p>
       {{- end}}
       {{- if .Doc.Tags}}
-      <div class="meninx-filter-group">
+      <div class="meninx-filter-group meninx-reader-tags">
         {{- range .Doc.Tags}}
         <a class="meninx-badge" href="/c/{{$.Doc.Collection}}?tag={{.}}">{{.}}</a>
         {{- end}}
       </div>
+      {{- end}}
+      <div class="meninx-reader-meta-bar">
+        <div class="meninx-meta-item">
+          <div class="meninx-meta-label">Collection</div>
+          <div class="meninx-meta-value"><a href="/c/{{.Doc.Collection}}">{{.Doc.Collection}}</a></div>
+        </div>
+        {{- if .Doc.Date}}
+        <div class="meninx-meta-item">
+          <div class="meninx-meta-label">Date</div>
+          <div class="meninx-meta-value">{{.Doc.Date}}</div>
+        </div>
+        {{- end}}
+        <div class="meninx-meta-item">
+          <div class="meninx-meta-label">Words</div>
+          <div class="meninx-meta-value">{{.WordBoundLabel}}</div>
+        </div>
+        <div class="meninx-meta-item">
+          <div class="meninx-meta-label">Links</div>
+          <div class="meninx-meta-value" title="{{len .Inbound}} inbound, {{len .Outbound}} outbound" aria-label="{{len .Inbound}} inbound, {{len .Outbound}} outbound">▼{{len .Inbound}} ▲{{len .Outbound}}</div>
+        </div>
+        {{- if .Doc.IsDraft}}
+        <div class="meninx-meta-item">
+          <div class="meninx-meta-label">Status</div>
+          <div class="meninx-meta-value"><span class="meninx-badge">draft</span></div>
+        </div>
+        {{- end}}
+        {{- if .Doc.Markers}}
+        <div class="meninx-meta-item">
+          <div class="meninx-meta-label">Markers</div>
+          <div class="meninx-meta-value">{{len .Doc.Markers}}</div>
+        </div>
+        {{- end}}
+        <div class="meninx-meta-item">
+          <div class="meninx-meta-label">File</div>
+          <div class="meninx-meta-value meninx-meta-path">{{.Doc.RelPath}}</div>
+        </div>
+      </div>
+      {{- if .HeroImageURL}}
+      <figure class="meninx-reader-hero">
+        <img src="{{.HeroImageURL}}" alt="{{.Doc.Title}}" loading="eager">
+      </figure>
       {{- end}}
       {{- if or .Errors .Warnings}}
       <div class="meninx-diagnostics">
@@ -71,16 +123,5 @@
       </div>
     </footer>
   </article>
-
-  {{- if .TOC}}
-  <aside class="meninx-toc" aria-label="Table of Contents">
-    <h2 class="meninx-sidebar-title">{{if .Doc.Entries}}Date Jump / Contents{{else}}Contents{{end}}</h2>
-    <ul class="meninx-toc-list">
-      {{- range .TOC}}
-      <li><a class="meninx-toc-link meninx-toc-l{{.Level}}" href="#{{.ID}}">{{.Text}}</a></li>
-      {{- end}}
-    </ul>
-  </aside>
-  {{- end}}
 </div>
 {{end}}

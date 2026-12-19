@@ -116,6 +116,7 @@ Link to [Demo Post](/log/demo-post/).
 title: Demo Post
 tags: [eng]
 description: Synthetic post description
+image: chart.webp
 ---
 ![Chart](chart.webp)
 
@@ -352,28 +353,71 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		}
 	}
 
-	// Explorer stats strip renders clickable links for triage and navigation.
+	// Home (/) renders dashboard & knowledge graph with status line below canvas; /all renders full-vault Explorer.
+	homeRec := httptest.NewRecorder()
+	h.ServeHTTP(homeRec, newLocalRequest(http.MethodGet, "/"))
+	if homeRec.Code != http.StatusOK {
+		t.Fatalf("GET / returned %d", homeRec.Code)
+	}
+	homeHTML := homeRec.Body.String()
+	canvasIdx := strings.Index(homeHTML, `id="meninx-graph-canvas"`)
+	tooltipIdx := strings.Index(homeHTML, `id="meninx-graph-tooltip"`)
+	if canvasIdx == -1 || tooltipIdx == -1 || tooltipIdx < canvasIdx {
+		t.Fatalf("expected #meninx-graph-tooltip below #meninx-graph-canvas on /")
+	}
+	if strings.Contains(homeHTML, `href="/charts"`) {
+		t.Fatalf("deprecated Charts nav tab must not appear in topbar")
+	}
+
+	// Legacy query filters on / redirect cleanly to /all, and /charts redirects to / or /c/<col>.
+	for path, wantLoc := range map[string]string{
+		"/?filter=orphan": "/all?filter=orphan",
+		"/charts":         "/",
+		"/charts?c=notes": "/c/notes",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, path))
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != wantLoc {
+			t.Fatalf("GET %s = (%d, %q), want (302, %q)", path, rec.Code, rec.Header().Get("Location"), wantLoc)
+		}
+	}
+	badChartsRec := httptest.NewRecorder()
+	h.ServeHTTP(badChartsRec, newLocalRequest(http.MethodGet, "/charts?c=does-not-exist"))
+	if badChartsRec.Code != http.StatusNotFound {
+		t.Fatalf("GET /charts?c=does-not-exist = %d, want 404", badChartsRec.Code)
+	}
+
+	// Full-vault Explorer (/all) Summary widget renders clickable links for triage and navigation.
 	expRec := httptest.NewRecorder()
-	h.ServeHTTP(expRec, newLocalRequest(http.MethodGet, "/"))
+	h.ServeHTTP(expRec, newLocalRequest(http.MethodGet, "/all"))
 	if expRec.Code != http.StatusOK {
-		t.Fatalf("GET / returned %d", expRec.Code)
+		t.Fatalf("GET /all returned %d", expRec.Code)
 	}
 	expHTML := expRec.Body.String()
+	if strings.Contains(expHTML, `class="meninx-stats-strip"`) {
+		t.Fatalf("/all must render Summary widget instead of top stats strip")
+	}
 	for _, want := range []string{
+		`class="meninx-topbar-inner"`,
+		`class="meninx-explorer-main"`,
+		`class="meninx-card meninx-summary-widget"`,
 		`class="meninx-stat-item"`,
-		`href="/?filter=draft"`,
-		`href="/?filter=orphan"`,
-		`href="/charts"`,
-		`href="/?filter=errors"`,
-		`href="/?filter=warnings"`,
-		`href="/?filter=markers"`,
+		`href="/all?filter=draft"`,
+		`href="/all?filter=orphan"`,
+		`href="/"`,
+		`href="/all?filter=errors"`,
+		`href="/all?filter=warnings"`,
+		`href="/all?filter=markers"`,
 		`href="/doc/inbox/inbox"`,
 	} {
 		if !strings.Contains(expHTML, want) {
-			t.Fatalf("explorer stats strip missing link %q", want)
+			t.Fatalf("explorer summary widget missing %q", want)
 		}
 	}
-	for _, q := range []string{"/?filter=errors", "/?filter=warnings", "/?filter=violations", "/?filter=queue"} {
+	if strings.Index(expHTML, `class="meninx-explorer-main"`) > strings.Index(expHTML, `class="meninx-sidebar"`) {
+		t.Fatalf("explorer listing must precede right sidebar")
+	}
+	for _, q := range []string{"/all?filter=errors", "/all?filter=warnings", "/all?filter=violations", "/all?filter=queue"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, q))
 		if rec.Code != http.StatusOK {
@@ -402,6 +446,35 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 			t.Fatalf("reader HTML missing %q", want)
 		}
 	}
+	if strings.Index(docHTML, `class="meninx-toc"`) > strings.Index(docHTML, `class="meninx-reader-article"`) {
+		t.Fatalf("reader sticky TOC must precede article column")
+	}
+	if strings.Index(docHTML, `<h1>Alpha Note</h1>`) > strings.Index(docHTML, `class="meninx-reader-meta-bar"`) {
+		t.Fatalf("reader title <h1> must precede metadata bar")
+	}
+
+	// Post with existing local frontmatter image renders hero image in reader and 16:9 thumb + description in explorer.
+	postDocRec := httptest.NewRecorder()
+	h.ServeHTTP(postDocRec, newLocalRequest(http.MethodGet, "/doc/posts/demo-post"))
+	if postDocRec.Code != http.StatusOK {
+		t.Fatalf("GET /doc/posts/demo-post returned %d", postDocRec.Code)
+	}
+	postDocHTML := postDocRec.Body.String()
+	if !strings.Contains(postDocHTML, `<figure class="meninx-reader-hero">`) ||
+		!strings.Contains(postDocHTML, `src="/assets/doc/posts/demo-post/chart.webp"`) {
+		t.Fatalf("expected frontmatter hero image on /doc/posts/demo-post; got:\n%s", postDocHTML)
+	}
+	postsListRec := httptest.NewRecorder()
+	h.ServeHTTP(postsListRec, newLocalRequest(http.MethodGet, "/c/posts"))
+	if postsListRec.Code != http.StatusOK {
+		t.Fatalf("GET /c/posts returned %d", postsListRec.Code)
+	}
+	postsListHTML := postsListRec.Body.String()
+	if !strings.Contains(postsListHTML, `class="meninx-doc-thumb"`) ||
+		!strings.Contains(postsListHTML, `src="/assets/doc/posts/demo-post/chart.webp"`) ||
+		!strings.Contains(postsListHTML, `<p class="meninx-doc-desc">Synthetic post description</p>`) {
+		t.Fatalf("expected thumb and description on /c/posts; got:\n%s", postsListHTML)
+	}
 
 	// Per-collection allow_unsafe_html: career/plan.md allows <br> in tables.
 	careerRec := httptest.NewRecorder()
@@ -417,8 +490,8 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		t.Fatalf("expected journal entry timeline to render")
 	}
 
-	// Charts view & APIs.
-	for _, ep := range []string{"/charts", "/api/stats", "/api/graph", "/api/search?q=backpressure", "/api/search?q=Lab&entries=1", "/static/vendor/mermaid/mermaid.min.js", "/static/vendor/katex/katex.min.js"} {
+	// APIs & vendored offline assets.
+	for _, ep := range []string{"/api/stats", "/api/graph", "/api/search?q=backpressure", "/api/search?q=Lab&entries=1", "/static/vendor/mermaid/mermaid.min.js", "/static/vendor/katex/katex.min.js"} {
 		r := httptest.NewRecorder()
 		h.ServeHTTP(r, newLocalRequest(http.MethodGet, ep))
 		if r.Code != http.StatusOK {
@@ -436,31 +509,6 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 	}
 	if err := json.Unmarshal(sRec.Body.Bytes(), &sResp); err != nil || len(sResp.Results) == 0 || sResp.Results[0].URL != "/doc/notes/alpha-note" {
 		t.Fatalf("unexpected /api/search response: %s", sRec.Body.String())
-	}
-
-	// Collection explorer Edges stat links directly to scoped /charts?c=<col>.
-	colExpRec := httptest.NewRecorder()
-	h.ServeHTTP(colExpRec, newLocalRequest(http.MethodGet, "/c/notes"))
-	if colExpRec.Code != http.StatusOK || !strings.Contains(colExpRec.Body.String(), `href="/charts?c=notes"`) {
-		t.Fatalf("expected /c/notes Edges stat to link to /charts?c=notes")
-	}
-
-	// Charts page renders collection scope switcher, supports ?c=<col>, and places the hover status line below the canvas to prevent hover layout-shift loops.
-	chartsRec := httptest.NewRecorder()
-	h.ServeHTTP(chartsRec, newLocalRequest(http.MethodGet, "/charts?c=notes"))
-	chartsBody := chartsRec.Body.String()
-	if chartsRec.Code != http.StatusOK || !strings.Contains(chartsBody, `data-collection="notes"`) {
-		t.Fatalf("expected /charts?c=notes to render collection switcher (code=%d)", chartsRec.Code)
-	}
-	canvasIdx := strings.Index(chartsBody, `id="meninx-graph-canvas"`)
-	tooltipIdx := strings.Index(chartsBody, `id="meninx-graph-tooltip"`)
-	if canvasIdx == -1 || tooltipIdx == -1 || tooltipIdx < canvasIdx {
-		t.Fatalf("expected #meninx-graph-tooltip below #meninx-graph-canvas to avoid hover reflow oscillation")
-	}
-	badChartsRec := httptest.NewRecorder()
-	h.ServeHTTP(badChartsRec, newLocalRequest(http.MethodGet, "/charts?c=does-not-exist"))
-	if badChartsRec.Code != http.StatusNotFound {
-		t.Fatalf("GET /charts?c=does-not-exist = %d, want 404", badChartsRec.Code)
 	}
 
 	// /api/stats?c=notes returns scoped insights summary, domains, hubs, and rejects unknown collection.
@@ -705,4 +753,193 @@ collections:
 		t.Fatalf("expected 0 errors on 1000 synthetic notes, got %d (%+v)", len(rep.Errors), rep.Errors[0])
 	}
 	t.Logf("1000-note cold check: total=%v (load=%v, graph=%v, rules=%v)", elapsed, tLoad, tGraph, tRules)
+}
+
+func TestServerHomePinnedDocsTopLevelNavAndFramedCollectionOverview(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "notes/**"
+    - "journal/**"
+    - "career/**"
+    - "inbox.md"
+tags:
+  delimiter: ":"
+serve:
+  port: 1313
+  home_collections: ["inbox"]
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+  journal:
+    path: "journal"
+    layout: "flat"
+    rules:
+      ignore: ["orphans"]
+  career:
+    path: "career"
+    layout: "flat"
+  checkpoints:
+    path: "career/checkpoints"
+    layout: "flat"
+  inbox:
+    path: "inbox.md"
+    layout: "single_file"
+    count_list_section: "## Queue"
+    rules:
+      ignore: ["orphans"]
+`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeSrvFile(t, root, "notes/alpha-note.md", "---\ntitle: Alpha Note\ntags: [eng:go]\n---\nLinks to [Beta](beta-note.md).\n")
+	writeSrvFile(t, root, "notes/beta-note.md", "---\ntitle: Beta Note\ntags: [sec:rules]\n---\nLinks back to [Alpha](alpha-note.md).\n")
+	writeSrvFile(t, root, "journal/2026-12.md", "---\ntitle: 2026-12 Journal\n---\nStandalone journal.\n")
+	writeSrvFile(t, root, "career/plan.md", "---\ntitle: Career Plan\n---\nLinks to [2026-Q1](/career/checkpoints/2026-Q1.md).\n")
+	writeSrvFile(t, root, "career/checkpoints/2026-Q1.md", "---\ntitle: 2026-Q1 Checkpoint\n---\nBack to [Plan](/career/plan.md).\n")
+	writeSrvFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n## Queue\n- Review [Alpha](/notes/alpha-note.md)\n")
+
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	// 1. Home (/) renders pinned inbox inline, rewrites internal links, omits inbox & Charts from topbar,
+	//    and shows every non-home collection directly in YAML order (including checkpoints).
+	homeRec := httptest.NewRecorder()
+	h.ServeHTTP(homeRec, newLocalRequest(http.MethodGet, "/"))
+	if homeRec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", homeRec.Code)
+	}
+	homeHTML := homeRec.Body.String()
+	for _, want := range []string{
+		`id="home-inbox"`,
+		`id="meninx-graph-collections"`,
+		`href="/doc/notes/alpha-note"`,
+		`href="/all"`,
+		`href="/c/notes"`,
+		`href="/c/journal"`,
+		`href="/c/career"`,
+		`career <span class="meninx-count">1</span>`,
+		`href="/c/checkpoints"`,
+		`checkpoints <span class="meninx-count">1</span>`,
+	} {
+		if !strings.Contains(homeHTML, want) {
+			t.Fatalf("home HTML missing %q", want)
+		}
+	}
+	for _, forbid := range []string{`href="/c/inbox"`, `href="/charts"`, `id="meninx-graph-cluster"`, `class="meninx-stats-strip"`} {
+		if strings.Contains(homeHTML, forbid) {
+			t.Fatalf("home HTML must omit %q", forbid)
+		}
+	}
+
+	// 2. Collection with edges (/c/notes) renders framed collection overview (graph + tabbed insights + status below canvas) + doc list + scoped search toggle.
+	notesRec := httptest.NewRecorder()
+	h.ServeHTTP(notesRec, newLocalRequest(http.MethodGet, "/c/notes"))
+	if notesRec.Code != http.StatusOK {
+		t.Fatalf("GET /c/notes = %d", notesRec.Code)
+	}
+	notesHTML := notesRec.Body.String()
+	for _, want := range []string{
+		`id="meninx-collection-overview"`,
+		`id="meninx-graph-canvas"`,
+		`id="meninx-graph-tooltip"`,
+		`id="meninx-search-scope"`,
+		`Alpha Note`,
+		`Beta Note`,
+	} {
+		if !strings.Contains(notesHTML, want) {
+			t.Fatalf("/c/notes missing %q", want)
+		}
+	}
+	if strings.Index(notesHTML, `id="meninx-graph-tooltip"`) < strings.Index(notesHTML, `id="meninx-graph-canvas"`) {
+		t.Fatalf("/c/notes #meninx-graph-tooltip must appear below #meninx-graph-canvas")
+	}
+
+	// 3. Zero-edge collection (/c/journal) omits the empty graph overview panel and goes straight to docs.
+	journalRec := httptest.NewRecorder()
+	h.ServeHTTP(journalRec, newLocalRequest(http.MethodGet, "/c/journal"))
+	if journalRec.Code != http.StatusOK {
+		t.Fatalf("GET /c/journal = %d", journalRec.Code)
+	}
+	if strings.Contains(journalRec.Body.String(), `id="meninx-collection-overview"`) {
+		t.Fatalf("zero-edge /c/journal should omit empty collection overview graph panel")
+	}
+
+	// 4. Each collection scopes strictly to its own documents (/c/career vs /c/checkpoints).
+	careerRec := httptest.NewRecorder()
+	h.ServeHTTP(careerRec, newLocalRequest(http.MethodGet, "/c/career"))
+	if !strings.Contains(careerRec.Body.String(), `Career Plan`) || strings.Contains(careerRec.Body.String(), `2026-Q1 Checkpoint`) {
+		t.Fatalf("/c/career should list only career docs, not checkpoints")
+	}
+
+	cpRec := httptest.NewRecorder()
+	h.ServeHTTP(cpRec, newLocalRequest(http.MethodGet, "/c/checkpoints"))
+	if !strings.Contains(cpRec.Body.String(), `2026-Q1 Checkpoint`) || strings.Contains(cpRec.Body.String(), `Career Plan`) {
+		t.Fatalf("/c/checkpoints should list only checkpoints docs")
+	}
+}
+
+func TestServerImageGuardsAndTOCDepth(t *testing.T) {
+	root := t.TempDir()
+	cfgYAML := `version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    index_file: "index.md"
+`
+	cfg, err := config.Parse([]byte(cfgYAML), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	writeSrvFile(t, root, "posts/missing-img/index.md", "---\ntitle: Missing\nimage: nope.webp\n---\n## Top\n### Sub\n#### Deep\nBody.\n")
+	writeSrvFile(t, root, "posts/ext-img/index.md", "---\ntitle: External\nimage: https://example.com/a.webp\ntoc: false\n---\n## Should Hide\nBody.\n")
+	writeSrvFile(t, root, "posts/escape-img/index.md", "---\ntitle: Escape\nimage: ../../secret.png\n---\nBody.\n")
+
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h := srv.Handler()
+
+	// Missing/external/traversal images must never emit broken or unsafe hero/thumb tags.
+	for _, slug := range []string{"missing-img", "ext-img", "escape-img"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/doc/posts/"+slug))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /doc/posts/%s = %d", slug, rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), `class="meninx-reader-hero"`) {
+			t.Fatalf("slug %s must not emit hero image", slug)
+		}
+	}
+	listRec := httptest.NewRecorder()
+	h.ServeHTTP(listRec, newLocalRequest(http.MethodGet, "/c/posts"))
+	if strings.Contains(listRec.Body.String(), `class="meninx-doc-thumb"`) {
+		t.Fatalf("missing/external/traversal images must not emit explorer thumbnails")
+	}
+
+	// TOC depth caps at H3 (excluding H4) and respects toc: false.
+	missRec := httptest.NewRecorder()
+	h.ServeHTTP(missRec, newLocalRequest(http.MethodGet, "/doc/posts/missing-img"))
+	missHTML := missRec.Body.String()
+	if !strings.Contains(missHTML, `href="#top"`) || !strings.Contains(missHTML, `href="#sub"`) || strings.Contains(missHTML, `href="#deep"`) {
+		t.Fatalf("expected H2/H3 in TOC and H4 omitted; got:\n%s", missHTML)
+	}
+	noTocRec := httptest.NewRecorder()
+	h.ServeHTTP(noTocRec, newLocalRequest(http.MethodGet, "/doc/posts/ext-img"))
+	if strings.Contains(noTocRec.Body.String(), `class="meninx-toc"`) {
+		t.Fatalf("expected toc: false to suppress TOC rail")
+	}
 }

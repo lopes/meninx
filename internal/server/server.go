@@ -49,7 +49,7 @@ type Server struct {
 
 	explorerTmpl *template.Template
 	docTmpl      *template.Template
-	chartsTmpl   *template.Template
+	homeTmpl     *template.Template
 	staticFS     http.Handler
 
 	sseMu      sync.Mutex
@@ -75,9 +75,9 @@ func New(cfg *config.Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse doc template: %w", err)
 	}
-	chartsTmpl, err := template.ParseFS(web.FS, "templates/layout.html", "templates/charts.html")
+	homeTmpl, err := template.ParseFS(web.FS, "templates/layout.html", "templates/home.html")
 	if err != nil {
-		return nil, fmt.Errorf("parse charts template: %w", err)
+		return nil, fmt.Errorf("parse home template: %w", err)
 	}
 	staticSub, err := fs.Sub(web.FS, "static")
 	if err != nil {
@@ -94,7 +94,7 @@ func New(cfg *config.Config) (*Server, error) {
 		},
 		explorerTmpl: explorerTmpl,
 		docTmpl:      docTmpl,
-		chartsTmpl:   chartsTmpl,
+		homeTmpl:     homeTmpl,
 		staticFS:     http.FileServer(http.FS(staticSub)),
 		sseClients:   make(map[chan []byte]struct{}),
 	}
@@ -197,10 +197,11 @@ func (s *Server) ResolveTargetURL(targetArg string) (string, error) {
 // Handler returns the read-only, CSP-hardened HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.handleExplorerAll)
+	mux.HandleFunc("GET /{$}", s.handleHome)
+	mux.HandleFunc("GET /all", s.handleExplorerAll)
 	mux.HandleFunc("GET /c/{collection}", s.handleExplorerCollection)
 	mux.HandleFunc("GET /doc/{collection}/{slug...}", s.handleDocument)
-	mux.HandleFunc("GET /charts", s.handleCharts)
+	mux.HandleFunc("GET /charts", s.handleChartsRedirect)
 	mux.HandleFunc("GET /events", s.handleSSE)
 	mux.HandleFunc("GET /api/search", s.handleAPISearch)
 	mux.HandleFunc("GET /api/stats", s.handleAPIStats)

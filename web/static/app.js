@@ -102,6 +102,7 @@
   var dialog = document.getElementById('meninx-search-dialog');
   var openSearchBtn = document.getElementById('meninx-open-search');
   var input = document.getElementById('meninx-search-input');
+  var scopeChk = document.getElementById('meninx-search-scope');
   var entriesChk = document.getElementById('meninx-search-entries');
   var regexChk = document.getElementById('meninx-search-regex');
   var resultsEl = document.getElementById('meninx-search-results');
@@ -190,6 +191,7 @@
     var params = new URLSearchParams();
     params.set('q', q);
     params.set('limit', '30');
+    if (scopeChk && scopeChk.checked && scopeChk.value) params.set('c', scopeChk.value);
     if (entriesChk && entriesChk.checked) params.set('entries', '1');
     if (regexChk && regexChk.checked) params.set('regex', '1');
 
@@ -229,31 +231,56 @@
       }
     });
   }
+  if (scopeChk) scopeChk.addEventListener('change', runSearchQuery);
   if (entriesChk) entriesChk.addEventListener('change', runSearchQuery);
   if (regexChk) regexChk.addEventListener('change', runSearchQuery);
 
-  // 5. Reader Scroll-Spy TOC.
-  var tocLinks = document.querySelectorAll('.meninx-toc-link');
-  if (tocLinks.length > 0 && 'IntersectionObserver' in window) {
-    var linkById = {};
+  // 5. Reader Scroll-Spy TOC (with collapsible subsection expansion for long docs).
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.meninx-toc-link'));
+  if (tocLinks.length > 0) {
+    var tocTopItems = Array.prototype.slice.call(document.querySelectorAll('.meninx-toc-list > li'));
     var headings = [];
     tocLinks.forEach(function (a) {
-      var id = (a.getAttribute('href') || '').replace(/^#/, '');
-      if (!id) return;
-      linkById[id] = a;
+      var rawHref = a.getAttribute('href') || '';
+      if (rawHref.charAt(0) !== '#') return;
+      var id = decodeURIComponent(rawHref.slice(1));
       var el = document.getElementById(id);
-      if (el) headings.push(el);
+      if (el) headings.push({ el: el, link: a });
     });
-    var observer = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          tocLinks.forEach(function (a) { a.classList.remove('is-active'); });
-          var active = linkById[entry.target.id];
-          if (active) active.classList.add('is-active');
+
+    if (headings.length > 0) {
+      var updateToc = function () {
+        var offset = 120;
+        var current = headings[0];
+        for (var i = 0; i < headings.length; i++) {
+          if (headings[i].el.getBoundingClientRect().top <= offset) {
+            current = headings[i];
+          } else {
+            break;
+          }
         }
-      });
-    }, { rootMargin: '0px 0px -70% 0px', threshold: 0.1 });
-    headings.forEach(function (h) { observer.observe(h); });
+        tocLinks.forEach(function (a) { a.classList.remove('is-active'); });
+        tocTopItems.forEach(function (li) { li.classList.remove('is-expanded'); });
+        if (current) {
+          current.link.classList.add('is-active');
+          var topLi = current.link.closest('.meninx-toc-list > li');
+          if (topLi) topLi.classList.add('is-expanded');
+        }
+      };
+
+      var ticking = false;
+      window.addEventListener('scroll', function () {
+        if (!ticking) {
+          window.requestAnimationFrame(function () {
+            updateToc();
+            ticking = false;
+          });
+          ticking = true;
+        }
+      }, { passive: true });
+      window.addEventListener('hashchange', updateToc);
+      updateToc();
+    }
   }
 
   // 6. Client-side KaTeX math rendering (strictly $$, \[...\], \(...\) — single $ disabled).

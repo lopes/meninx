@@ -19,20 +19,21 @@
 <body>
   <div class="meninx-shell">
     <header class="meninx-topbar">
-      <div class="meninx-topbar-left">
-        <a class="meninx-brand" href="/">meninx</a>
-        <nav class="meninx-tabs" aria-label="Collections">
-          <a class="meninx-tab" href="/"{{if eq .ActiveNav "all"}} aria-current="page"{{end}}>All</a>
-          {{- range .Collections}}
-          <a class="meninx-tab" href="/c/{{.Name}}"{{if eq $.ActiveNav .Name}} aria-current="page"{{end}}>{{.Name}} <span class="meninx-count">{{.Count}}</span></a>
-          {{- end}}
-          <a class="meninx-tab" href="/charts"{{if eq .ActiveNav "charts"}} aria-current="page"{{end}}>Charts</a>
-        </nav>
-      </div>
-      <div class="meninx-topbar-right">
-        <button id="meninx-open-search" class="meninx-btn" type="button" title="Search (Cmd+K or /)">Search ⌘K</button>
-        <button id="meninx-follow-toggle" class="meninx-btn" type="button" aria-pressed="false" title="Auto-navigate to saved files">Follow: Off</button>
-        <button id="meninx-theme-toggle" class="meninx-btn" type="button" title="Toggle light/dark theme">Theme</button>
+      <div class="meninx-topbar-inner">
+        <div class="meninx-topbar-left">
+          <a class="meninx-brand" href="/"{{if eq .ActiveNav "home"}} aria-current="page"{{end}}>meninx</a>
+          <nav class="meninx-tabs" aria-label="Collections">
+            <a class="meninx-tab" href="/all"{{if eq .ActiveNav "all"}} aria-current="page"{{end}}>All <span class="meninx-count">{{.TotalDocs}}</span></a>
+            {{- range .Collections}}
+            <a class="meninx-tab" href="/c/{{.Name}}"{{if eq $.ActiveNav .Name}} aria-current="page"{{end}}>{{.Name}} <span class="meninx-count">{{.Count}}</span></a>
+            {{- end}}
+          </nav>
+        </div>
+        <div class="meninx-topbar-right">
+          <button id="meninx-open-search" class="meninx-btn" type="button" title="Search (Cmd+K or /)">Search ⌘K</button>
+          <button id="meninx-follow-toggle" class="meninx-btn" type="button" aria-pressed="false" title="Auto-navigate to saved files">Follow: Off</button>
+          <button id="meninx-theme-toggle" class="meninx-btn" type="button" title="Toggle light/dark theme">Theme</button>
+        </div>
       </div>
     </header>
 
@@ -45,6 +46,9 @@
     <div class="meninx-search-box">
       <input id="meninx-search-input" class="meninx-search-input" type="search" placeholder="Search notes, entries... (tag:domain:sub in:collection since:YYYY-MM-DD)" autocomplete="off">
       <div class="meninx-filter-group">
+        {{- if .ActiveCollection}}
+        <label class="meninx-chip"><input id="meninx-search-scope" type="checkbox" value="{{.ActiveCollection}}"> In {{.ActiveCollection}}</label>
+        {{- end}}
         <label class="meninx-chip"><input id="meninx-search-entries" type="checkbox"> Entries</label>
         <label class="meninx-chip"><input id="meninx-search-regex" type="checkbox"> Regex</label>
         <span class="meninx-doc-meta">↑/↓ select · Enter open · Esc close</span>

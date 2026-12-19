@@ -158,4 +158,17 @@ Link to [Target](/notes/sample.md#sec) and wikilink [[sample|Sample Alias]] and 
 			t.Fatalf("expected custom callout title, got:\n%s", res.HTML)
 		}
 	})
+
+	t.Run("typographer applies smart punctuation outside code spans", func(t *testing.T) {
+		res, err := Render("It's \"quoted\" -- `it's \"raw\" --`.\n", Options{})
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if !strings.Contains(res.HTML, "&rsquo;") || !strings.Contains(res.HTML, "&ldquo;") || !strings.Contains(res.HTML, "&ndash;") {
+			t.Fatalf("expected typographer entities in prose, got:\n%s", res.HTML)
+		}
+		if !strings.Contains(res.HTML, `<code>it&#39;s &#34;raw&#34; --</code>`) && !strings.Contains(res.HTML, `<code>it's &quot;raw&quot; --</code>`) {
+			t.Fatalf("code span must remain raw ASCII punctuation, got:\n%s", res.HTML)
+		}
+	})
 }

@@ -415,24 +415,21 @@ Running `serve` indexes the vault in RAM, binds strictly to `127.0.0.1`, and ser
 
 ### Core Views
 
-1. **Explorer & Hierarchical Tag Navigator (`/` and `/c/<collection>`):**
-   - Sidebar tree grouping tags by `tags.delimiter` (`detection` → `rules`, `triage`, `lifecycle`) with live counts, alongside collection tabs (`notes`, `journal`, `posts`, `career`, `checkpoints`, `inbox`).
-   - Multi-facet filter bar (`All | Draft | Orphan | Violations | Markers`) and sort controls (`Total Links`, `Inbound`, `Outbound`, `Words`, `Date`, `Modified`, `A–Z`).
-   - Entry-timeline mode for collections with `entries` enabled (browse dated entries across months with inline date/tag filtering).
-   - Top stats strip mirroring `stats`.
-2. **Global Instant Search (`/` or `Cmd+K` from any view):**
-   - Queries the in-memory index (`/api/search`) across full body text, title, slug, entry headings, tags (`tag:detection:rules`), collection (`in:journal`), and date bounds (`since:2026-10-01`), with optional regex toggle and highlighted snippets.
-3. **Insights & Knowledge Graph (`/charts`, optional `?c=<collection>`):**
-   - **Collection Scope Switcher & Summary KPIs:** Filter the entire dashboard and graph to `All` or any collection (synced via `?c=<collection>`), surfacing docs, connected ratio, tracked orphans, cluster count, edges, average links, total/median/average words, and clickable diagnostic counters.
-   - **Settled Interactive Knowledge Graph:** Pre-settled component-aware Fruchterman-Reingold Canvas graph with 2D shelf packing, auto-fit viewport, pan/zoom/fit controls, inline color legend (collection or tag domain, auto-defaulting to tag domain on single-collection scopes), non-overlapping hub labels, hover neighborhood focus with directed arrowheads, cluster isolation, and an opt-in `Show isolated` toggle (unchecked by default).
-   - **Actionable Insights Cards:** Top Connected Hubs, Needs Attention (tracked orphans, 1-link weakly-connected docs, diagnostics/markers), Tag Domains / Top Tags toggle, Word Count Distribution + Longest/Shortest outliers, Link Density Distribution, Collections Overview table (`All` scope), and Activity Timeline (git + journal entries, gracefully omitted when empty).
+1. **Homepage Command Center (`/` via `meninx` brand link):**
+   - Settled interactive Knowledge Graph directly beneath the topbar (component-aware Fruchterman-Reingold layout, 2D shelf packing, auto-fit viewport, pan/zoom/fit, multi-select collection filter pills with stable color dots, hub labels, hover neighborhood focus, opt-in `Show isolated (N)`), followed by the Insights grid starting with a **Summary** widget (docs, connected ratio, tracked orphans, edges, avg links, total/median/avg words, clickable queue/diagnostic jumps) alongside Top Connected Hubs, Needs Attention, Tag Domains / Top Tags, Word Count & Outliers, Link Density, Collections Overview, and Activity Timeline.
+   - Optional pinned collections via `serve.home_collections` rendered inline below a divider with full Markdown rendering and omitted from the top menu bar. Legacy `/charts` and `/charts?c=<col>` redirect cleanly to `/` and `/c/<col>`.
+2. **All-Vault Explorer (`/all`) & Collection Views (`/c/<collection>`):**
+   - Centered `1200px` topbar shows `All` plus every declared collection in YAML order (excluding collections pinned via `serve.home_collections`), with zero competing stat banner beneath it.
+   - Collection views (`/c/<collection>`) display a collapsible 2-column framed **Collection Overview** (compact settled Knowledge Graph + tabbed `Hubs` / `Attention` / `Tags` / `Words` insights, automatically omitted when a collection has zero edges), followed by the document list (or entry timeline) with facet/sort controls on the left and a sticky right sidebar containing the scoped **Summary** widget above the hierarchical tag tree.
+3. **Global & Collection-Scoped Instant Search (`/` or `Cmd+K` from any view):**
+   - Queries the in-memory index (`/api/search`) across full body text, title, slug, entry headings, tags (`tag:detection:rules`), collection (`in:journal` or the `"In <collection>"` toggle on collection views), and date bounds (`since:2026-10-01`), with optional regex toggle and highlighted snippets.
 4. **Document Reader (`/doc/<collection>/<rel-slug>`):**
-   - Rendered via `goldmark` with GFM (tables, task lists, footnotes), GitHub alerts (`> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), heading anchors, and **direct `chroma/v2` highlighting with `html.WithClasses(true)`** (emitting `.chroma` classes compatible with `vigil.css` light/dark syntax highlighting).
-   - Sticky scroll-spy Table of Contents sidebar (doubling as a chronological date-jump rail for `journal/YYYY-MM.md`).
+   - Rendered via `goldmark` with GFM (tables, task lists, footnotes), Typographer smart punctuation, GitHub alerts (`> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), heading anchors, and **direct `chroma/v2` highlighting with `html.WithClasses(true)`** (emitting `.chroma` classes compatible with `vigil.css` light/dark syntax highlighting).
+   - Left sticky scroll-spy Table of Contents rail (doubling as a chronological date-jump rail for `journal/YYYY-MM.md`), capped at H2–H3 with collapsible subsections on long documents, respecting `toc: false`, and collapsing cleanly when a document has no headings.
    - Mermaid diagrams and LaTeX math rendered client-side from **embedded** assets. Math passthrough enables **`$$...$$`**, **`\[...\]`**, and **`\(...\)`** while keeping single **`$...$`** strictly **disabled** (preventing false math rendering on currency like `$50/month`).
    - Respects `allow_unsafe_html` (default `false`; overridable per collection, e.g., `true` on `career` for `<br>` in tables).
-   - Local bundle images (e.g., `posts/<slug>/chart.webp`) served read-only relative to the document path with strict vault confinement.
-   - Metadata header (collection, status, prose word count vs. configured bounds, inbound/outbound counts, open markers, inline lint warnings if any) + clickable inbound/outbound backlinks footer.
+   - Local bundle images (e.g., `posts/<slug>/chart.webp`, frontmatter `image: "og.webp"`) served read-only relative to the document path with strict vault confinement (surfacing verified local cover images as reader hero `<figure>` banners and Explorer `16:9` thumbnails without broken placeholders).
+   - Editorial header (`<h1>` title, italic description, clickable tags, labeled metadata bar with collection, date, words/bounds, `▼in ▲out`, status, markers, and file path, optional hero `<figure>`, and inline lint diagnostics) + clickable inbound/outbound backlinks footer.
 
 ### Live-Reload & Editor Loop
 

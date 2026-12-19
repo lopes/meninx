@@ -5,11 +5,14 @@
   if (!canvas) return;
 
   var rootEl = document.getElementById('meninx-insights-root');
-  var scopeTabsEl = document.getElementById('meninx-scope-tabs');
+  var toggleOverviewBtn = document.getElementById('meninx-toggle-overview');
+  var collectionTabsEl = document.getElementById('meninx-collection-tabs');
+  var collectionTabPanelEl = document.getElementById('meninx-collection-tab-panel');
   var kpisEl = document.getElementById('meninx-insights-kpis');
   var colorSelect = document.getElementById('meninx-graph-color');
   var isolatedChk = document.getElementById('meninx-graph-isolated');
-  var clusterSelect = document.getElementById('meninx-graph-cluster');
+  var isolatedLabelEl = document.getElementById('meninx-graph-isolated-label');
+  var graphColsEl = document.getElementById('meninx-graph-collections');
   var zoomInBtn = document.getElementById('meninx-graph-zoom-in');
   var zoomOutBtn = document.getElementById('meninx-graph-zoom-out');
   var fitBtn = document.getElementById('meninx-graph-fit');
@@ -40,12 +43,21 @@
 
   var defaultTooltip = 'Hover to inspect neighbors; click to open; drag canvas to pan or scroll to zoom.';
 
-  var activeCollection = (rootEl && rootEl.getAttribute('data-initial-collection')) || '';
+  var pageMode = (rootEl && rootEl.getAttribute('data-mode')) || 'home';
+  var activeCollection = (rootEl && rootEl.getAttribute('data-collection')) || '';
+  var baseExplorerPath = (rootEl && rootEl.getAttribute('data-base-path')) || (activeCollection ? '/c/' + encodeURIComponent(activeCollection) : '/all');
   var userChoseColorMode = false;
   var activeTagMode = 'domains';
+  var activeCollectionTab = 'hubs';
+  var overviewHidden = false;
+  var graphNeedsBuild = false;
 
   var rawGraph = null;
   var rawStats = null;
+  var allGraphCollections = [];
+  var collectionColorMap = Object.create(null);
+  var selectedCollections = Object.create(null);
+  var selectedCollectionCount = 0;
   var simNodes = [];
   var simEdges = [];
   var adjMap = Object.create(null);
@@ -56,10 +68,11 @@
   var panStart = null;
   var downPos = null;
   var isolatedDividerY = null;
+  var isolatedBandCount = 0;
 
   var view = { scale: 1, tx: 0, ty: 0 };
   var cssWidth = 900;
-  var cssHeight = 520;
+  var cssHeight = pageMode === 'collection' ? 320 : 520;
 
   function isDarkTheme() {
     var attr = document.documentElement.getAttribute('data-theme');
@@ -79,7 +92,7 @@
   }
 
   function explorerBasePath() {
-    return activeCollection ? '/c/' + encodeURIComponent(activeCollection) : '/';
+    return baseExplorerPath;
   }
 
   function explorerFilterURL(params) {
@@ -312,6 +325,7 @@
 
   function packAllComponents(nodes, edges) {
     isolatedDividerY = null;
+    isolatedBandCount = 0;
     if (nodes.length === 0) return;
 
     var comps = computeConnectedComponents(nodes, edges);
@@ -389,6 +403,7 @@
       var startY = boxes.length > 0 ? maxUsedY + 52 : 0;
       if (boxes.length > 0) {
         isolatedDividerY = maxUsedY + 26;
+        isolatedBandCount = isolated.length;
       }
       isolated.forEach(function (n, i) {
         var col = i % targetCols;
@@ -553,7 +568,7 @@
         ctx.setLineDash([]);
         ctx.font = '10.5px system-ui, -apple-system, sans-serif';
         ctx.fillStyle = dark ? 'rgba(230,237,243,0.5)' : 'rgba(31,35,40,0.5)';
-        ctx.fillText('Isolated (0 edges in view)', 18, divScreenY + 13);
+        ctx.fillText('Isolated (' + isolatedBandCount + ')', 18, divScreenY + 13);
         ctx.restore();
       }
     }
@@ -666,23 +681,81 @@
     ctx.restore();
   }
 
+  function initGraphCollections() {
+    allGraphCollections = [];
+    collectionColorMap = Object.create(null);
+    selectedCollections = Object.create(null);
+    selectedCollectionCount = 0;
+    if (!rawGraph || !rawGraph.nodes) return;
+
+    var counts = Object.create(null);
+    rawGraph.nodes.forEach(function (n) {
+      counts[n.collection] = (counts[n.collection] || 0) + 1;
+    });
+    var names = Object.keys(counts).sort(function (a, b) {
+      if (counts[b] !== counts[a]) return counts[b] - counts[a];
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
+    names.forEach(function (name, i) {
+      var ci = i % lightPalette.length;
+      collectionColorMap[name] = ci;
+      allGraphCollections.push({ name: name, total: counts[name], colorIdx: ci });
+    });
+  }
+
+  function renderGraphCollectionFilter() {
+    if (!graphColsEl) return;
+    graphColsEl.textContent = '';
+    if (allGraphCollections.length < 2) {
+      graphColsEl.style.display = 'none';
+      return;
+    }
+    graphColsEl.style.display = '';
+
+    var colorMode = colorSelect ? colorSelect.value : 'collection';
+    var showDots = colorMode === 'collection';
+    var palette = activePalette();
+
+    var allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'meninx-chip';
+    allBtn.setAttribute('data-graph-col', '');
+    if (selectedCollectionCount === 0) allBtn.setAttribute('aria-current', 'true');
+    allBtn.textContent = 'All';
+    graphColsEl.appendChild(allBtn);
+
+    allGraphCollections.forEach(function (col) {
+      var isSelected = !!selectedCollections[col.name];
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'meninx-chip' + (selectedCollectionCount > 0 && !isSelected ? ' is-dimmed' : '');
+      btn.setAttribute('data-graph-col', col.name);
+      if (isSelected) btn.setAttribute('aria-current', 'true');
+
+      if (showDots) {
+        var dot = document.createElement('span');
+        dot.className = 'meninx-legend-dot';
+        dot.style.backgroundColor = palette[col.colorIdx];
+        btn.appendChild(dot);
+      }
+      var lbl = document.createElement('span');
+      lbl.textContent = col.name;
+      var cnt = document.createElement('span');
+      cnt.className = 'meninx-count';
+      cnt.textContent = String(col.total);
+      btn.appendChild(lbl);
+      btn.appendChild(cnt);
+      graphColsEl.appendChild(btn);
+    });
+  }
+
   function rebuildGraph() {
     if (!rawGraph) return;
     syncCanvasResolution();
 
     var showIsolated = !!(isolatedChk && isolatedChk.checked);
-    var selectedCluster = clusterSelect ? clusterSelect.value : 'all';
-    var clusterSet = null;
-    if (selectedCluster !== 'all') {
-      var idx = parseInt(selectedCluster, 10);
-      if (rawGraph.clusters && rawGraph.clusters[idx]) {
-        clusterSet = Object.create(null);
-        rawGraph.clusters[idx].forEach(function (id) { clusterSet[id] = true; });
-      }
-    }
-
     var candidateNodes = (rawGraph.nodes || []).filter(function (n) {
-      if (clusterSet && !clusterSet[n.id]) return false;
+      if (selectedCollectionCount > 0 && !selectedCollections[n.collection]) return false;
       return true;
     });
 
@@ -699,28 +772,55 @@
       }
     });
 
+    var isolatedCount = 0;
     var filteredNodes = candidateNodes.filter(function (n) {
-      if (!showIsolated && !visDeg[n.id]) return false;
+      if (!visDeg[n.id]) {
+        isolatedCount++;
+        if (!showIsolated) return false;
+      }
       return true;
     });
+    if (isolatedLabelEl) {
+      isolatedLabelEl.textContent = isolatedCount > 0
+        ? 'Show isolated (' + isolatedCount + ')'
+        : 'Show isolated';
+    }
 
-    var colorMode = colorSelect ? colorSelect.value : 'collection';
-    var keyCounts = Object.create(null);
-    filteredNodes.forEach(function (n) {
-      var k = colorMode === 'domain' ? (n.domain || 'untagged') : n.collection;
-      keyCounts[k] = (keyCounts[k] || 0) + 1;
-    });
-
-    var sortedKeys = Object.keys(keyCounts).sort(function (a, b) {
-      if (keyCounts[b] !== keyCounts[a]) return keyCounts[b] - keyCounts[a];
-      return a < b ? -1 : (a > b ? 1 : 0);
-    });
+    var colorMode = colorSelect ? colorSelect.value : (pageMode === 'collection' ? 'domain' : 'collection');
     var colorMap = Object.create(null);
-    legendEntries = sortedKeys.map(function (k, i) {
-      var ci = i % lightPalette.length;
-      colorMap[k] = ci;
-      return { label: k, count: keyCounts[k], colorIdx: ci };
-    });
+    if (colorMode === 'collection') {
+      colorMap = collectionColorMap;
+      if (graphColsEl && allGraphCollections.length >= 2) {
+        // Collection filter pills already show stable collection color dots; avoid duplicate legend row.
+        legendEntries = [];
+      } else {
+        var colCounts = Object.create(null);
+        filteredNodes.forEach(function (n) { colCounts[n.collection] = (colCounts[n.collection] || 0) + 1; });
+        legendEntries = Object.keys(colCounts).map(function (k) {
+          return { label: k, count: colCounts[k], colorIdx: collectionColorMap[k] || 0 };
+        });
+      }
+    } else {
+      var keyCounts = Object.create(null);
+      filteredNodes.forEach(function (n) {
+        var k = n.domain || 'untagged';
+        keyCounts[k] = (keyCounts[k] || 0) + 1;
+      });
+      var sortedKeys = Object.keys(keyCounts).sort(function (a, b) {
+        if (keyCounts[b] !== keyCounts[a]) return keyCounts[b] - keyCounts[a];
+        return a < b ? -1 : (a > b ? 1 : 0);
+      });
+      if (sortedKeys.length === 1 && sortedKeys[0] === 'untagged') {
+        colorMap.untagged = 0;
+        legendEntries = [];
+      } else {
+        legendEntries = sortedKeys.map(function (k, i) {
+          var ci = i % lightPalette.length;
+          colorMap[k] = ci;
+          return { label: k, count: keyCounts[k], colorIdx: ci };
+        });
+      }
+    }
 
     var nodeById = Object.create(null);
     simNodes = filteredNodes.map(function (n) {
@@ -737,7 +837,7 @@
         degree: n.degree || 0,
         visDegree: visDeg[n.id] || 0,
         r: Math.min(15, 4.5 + Math.sqrt((n.degree || 0) + 1) * 1.9),
-        colorIdx: colorMap[key],
+        colorIdx: colorMap[key] !== undefined ? colorMap[key] : 0,
         x: 0,
         y: 0
       };
@@ -764,25 +864,9 @@
 
     packAllComponents(simNodes, simEdges);
     fitToViewport();
+    renderGraphCollectionFilter();
     renderLegend();
     draw();
-  }
-
-  function populateClusterSelect() {
-    if (!clusterSelect) return;
-    clusterSelect.textContent = '';
-    var allOpt = document.createElement('option');
-    allOpt.value = 'all';
-    allOpt.textContent = 'All';
-    clusterSelect.appendChild(allOpt);
-    if (!rawGraph || !rawGraph.clusters) return;
-    rawGraph.clusters.forEach(function (c, i) {
-      if (c.length < 2) return;
-      var opt = document.createElement('option');
-      opt.value = String(i);
-      opt.textContent = 'Cluster #' + (i + 1) + ' (' + c.length + ' docs)';
-      clusterSelect.appendChild(opt);
-    });
   }
 
   function hitNode(evt) {
@@ -865,7 +949,7 @@
       canvas.style.cursor = hovered ? 'pointer' : 'grab';
       if (tooltip) {
         tooltip.textContent = hovered
-          ? hovered.title + ' · ' + hovered.collection + ' · ' + hovered.inbound + ' in / ' + hovered.outbound + ' out · ' + fmtInt(hovered.words) + 'w'
+          ? hovered.title + ' · ' + hovered.collection + ' · ▼' + hovered.inbound + ' ▲' + hovered.outbound + ' · ' + fmtInt(hovered.words) + 'w'
           : defaultTooltip;
       }
       draw();
@@ -907,12 +991,18 @@
         url: explorerFilterURL({ filter: 'orphan' }),
         tone: summary.orphans > 0 ? 'warn' : ''
       },
-      { label: 'Clusters', value: fmtInt(summary.clusters) },
       { label: 'Edges', value: fmtInt(summary.edges) },
       { label: 'Avg Links', value: String(summary.avg_degree) },
       { label: 'Words', value: fmtInt(summary.total_words) },
-      { label: 'Median / Avg', value: fmtInt(summary.median_words) + 'w / ' + fmtInt(summary.avg_words) + 'w' }
+      { label: 'Median / Avg', value: fmtInt(summary.median_words) + ' / ' + fmtInt(summary.avg_words) + 'w' }
     ];
+    if (summary.queue_items > 0) {
+      items.push({
+        label: 'Queue',
+        value: fmtInt(summary.queue_items),
+        url: summary.queue_anchor || explorerFilterURL({ filter: 'queue' })
+      });
+    }
     if (summary.drafts > 0) {
       items.push({ label: 'Drafts', value: fmtInt(summary.drafts), url: explorerFilterURL({ filter: 'draft' }) });
     }
@@ -1022,7 +1112,7 @@
     }
     hubsEl.appendChild(renderDocList(hubs.slice(0, 8), function (d) {
       var colPart = activeCollection ? '' : d.collection + ' · ';
-      return colPart + d.degree + ' (' + d.inbound + ' in / ' + d.outbound + ' out)';
+      return colPart + d.degree + ' (▼' + d.inbound + ' ▲' + d.outbound + ')';
     }));
   }
 
@@ -1064,7 +1154,7 @@
       stats.weak_links_total || 0,
       stats.weak_links,
       '',
-      function (d) { return (activeCollection ? '' : d.collection + ' · ') + d.inbound + ' in / ' + d.outbound + ' out'; }
+      function (d) { return (activeCollection ? '' : d.collection + ' · ') + '▼' + d.inbound + ' ▲' + d.outbound; }
     );
     addSub(
       'Diagnostics & Markers',
@@ -1160,12 +1250,8 @@
       var tr = document.createElement('tr');
       var tdName = document.createElement('td');
       var a = document.createElement('a');
-      a.href = '/charts?c=' + encodeURIComponent(c.name);
+      a.href = '/c/' + encodeURIComponent(c.name);
       a.textContent = c.name;
-      a.addEventListener('click', function (ev) {
-        ev.preventDefault();
-        selectScope(c.name, true);
-      });
       tdName.appendChild(a);
       tr.appendChild(tdName);
 
@@ -1181,8 +1267,78 @@
     collectionsEl.appendChild(table);
   }
 
+  function renderCollectionTabPanel() {
+    if (!collectionTabPanelEl || !rawStats) return;
+    collectionTabPanelEl.textContent = '';
+
+    var attCount = (rawStats.orphans_total || 0) + (rawStats.weak_links_total || 0) + (rawStats.attention_total || 0);
+    if (collectionTabsEl) {
+      var btns = collectionTabsEl.querySelectorAll('button[data-collection-tab]');
+      btns.forEach(function (b) {
+        var tab = b.getAttribute('data-collection-tab');
+        b.setAttribute('aria-current', tab === activeCollectionTab ? 'true' : 'false');
+        if (tab === 'attention') {
+          b.textContent = attCount > 0 ? 'Attention (' + attCount + ')' : 'Attention';
+        }
+      });
+    }
+
+    if (activeCollectionTab === 'hubs') {
+      var hubs = rawStats.top_hubs || [];
+      if (hubs.length === 0) {
+        var p = document.createElement('p');
+        p.className = 'meninx-doc-meta';
+        p.textContent = 'No linked documents in this collection yet.';
+        collectionTabPanelEl.appendChild(p);
+        return;
+      }
+      collectionTabPanelEl.appendChild(renderDocList(hubs.slice(0, 8), function (d) {
+        return d.degree + ' (▼' + d.inbound + ' ▲' + d.outbound + ')';
+      }));
+      return;
+    }
+
+    if (activeCollectionTab === 'attention') {
+      var origAtt = attentionEl;
+      attentionEl = collectionTabPanelEl;
+      renderAttention(rawStats);
+      attentionEl = origAtt;
+      return;
+    }
+
+    if (activeCollectionTab === 'tags') {
+      var hasDomains = rawStats.domains && rawStats.domains.length > 0;
+      var src = hasDomains ? rawStats.domains : (rawStats.tags || []).slice(0, 14);
+      renderBars(
+        collectionTabPanelEl,
+        src.map(function (t) { return { label: t.tag, count: t.count }; }),
+        function (r) { return explorerFilterURL({ tag: r.label }); }
+      );
+      return;
+    }
+
+    if (activeCollectionTab === 'words') {
+      var histBox = document.createElement('div');
+      renderBars(histBox, (rawStats.word_histogram || []).map(function (b) { return { label: b.bucket, count: b.count }; }));
+      collectionTabPanelEl.appendChild(histBox);
+      if (rawStats.longest_docs && rawStats.longest_docs.length > 0) {
+        var outWrap = document.createElement('div');
+        outWrap.className = 'meninx-outliers-grid';
+        var origOut = outliersEl;
+        outliersEl = outWrap;
+        renderOutliers(rawStats);
+        outliersEl = origOut;
+        collectionTabPanelEl.appendChild(outWrap);
+      }
+    }
+  }
+
   function renderAllInsights(stats) {
     rawStats = stats;
+    if (pageMode === 'collection') {
+      renderCollectionTabPanel();
+      return;
+    }
     renderKPIs(stats.summary);
     renderHubs(stats.top_hubs);
     renderAttention(stats);
@@ -1213,48 +1369,89 @@
     }
   }
 
-  function updateScopeTabsUI() {
-    if (!scopeTabsEl) return;
-    var links = scopeTabsEl.querySelectorAll('a[data-collection]');
-    links.forEach(function (a) {
-      var col = a.getAttribute('data-collection') || '';
-      if (col === activeCollection) a.setAttribute('aria-current', 'true');
-      else a.removeAttribute('aria-current');
-    });
+  function setOverviewHidden(hidden, persist) {
+    overviewHidden = !!hidden;
+    if (rootEl && pageMode === 'collection') {
+      rootEl.hidden = overviewHidden;
+    }
+    if (toggleOverviewBtn) {
+      toggleOverviewBtn.textContent = overviewHidden ? 'Show overview' : 'Hide overview';
+      toggleOverviewBtn.setAttribute('aria-expanded', overviewHidden ? 'false' : 'true');
+    }
+    if (persist) {
+      try { localStorage.setItem('meninx-collection-overview-hidden', overviewHidden ? '1' : '0'); } catch (_) {}
+    }
+    if (!overviewHidden && rawGraph) {
+      if (graphNeedsBuild) {
+        graphNeedsBuild = false;
+        rebuildGraph();
+      } else {
+        syncCanvasResolution();
+        fitToViewport();
+        draw();
+      }
+    }
   }
 
-  function loadScope(col) {
-    var q = col ? '?c=' + encodeURIComponent(col) : '';
+  function loadScope() {
+    var q = activeCollection ? '?c=' + encodeURIComponent(activeCollection) : '';
+
     if (!userChoseColorMode && colorSelect) {
-      colorSelect.value = col ? 'domain' : 'collection';
+      colorSelect.value = activeCollection ? 'domain' : 'collection';
     }
     return Promise.all([
       fetch('/api/graph' + q).then(function (r) { return r.json(); }),
       fetch('/api/stats' + q).then(function (r) { return r.json(); })
     ]).then(function (pair) {
       rawGraph = pair[0];
-      populateClusterSelect();
-      rebuildGraph();
+      initGraphCollections();
+      if (overviewHidden) {
+        graphNeedsBuild = true;
+      } else {
+        rebuildGraph();
+      }
       renderAllInsights(pair[1]);
     }).catch(function () {});
   }
 
-  function selectScope(col, pushURL) {
-    activeCollection = col || '';
-    updateScopeTabsUI();
-    if (pushURL && window.history && window.history.replaceState) {
-      var nextURL = activeCollection ? '/charts?c=' + encodeURIComponent(activeCollection) : '/charts';
-      window.history.replaceState(null, '', nextURL);
-    }
-    loadScope(activeCollection);
+  if (graphColsEl) {
+    graphColsEl.addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-graph-col]');
+      if (!btn) return;
+      var col = btn.getAttribute('data-graph-col') || '';
+      if (col === '') {
+        selectedCollections = Object.create(null);
+        selectedCollectionCount = 0;
+      } else if (selectedCollections[col]) {
+        delete selectedCollections[col];
+        selectedCollectionCount--;
+      } else {
+        selectedCollections[col] = true;
+        selectedCollectionCount++;
+        if (selectedCollectionCount === allGraphCollections.length) {
+          selectedCollections = Object.create(null);
+          selectedCollectionCount = 0;
+        }
+      }
+      rebuildGraph();
+    });
   }
 
-  if (scopeTabsEl) {
-    scopeTabsEl.addEventListener('click', function (e) {
-      var a = e.target.closest('a[data-collection]');
-      if (!a) return;
-      e.preventDefault();
-      selectScope(a.getAttribute('data-collection') || '', true);
+  if (pageMode === 'collection' && toggleOverviewBtn) {
+    var savedHidden = false;
+    try { savedHidden = localStorage.getItem('meninx-collection-overview-hidden') === '1'; } catch (_) {}
+    setOverviewHidden(savedHidden, false);
+    toggleOverviewBtn.addEventListener('click', function () {
+      setOverviewHidden(!overviewHidden, true);
+    });
+  }
+
+  if (collectionTabsEl) {
+    collectionTabsEl.addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-collection-tab]');
+      if (!btn) return;
+      activeCollectionTab = btn.getAttribute('data-collection-tab') || 'hubs';
+      renderCollectionTabPanel();
     });
   }
 
@@ -1274,10 +1471,10 @@
     });
   }
   if (isolatedChk) isolatedChk.addEventListener('change', rebuildGraph);
-  if (clusterSelect) clusterSelect.addEventListener('change', rebuildGraph);
 
   var resizeTimer = null;
   window.addEventListener('resize', function () {
+    if (overviewHidden) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
       syncCanvasResolution();
@@ -1289,11 +1486,13 @@
   // Redraw canvas + legend cleanly whenever the theme toggles light/dark.
   if (window.MutationObserver) {
     var themeObs = new MutationObserver(function () {
+      if (overviewHidden) return;
+      renderGraphCollectionFilter();
       renderLegend();
       draw();
     });
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   }
 
-  loadScope(activeCollection);
+  loadScope();
 })();

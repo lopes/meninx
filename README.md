@@ -130,7 +130,7 @@ Every query/scaffolding verb (`check`, `list`, `stats`, `search`, `graph --forma
 
 ### 5. Ephemeral Offline HTML Workspace (`serve`)
 
-Browse your vault with a hierarchical tag navigator, chronological journal timeline, `Cmd+K` BM25/regex search, AST-rendered reader (GFM, GitHub alerts, TOC, Chroma CSS classes, Mermaid, KaTeX, backlinks), collection-scoped `/charts` insights & settled knowledge graph, and `fsnotify` SSE live-reload:
+Browse your vault from a unified `/` command-center homepage (health KPIs, settled knowledge graph, insights, and optional `serve.home_collections` pinned inline), collection views with compact framed overviews + document lists, `/all` full-vault explorer with hierarchical tag navigation, chronological journal timeline, `Cmd+K` BM25/regex search (with optional active-collection scoping), AST-rendered reader (GFM, GitHub alerts, TOC, Chroma CSS classes, Mermaid, KaTeX, backlinks), and `fsnotify` SSE live-reload:
 
 ```bash
 meninx serve notes/backpressure-queues.md --dry-run
@@ -228,6 +228,7 @@ tags:
 
 serve:
   port: 1313
+  home_collections: ["inbox"]             # renders inbox inline on / and omits it from top nav
 
 collections:
   notes:

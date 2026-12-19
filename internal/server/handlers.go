@@ -30,15 +30,17 @@ type navCollection struct {
 }
 
 type layoutData struct {
-	PageTitle       string
-	ActiveNav       string
-	UseDefaultTheme bool
-	BareMode        bool
-	UserStylesheets []string
-	Collections     []navCollection
-	IncludeKaTeX    bool
-	IncludeMermaid  bool
-	IncludeCharts   bool
+	PageTitle        string
+	ActiveNav        string
+	ActiveCollection string
+	TotalDocs        int
+	UseDefaultTheme  bool
+	BareMode         bool
+	UserStylesheets  []string
+	Collections      []navCollection
+	IncludeKaTeX     bool
+	IncludeMermaid   bool
+	IncludeCharts    bool
 }
 
 type explorerStats struct {
@@ -68,22 +70,24 @@ type filterChip struct {
 }
 
 type explorerDocView struct {
-	Collection string
-	File       string
-	URL        string
-	Title      string
-	Date       string
-	Words      int
-	Inbound    int
-	Outbound   int
-	Links      int
-	Draft      bool
-	Orphan     bool
-	Errors     int
-	Warnings   int
-	Markers    int
-	Tags       []string
-	modTime    time.Time
+	Collection  string
+	File        string
+	URL         string
+	Title       string
+	Description string
+	ThumbURL    string
+	Date        string
+	Words       int
+	Inbound     int
+	Outbound    int
+	Links       int
+	Draft       bool
+	Orphan      bool
+	Errors      int
+	Warnings    int
+	Markers     int
+	Tags        []string
+	modTime     time.Time
 }
 
 type explorerEntryView struct {
@@ -99,7 +103,7 @@ type explorerEntryView struct {
 
 type statLink struct {
 	Label  string
-	Value  int
+	Value  string
 	URL    string
 	Active bool
 	Tone   string
@@ -107,19 +111,21 @@ type statLink struct {
 
 type explorerPageData struct {
 	layoutData
-	BasePath         string
-	SelectedTag      string
-	ClearTagURL      string
-	Stats            explorerStats
-	StatItems        []statLink
-	TagTree          []tagTreeNode
-	FilterChips      []filterChip
-	SortChips        []filterChip
-	CanToggleEntries bool
-	EntriesView      bool
-	ToggleEntriesURL string
-	Docs             []explorerDocView
-	Entries          []explorerEntryView
+	BasePath               string
+	SelectedTag            string
+	ClearTagURL            string
+	Stats                  explorerStats
+	StatItems              []statLink
+	ShowCollectionOverview bool
+	OverviewCollection     string
+	TagTree                []tagTreeNode
+	FilterChips            []filterChip
+	SortChips              []filterChip
+	CanToggleEntries       bool
+	EntriesView            bool
+	ToggleEntriesURL       string
+	Docs                   []explorerDocView
+	Entries                []explorerEntryView
 }
 
 type linkRef struct {
@@ -128,11 +134,20 @@ type linkRef struct {
 	URL        string
 }
 
+type tocSection struct {
+	ID       string
+	Level    int
+	Text     string
+	Children []render.TOCItem
+}
+
 type docPageData struct {
 	layoutData
 	Doc            *vault.Document
+	HeroImageURL   string
 	RenderedHTML   template.HTML
-	TOC            []render.TOCItem
+	TOC            []tocSection
+	CollapseTOCSub bool
 	Inbound        []linkRef
 	Outbound       []linkRef
 	Errors         []rules.Diagnostic
@@ -140,15 +155,27 @@ type docPageData struct {
 	WordBoundLabel string
 }
 
-type chartsPageData struct {
+type homeDocView struct {
+	Collection   string
+	Title        string
+	File         string
+	URL          string
+	Words        int
+	QueueItems   int
+	RenderedHTML template.HTML
+}
+
+type homePageData struct {
 	layoutData
-	SelectedCollection string
-	TotalDocs          int
+	HomeDocs []homeDocView
 }
 
 func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layoutData {
 	cols := make([]navCollection, 0, len(s.cfg.CollectionOrder))
 	for _, name := range s.cfg.CollectionOrder {
+		if s.cfg.IsHomeCollection(name) {
+			continue
+		}
 		cols = append(cols, navCollection{
 			Name:  name,
 			Count: len(snap.vault.ByCollection[name]),
@@ -165,11 +192,111 @@ func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layout
 	return layoutData{
 		PageTitle:       title,
 		ActiveNav:       activeNav,
+		TotalDocs:       len(snap.vault.Docs),
 		UseDefaultTheme: useDefault,
 		BareMode:        !useDefault && len(userCSS) == 0,
 		UserStylesheets: userCSS,
 		Collections:     cols,
 	}
+}
+
+func (s *Server) renderDocMarkdown(snap *snapshot, col *config.CollectionConfig, doc *vault.Document) (render.Result, error) {
+	allowUnsafe := s.cfg.EffectiveAllowUnsafeHTML(col)
+	return render.Render(doc.Body, render.Options{
+		AllowUnsafeHTML: allowUnsafe,
+		ResolveLink: func(rawTarget string, isWiki bool) (string, bool) {
+			target, frag := splitFragment(rawTarget)
+			rl := snap.graph.ResolveLink(doc, vault.RawLink{
+				RawTarget:  rawTarget,
+				Target:     target,
+				Fragment:   frag,
+				IsWikilink: isWiki,
+			})
+			if rl.Resolved && rl.TargetDoc != nil {
+				href := docURL(rl.TargetDoc)
+				if frag != "" {
+					href += "#" + frag
+				}
+				return href, true
+			}
+			return "", false
+		},
+		ResolveImage: func(rawTarget string) (string, bool) {
+			t := strings.TrimSpace(rawTarget)
+			if t == "" || strings.HasPrefix(t, "http://") || strings.HasPrefix(t, "https://") || strings.HasPrefix(t, "data:") || strings.HasPrefix(t, "/") {
+				return "", false
+			}
+			relDir := path.Dir(doc.RelToCollection)
+			var joined string
+			if relDir == "." || relDir == "" {
+				joined = path.Clean(t)
+			} else {
+				joined = path.Clean(relDir + "/" + t)
+			}
+			if joined == ".." || strings.HasPrefix(joined, "../") {
+				return "", false
+			}
+			return "/assets/doc/" + doc.Collection + "/" + joined, true
+		},
+	})
+}
+
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	for _, key := range []string{"filter", "tag", "sort", "view", "since", "until"} {
+		if strings.TrimSpace(q.Get(key)) != "" {
+			http.Redirect(w, r, "/all?"+r.URL.RawQuery, http.StatusFound)
+			return
+		}
+	}
+
+	snap := s.current()
+	var homeDocs []homeDocView
+	for _, colName := range s.cfg.Serve.HomeCollections {
+		col := s.cfg.Collections[colName]
+		if col == nil {
+			continue
+		}
+		for _, doc := range snap.vault.ByCollection[colName] {
+			rendered, err := s.renderDocMarkdown(snap, col, doc)
+			if err != nil {
+				continue
+			}
+			homeDocs = append(homeDocs, homeDocView{
+				Collection:   doc.Collection,
+				Title:        doc.Title,
+				File:         doc.RelPath,
+				URL:          docURL(doc),
+				Words:        doc.WordCount,
+				QueueItems:   doc.ListSectionCount,
+				RenderedHTML: template.HTML(rendered.HTML),
+			})
+		}
+	}
+
+	layout := s.buildLayoutData(snap, "Overview", "home")
+	layout.IncludeCharts = true
+	if len(homeDocs) > 0 {
+		layout.IncludeKaTeX = true
+		layout.IncludeMermaid = true
+	}
+	s.renderHTML(w, s.homeTmpl, homePageData{
+		layoutData: layout,
+		HomeDocs:   homeDocs,
+	})
+}
+
+func (s *Server) handleChartsRedirect(w http.ResponseWriter, r *http.Request) {
+	colFilter := strings.TrimSpace(r.URL.Query().Get("c"))
+	if colFilter != "" {
+		if _, ok := s.cfg.Collections[colFilter]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/c/"+url.PathEscape(colFilter), http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func (s *Server) handleExplorerAll(w http.ResponseWriter, r *http.Request) {
@@ -195,13 +322,18 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	since := strings.TrimSpace(q.Get("since"))
 	until := strings.TrimSpace(q.Get("until"))
 
-	basePath := "/"
+	basePath := "/all"
 	activeNav := "all"
-	pageTitle := "Vault Explorer"
+	pageTitle := "All Documents"
+
 	if colFilter != "" {
 		basePath = "/c/" + colFilter
 		activeNav = colFilter
 		pageTitle = colFilter
+	}
+
+	inScopeCol := func(c string) bool {
+		return colFilter == "" || c == colFilter
 	}
 
 	// Count diagnostics per file.
@@ -214,19 +346,26 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		warnCount[d.File]++
 	}
 
-	// Compute stats + tag counts over the selected scope (collection or all).
+	// Compute stats + tag counts over the selected scope (collection/subtree or all).
 	stats := explorerStats{}
 	tagCounts := make(map[string]int)
 	includedPaths := make(map[string]bool)
+	var wordCounts []int
+	var connectedCount, totalWords int
 	hasAnyEntries := false
 	var queueDocs []*vault.Document
 
 	for _, doc := range snap.vault.Docs {
-		if colFilter != "" && doc.Collection != colFilter {
+		if !inScopeCol(doc.Collection) {
 			continue
 		}
 		includedPaths[doc.RelPath] = true
 		stats.Docs++
+		totalWords += doc.WordCount
+		wordCounts = append(wordCounts, doc.WordCount)
+		if snap.graph.TotalLinks(doc.RelPath) > 0 {
+			connectedCount++
+		}
 		stats.Entries += len(doc.Entries)
 		if len(doc.Entries) > 0 || doc.EffectiveRules.Entries.Enabled() {
 			hasAnyEntries = true
@@ -252,16 +391,20 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		}
 	}
 	for _, d := range snap.report.Errors {
-		if colFilter == "" || d.Collection == colFilter {
+		if inScopeCol(d.Collection) {
 			stats.Errors++
 		}
 	}
 	for _, d := range snap.report.Warnings {
-		if colFilter == "" || d.Collection == colFilter {
+		if inScopeCol(d.Collection) {
 			stats.Warnings++
 		}
 	}
+	var intraEdges []graph.Edge
 	for _, e := range snap.graph.Edges {
+		if includedPaths[e.Source] && includedPaths[e.Target] {
+			intraEdges = append(intraEdges, e)
+		}
 		if colFilter == "" || includedPaths[e.Source] {
 			stats.Edges++
 		}
@@ -317,15 +460,22 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	statItems := []statLink{
 		{
 			Label:  "Docs",
-			Value:  stats.Docs,
+			Value:  strconv.Itoa(stats.Docs),
 			URL:    buildURL(map[string]string{"filter": "", "view": "", "tag": ""}),
 			Active: !entriesView && facet == "" && selectedTag == "",
 		},
 	}
+	if colFilter != "" && stats.Docs > 0 {
+		connPct := math.Round((float64(connectedCount)*100/float64(stats.Docs))*10) / 10
+		statItems = append(statItems, statLink{
+			Label: "Connected",
+			Value: fmt.Sprintf("%d (%.1f%%)", connectedCount, connPct),
+		})
+	}
 	if stats.Entries > 0 {
 		statItems = append(statItems, statLink{
 			Label:  "Entries",
-			Value:  stats.Entries,
+			Value:  strconv.Itoa(stats.Entries),
 			URL:    buildURL(map[string]string{"view": "entries", "filter": ""}),
 			Active: entriesView,
 		})
@@ -333,11 +483,15 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	if stats.QueueItems > 0 {
 		queueURL := buildURL(map[string]string{"filter": "queue", "view": ""})
 		if len(queueDocs) == 1 {
-			queueURL = docURL(queueDocs[0])
+			if s.cfg.IsHomeCollection(queueDocs[0].Collection) && colFilter == "" {
+				queueURL = "/#home-" + queueDocs[0].Collection
+			} else {
+				queueURL = docURL(queueDocs[0])
+			}
 		}
 		statItems = append(statItems, statLink{
 			Label:  "Queue",
-			Value:  stats.QueueItems,
+			Value:  strconv.Itoa(stats.QueueItems),
 			URL:    queueURL,
 			Active: !entriesView && facet == "queue",
 		})
@@ -350,18 +504,43 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	if stats.Warnings > 0 {
 		warnTone = "warn"
 	}
-	chartsURL := "/charts"
+	orphanTone := ""
+	if stats.Orphans > 0 {
+		orphanTone = "warn"
+	}
+	edgesURL := "/"
 	if colFilter != "" {
-		chartsURL = "/charts?c=" + url.QueryEscape(colFilter)
+		edgesURL = ""
+	}
+	if colFilter == "" || stats.Drafts > 0 {
+		statItems = append(statItems, statLink{Label: "Drafts", Value: strconv.Itoa(stats.Drafts), URL: buildURL(map[string]string{"filter": "draft", "view": ""}), Active: !entriesView && facet == "draft"})
 	}
 	statItems = append(statItems,
-		statLink{Label: "Drafts", Value: stats.Drafts, URL: buildURL(map[string]string{"filter": "draft", "view": ""}), Active: !entriesView && facet == "draft"},
-		statLink{Label: "Orphans", Value: stats.Orphans, URL: buildURL(map[string]string{"filter": "orphan", "view": ""}), Active: !entriesView && facet == "orphan"},
-		statLink{Label: "Edges", Value: stats.Edges, URL: chartsURL},
-		statLink{Label: "Errors", Value: stats.Errors, URL: buildURL(map[string]string{"filter": "errors", "view": ""}), Active: !entriesView && facet == "errors", Tone: errTone},
-		statLink{Label: "Warnings", Value: stats.Warnings, URL: buildURL(map[string]string{"filter": "warnings", "view": ""}), Active: !entriesView && facet == "warnings", Tone: warnTone},
-		statLink{Label: "Markers", Value: stats.Markers, URL: buildURL(map[string]string{"filter": "markers", "view": ""}), Active: !entriesView && facet == "markers"},
+		statLink{Label: "Orphans", Value: strconv.Itoa(stats.Orphans), URL: buildURL(map[string]string{"filter": "orphan", "view": ""}), Active: !entriesView && facet == "orphan", Tone: orphanTone},
+		statLink{Label: "Edges", Value: strconv.Itoa(len(intraEdges)), URL: edgesURL},
 	)
+	if colFilter != "" && stats.Docs > 0 {
+		sort.Ints(wordCounts)
+		mid := len(wordCounts) / 2
+		med := wordCounts[mid]
+		if len(wordCounts)%2 == 0 {
+			med = (wordCounts[mid-1] + wordCounts[mid]) / 2
+		}
+		avgW := int(math.Round(float64(totalWords) / float64(stats.Docs)))
+		statItems = append(statItems,
+			statLink{Label: "Words", Value: formatCommaInt(totalWords)},
+			statLink{Label: "Median / Avg", Value: fmt.Sprintf("%s / %sw", formatCommaInt(med), formatCommaInt(avgW))},
+		)
+	}
+	if colFilter == "" || stats.Errors > 0 {
+		statItems = append(statItems, statLink{Label: "Errors", Value: strconv.Itoa(stats.Errors), URL: buildURL(map[string]string{"filter": "errors", "view": ""}), Active: !entriesView && facet == "errors", Tone: errTone})
+	}
+	if colFilter == "" || stats.Warnings > 0 {
+		statItems = append(statItems, statLink{Label: "Warnings", Value: strconv.Itoa(stats.Warnings), URL: buildURL(map[string]string{"filter": "warnings", "view": ""}), Active: !entriesView && facet == "warnings", Tone: warnTone})
+	}
+	if colFilter == "" || stats.Markers > 0 {
+		statItems = append(statItems, statLink{Label: "Markers", Value: strconv.Itoa(stats.Markers), URL: buildURL(map[string]string{"filter": "markers", "view": ""}), Active: !entriesView && facet == "markers"})
+	}
 
 	sortSpecs := []struct{ key, label string }{
 		{"links", "Total Links"},
@@ -381,24 +560,33 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		})
 	}
 
+	showCollectionOverview := colFilter != "" && len(intraEdges) > 0
+	layout := s.buildLayoutData(snap, pageTitle, activeNav)
+	layout.IncludeCharts = showCollectionOverview
+	if colFilter != "" {
+		layout.ActiveCollection = colFilter
+	}
+
 	data := explorerPageData{
-		layoutData:       s.buildLayoutData(snap, pageTitle, activeNav),
-		BasePath:         basePath,
-		SelectedTag:      selectedTag,
-		ClearTagURL:      buildURL(map[string]string{"tag": ""}),
-		Stats:            stats,
-		StatItems:        statItems,
-		TagTree:          tagTree,
-		FilterChips:      filterChips,
-		SortChips:        sortChips,
-		CanToggleEntries: hasAnyEntries,
-		EntriesView:      entriesView,
-		ToggleEntriesURL: buildURL(map[string]string{"view": ternary(entriesView, "", "entries")}),
+		layoutData:             layout,
+		BasePath:               basePath,
+		SelectedTag:            selectedTag,
+		ClearTagURL:            buildURL(map[string]string{"tag": ""}),
+		Stats:                  stats,
+		StatItems:              statItems,
+		ShowCollectionOverview: showCollectionOverview,
+		OverviewCollection:     colFilter,
+		TagTree:                tagTree,
+		FilterChips:            filterChips,
+		SortChips:              sortChips,
+		CanToggleEntries:       hasAnyEntries,
+		EntriesView:            entriesView,
+		ToggleEntriesURL:       buildURL(map[string]string{"view": ternary(entriesView, "", "entries")}),
 	}
 
 	if entriesView {
 		for _, doc := range snap.vault.Docs {
-			if colFilter != "" && doc.Collection != colFilter {
+			if !inScopeCol(doc.Collection) {
 				continue
 			}
 			for _, e := range doc.Entries {
@@ -434,7 +622,7 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		})
 	} else {
 		for _, doc := range snap.vault.Docs {
-			if colFilter != "" && doc.Collection != colFilter {
+			if !inScopeCol(doc.Collection) {
 				continue
 			}
 			if selectedTag != "" && !search.MatchTag(doc.Tags, selectedTag, s.cfg.Tags.Delimiter) {
@@ -477,22 +665,24 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 			inC := snap.graph.InboundCount(doc.RelPath)
 			outC := snap.graph.OutboundCount(doc.RelPath)
 			data.Docs = append(data.Docs, explorerDocView{
-				Collection: doc.Collection,
-				File:       doc.RelPath,
-				URL:        docURL(doc),
-				Title:      doc.Title,
-				Date:       doc.Date,
-				Words:      doc.WordCount,
-				Inbound:    inC,
-				Outbound:   outC,
-				Links:      inC + outC,
-				Draft:      doc.IsDraft,
-				Orphan:     isOrphan,
-				Errors:     errCount[doc.RelPath],
-				Warnings:   warnCount[doc.RelPath],
-				Markers:    len(doc.Markers),
-				Tags:       doc.Tags,
-				modTime:    doc.ModTime,
+				Collection:  doc.Collection,
+				File:        doc.RelPath,
+				URL:         docURL(doc),
+				Title:       doc.Title,
+				Description: doc.Description,
+				ThumbURL:    s.resolveDocImageURL(doc),
+				Date:        doc.Date,
+				Words:       doc.WordCount,
+				Inbound:     inC,
+				Outbound:    outC,
+				Links:       inC + outC,
+				Draft:       doc.IsDraft,
+				Orphan:      isOrphan,
+				Errors:      errCount[doc.RelPath],
+				Warnings:    warnCount[doc.RelPath],
+				Markers:     len(doc.Markers),
+				Tags:        doc.Tags,
+				modTime:     doc.ModTime,
 			})
 		}
 
@@ -559,44 +749,7 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allowUnsafe := s.cfg.EffectiveAllowUnsafeHTML(col)
-	rendered, err := render.Render(doc.Body, render.Options{
-		AllowUnsafeHTML: allowUnsafe,
-		ResolveLink: func(rawTarget string, isWiki bool) (string, bool) {
-			target, frag := splitFragment(rawTarget)
-			rl := snap.graph.ResolveLink(doc, vault.RawLink{
-				RawTarget:  rawTarget,
-				Target:     target,
-				Fragment:   frag,
-				IsWikilink: isWiki,
-			})
-			if rl.Resolved && rl.TargetDoc != nil {
-				href := docURL(rl.TargetDoc)
-				if frag != "" {
-					href += "#" + frag
-				}
-				return href, true
-			}
-			return "", false
-		},
-		ResolveImage: func(rawTarget string) (string, bool) {
-			t := strings.TrimSpace(rawTarget)
-			if t == "" || strings.HasPrefix(t, "http://") || strings.HasPrefix(t, "https://") || strings.HasPrefix(t, "data:") || strings.HasPrefix(t, "/") {
-				return "", false
-			}
-			relDir := path.Dir(doc.RelToCollection)
-			var joined string
-			if relDir == "." || relDir == "" {
-				joined = path.Clean(t)
-			} else {
-				joined = path.Clean(relDir + "/" + t)
-			}
-			if joined == ".." || strings.HasPrefix(joined, "../") {
-				return "", false
-			}
-			return "/assets/doc/" + doc.Collection + "/" + joined, true
-		},
-	})
+	rendered, err := s.renderDocMarkdown(snap, col, doc)
 	if err != nil {
 		http.Error(w, "render error", http.StatusInternalServerError)
 		return
@@ -626,11 +779,19 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 	layout.IncludeKaTeX = true
 	layout.IncludeMermaid = true
 
+	var tocSections []tocSection
+	var collapseTOC bool
+	if !doc.HideTOC {
+		tocSections, collapseTOC = buildReaderTOC(rendered.TOC)
+	}
+
 	data := docPageData{
 		layoutData:     layout,
 		Doc:            doc,
+		HeroImageURL:   s.resolveDocImageURL(doc),
 		RenderedHTML:   template.HTML(rendered.HTML),
-		TOC:            rendered.TOC,
+		TOC:            tocSections,
+		CollapseTOCSub: collapseTOC,
 		Inbound:        inbound,
 		Outbound:       outbound,
 		Errors:         snap.report.ErrorsForPath(doc.RelPath),
@@ -639,29 +800,6 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.renderHTML(w, s.docTmpl, data)
-}
-
-func (s *Server) handleCharts(w http.ResponseWriter, r *http.Request) {
-	snap := s.current()
-	colFilter := strings.TrimSpace(r.URL.Query().Get("c"))
-	if colFilter != "" {
-		if _, ok := s.cfg.Collections[colFilter]; !ok {
-			http.NotFound(w, r)
-			return
-		}
-	}
-	title := "Insights & Knowledge Graph"
-	if colFilter != "" {
-		title = colFilter + " — Insights & Knowledge Graph"
-	}
-	layout := s.buildLayoutData(snap, title, "charts")
-	layout.IncludeCharts = true
-	data := chartsPageData{
-		layoutData:         layout,
-		SelectedCollection: colFilter,
-		TotalDocs:          len(snap.vault.Docs),
-	}
-	s.renderHTML(w, s.chartsTmpl, data)
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
@@ -789,6 +927,9 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	inScope := func(c string) bool {
+		return colFilter == "" || c == colFilter
+	}
 
 	errByFile := make(map[string]int)
 	warnByFile := make(map[string]int)
@@ -857,11 +998,12 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 	var allAttention []docInsightRow
 	var allDocs []docInsightRow
 
-	var docsCount, connectedCount, orphansCount, isolatedCount, totalWords, totalDegree, draftsCount, markersCount int
+	var docsCount, connectedCount, orphansCount, isolatedCount, totalWords, totalDegree, draftsCount, markersCount, queueItemsCount int
 	var errsCount, warnsCount int
+	queueAnchor := ""
 
 	for _, doc := range snap.vault.Docs {
-		if colFilter != "" && doc.Collection != colFilter {
+		if !inScope(doc.Collection) {
 			continue
 		}
 		includedPaths[doc.RelPath] = true
@@ -869,6 +1011,12 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 		docsCount++
 		totalWords += doc.WordCount
 		wordCounts = append(wordCounts, doc.WordCount)
+		if doc.ListSectionCount > 0 {
+			queueItemsCount += doc.ListSectionCount
+			if queueAnchor == "" && s.cfg.IsHomeCollection(doc.Collection) {
+				queueAnchor = "#home-" + doc.Collection
+			}
+		}
 		if doc.IsDraft {
 			draftsCount++
 		}
@@ -946,12 +1094,12 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, d := range snap.report.Errors {
-		if colFilter == "" || d.Collection == colFilter {
+		if inScope(d.Collection) {
 			errsCount++
 		}
 	}
 	for _, d := range snap.report.Warnings {
-		if colFilter == "" || d.Collection == colFilter {
+		if inScope(d.Collection) {
 			warnsCount++
 		}
 	}
@@ -1170,6 +1318,8 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 			"total_words":   totalWords,
 			"avg_words":     avgWords,
 			"median_words":  medianWords,
+			"queue_items":   queueItemsCount,
+			"queue_anchor":  queueAnchor,
 			"drafts":        draftsCount,
 			"errors":        errsCount,
 			"warnings":      warnsCount,
@@ -1561,9 +1711,133 @@ func buildHierarchicalTagTree(counts map[string]int, delim string, urlFor func(s
 	return nodes
 }
 
+func (s *Server) resolveDocImageURL(doc *vault.Document) string {
+	if doc == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(doc.Image)
+	if raw == "" ||
+		strings.HasPrefix(raw, "http://") ||
+		strings.HasPrefix(raw, "https://") ||
+		strings.HasPrefix(raw, "data:") ||
+		strings.HasPrefix(raw, "/") ||
+		strings.Contains(raw, "\\") {
+		return ""
+	}
+	col := s.cfg.Collections[doc.Collection]
+	if col == nil {
+		return ""
+	}
+
+	relDir := path.Dir(doc.RelToCollection)
+	var joined string
+	if relDir == "." || relDir == "" {
+		joined = path.Clean(raw)
+	} else {
+		joined = path.Clean(relDir + "/" + raw)
+	}
+	if joined == "." || joined == ".." || strings.HasPrefix(joined, "../") || strings.HasPrefix(joined, "/") {
+		return ""
+	}
+	ext := strings.ToLower(path.Ext(joined))
+	if !allowedDocAssetExts[ext] {
+		return ""
+	}
+
+	colBase := col.Path
+	if col.Layout == config.LayoutSingleFile {
+		colBase = path.Dir(col.Path)
+	}
+	relFromVault := joined
+	if colBase != "." && colBase != "" {
+		relFromVault = colBase + "/" + joined
+	}
+	if !s.cfg.ScopeAdmits(relFromVault) {
+		return ""
+	}
+	if col.Layout != config.LayoutSingleFile {
+		if owner := s.cfg.OwnerCollection(relFromVault); owner == nil || owner.Name != col.Name {
+			return ""
+		}
+	}
+
+	// Fast path for bundle collections: BundleFiles already checked disk existence & confinement.
+	if doc.BundleDir != "" {
+		for _, bf := range doc.BundleFiles {
+			if bf.RelPath == relFromVault {
+				return "/assets/doc/" + doc.Collection + "/" + joined
+			}
+		}
+		return ""
+	}
+
+	// Non-bundle collections: verify file exists and stays strictly confined within vault & collection.
+	colAbs := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(colBase))
+	colCanon, err := filepath.EvalSymlinks(colAbs)
+	if err != nil {
+		return ""
+	}
+	colCanon, err = filepath.Abs(colCanon)
+	if err != nil {
+		return ""
+	}
+	cand := filepath.Join(colAbs, filepath.FromSlash(joined))
+	canon, _, err := s.confinePath(s.canonRoot, cand)
+	if err != nil {
+		return ""
+	}
+	if _, _, err := s.confinePath(colCanon, canon); err != nil {
+		return ""
+	}
+	if !allowedDocAssetExts[strings.ToLower(filepath.Ext(canon))] {
+		return ""
+	}
+	return "/assets/doc/" + doc.Collection + "/" + joined
+}
+
+func buildReaderTOC(items []render.TOCItem) ([]tocSection, bool) {
+	if len(items) == 0 {
+		return nil, false
+	}
+	// Cap TOC depth at H3 (matching Hugo's startLevel=2, endLevel=3 convention)
+	// unless a document only contains H4+ headings.
+	filtered := make([]render.TOCItem, 0, len(items))
+	for _, it := range items {
+		if it.Level <= 3 {
+			filtered = append(filtered, it)
+		}
+	}
+	if len(filtered) == 0 {
+		filtered = items
+	}
+
+	minLevel := filtered[0].Level
+	for _, it := range filtered[1:] {
+		if it.Level < minLevel {
+			minLevel = it.Level
+		}
+	}
+
+	var sections []tocSection
+	for _, it := range filtered {
+		if it.Level <= minLevel || len(sections) == 0 {
+			sections = append(sections, tocSection{
+				ID:    it.ID,
+				Level: it.Level,
+				Text:  it.Text,
+			})
+		} else {
+			last := &sections[len(sections)-1]
+			last.Children = append(last.Children, it)
+		}
+	}
+	return sections, len(filtered) > 12
+}
+
 func formatWordBounds(words int, r config.WordCountRules, ignored bool) string {
+	wStr := formatCommaInt(words)
 	if ignored {
-		return fmt.Sprintf("%d words", words)
+		return wStr
 	}
 	var parts []string
 	if r.Min != nil {
@@ -1576,9 +1850,9 @@ func formatWordBounds(words int, r config.WordCountRules, ignored bool) string {
 		parts = append(parts, fmt.Sprintf("max %d", *r.Max))
 	}
 	if len(parts) == 0 {
-		return fmt.Sprintf("%d words", words)
+		return wStr
 	}
-	return fmt.Sprintf("%d words (%s)", words, strings.Join(parts, " · "))
+	return fmt.Sprintf("%s (%s)", wStr, strings.Join(parts, " · "))
 }
 
 func splitFragment(raw string) (string, string) {
@@ -1587,6 +1861,28 @@ func splitFragment(raw string) (string, string) {
 		return s[:idx], s[idx+1:]
 	}
 	return s, ""
+}
+
+func formatCommaInt(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) <= 3 {
+		return s
+	}
+	var out strings.Builder
+	rem := len(s) % 3
+	if rem > 0 {
+		out.WriteString(s[:rem])
+		if len(s) > rem {
+			out.WriteByte(',')
+		}
+	}
+	for i := rem; i < len(s); i += 3 {
+		if i > rem {
+			out.WriteByte(',')
+		}
+		out.WriteString(s[i : i+3])
+	}
+	return out.String()
 }
 
 func ternary(cond bool, a, b string) string {
