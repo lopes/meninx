@@ -755,6 +755,7 @@ type graphNodeJSON struct {
 	Outbound   int      `json:"outbound"`
 	Degree     int      `json:"degree"`
 	Orphan     bool     `json:"orphan"`
+	Isolated   bool     `json:"isolated"`
 }
 
 func runGraph(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
@@ -865,7 +866,8 @@ func runGraph(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 				Inbound:    inC,
 				Outbound:   outC,
 				Degree:     inC + outC,
-				Orphan:     inC == 0 && outC == 0,
+				Orphan:     g.IsOrphan(doc.RelPath),
+				Isolated:   g.IsIsolated(doc.RelPath),
 			})
 		}
 		var clusters [][]string

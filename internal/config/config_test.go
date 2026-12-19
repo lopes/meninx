@@ -634,3 +634,88 @@ collections:
 		t.Fatalf("MatchesAnyOverride mismatch")
 	}
 }
+
+func TestRulesIgnoreValidationAndOverrideMerge(t *testing.T) {
+	cfg, err := Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns: ["notes/**", "journal/**"]
+collections:
+  notes:
+    path: "notes"
+    layout: "tree"
+    rules:
+      frontmatter:
+        ignore_field: "meninx_ignore"
+      word_count:
+        min: 10
+        max: 50
+    overrides:
+      - match: "archive/**"
+        rules:
+          ignore: ["orphans", "word_count"]
+      - match: "long-note.md"
+        rules:
+          ignore: ["word_count"]
+  journal:
+    path: "journal"
+    layout: "flat"
+    rules:
+      ignore: ["orphans"]
+`), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+
+	notes := cfg.Collections["notes"]
+	if notes.Rules.Frontmatter.IgnoreField != "meninx_ignore" {
+		t.Fatalf("IgnoreField = %q, want meninx_ignore", notes.Rules.Frontmatter.IgnoreField)
+	}
+	if notes.EffectiveRules("regular.md").Ignores("word_count") {
+		t.Fatalf("regular.md should not ignore word_count")
+	}
+	archRules := notes.EffectiveRules("archive/2025/old.md")
+	if !archRules.Ignores("orphans") || !archRules.Ignores("word_count") || archRules.Ignores("tags") {
+		t.Fatalf("unexpected archive ignore rules: %+v", archRules.Ignore)
+	}
+	if !notes.EffectiveRules("long-note.md").Ignores("word_count") {
+		t.Fatalf("long-note.md should ignore word_count")
+	}
+	if !cfg.Collections["journal"].Rules.Ignores("orphans") {
+		t.Fatalf("journal should ignore orphans")
+	}
+
+	// Wildcard "*" suppresses every rule.
+	starCfg, err := Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["scratch/**"] }
+collections:
+  scratch:
+    path: "scratch"
+    layout: "tree"
+    rules:
+      ignore: ["*"]
+`), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse wildcard ignore failed: %v", err)
+	}
+	if !starCfg.Collections["scratch"].Rules.Ignores("word_count") || !starCfg.Collections["scratch"].Rules.Ignores("orphans") {
+		t.Fatalf("wildcard ignore must suppress all rules")
+	}
+
+	// Unknown rule name must fail validation deterministically.
+	_, err = Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**"] }
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    rules:
+      ignore: ["not_a_real_rule"]
+`), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "not_a_real_rule") {
+		t.Fatalf("expected invalid rule ignore error, got %v", err)
+	}
+}

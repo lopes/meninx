@@ -438,6 +438,102 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		t.Fatalf("unexpected /api/search response: %s", sRec.Body.String())
 	}
 
+	// Collection explorer Edges stat links directly to scoped /charts?c=<col>.
+	colExpRec := httptest.NewRecorder()
+	h.ServeHTTP(colExpRec, newLocalRequest(http.MethodGet, "/c/notes"))
+	if colExpRec.Code != http.StatusOK || !strings.Contains(colExpRec.Body.String(), `href="/charts?c=notes"`) {
+		t.Fatalf("expected /c/notes Edges stat to link to /charts?c=notes")
+	}
+
+	// Charts page renders collection scope switcher, supports ?c=<col>, and places the hover status line below the canvas to prevent hover layout-shift loops.
+	chartsRec := httptest.NewRecorder()
+	h.ServeHTTP(chartsRec, newLocalRequest(http.MethodGet, "/charts?c=notes"))
+	chartsBody := chartsRec.Body.String()
+	if chartsRec.Code != http.StatusOK || !strings.Contains(chartsBody, `data-collection="notes"`) {
+		t.Fatalf("expected /charts?c=notes to render collection switcher (code=%d)", chartsRec.Code)
+	}
+	canvasIdx := strings.Index(chartsBody, `id="meninx-graph-canvas"`)
+	tooltipIdx := strings.Index(chartsBody, `id="meninx-graph-tooltip"`)
+	if canvasIdx == -1 || tooltipIdx == -1 || tooltipIdx < canvasIdx {
+		t.Fatalf("expected #meninx-graph-tooltip below #meninx-graph-canvas to avoid hover reflow oscillation")
+	}
+	badChartsRec := httptest.NewRecorder()
+	h.ServeHTTP(badChartsRec, newLocalRequest(http.MethodGet, "/charts?c=does-not-exist"))
+	if badChartsRec.Code != http.StatusNotFound {
+		t.Fatalf("GET /charts?c=does-not-exist = %d, want 404", badChartsRec.Code)
+	}
+
+	// /api/stats?c=notes returns scoped insights summary, domains, hubs, and rejects unknown collection.
+	stRec := httptest.NewRecorder()
+	h.ServeHTTP(stRec, newLocalRequest(http.MethodGet, "/api/stats?c=notes"))
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/stats?c=notes = %d", stRec.Code)
+	}
+	var stResp struct {
+		Collection string `json:"collection"`
+		Summary    struct {
+			Docs        int `json:"docs"`
+			Connected   int `json:"connected"`
+			Orphans     int `json:"orphans"`
+			MedianWords int `json:"median_words"`
+		} `json:"summary"`
+		Domains []struct {
+			Tag   string `json:"tag"`
+			Count int    `json:"count"`
+		} `json:"domains"`
+		TopHubs []struct {
+			File   string `json:"file"`
+			Degree int    `json:"degree"`
+		} `json:"top_hubs"`
+		LongestDocs []struct {
+			File string `json:"file"`
+		} `json:"longest_docs"`
+	}
+	if err := json.Unmarshal(stRec.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal /api/stats?c=notes: %v\n%s", err, stRec.Body.String())
+	}
+	if stResp.Collection != "notes" || stResp.Summary.Docs != 1 || stResp.Summary.Connected != 1 || stResp.Summary.Orphans != 0 {
+		t.Fatalf("unexpected /api/stats?c=notes summary: %+v", stResp)
+	}
+	if len(stResp.Domains) < 2 || len(stResp.TopHubs) != 1 || stResp.TopHubs[0].File != "notes/alpha-note.md" || len(stResp.LongestDocs) != 1 {
+		t.Fatalf("unexpected /api/stats?c=notes insights: %+v", stResp)
+	}
+	badStRec := httptest.NewRecorder()
+	h.ServeHTTP(badStRec, newLocalRequest(http.MethodGet, "/api/stats?c=nope"))
+	if badStRec.Code != http.StatusBadRequest {
+		t.Fatalf("GET /api/stats?c=nope = %d, want 400", badStRec.Code)
+	}
+
+	// /api/graph?c=notes filters nodes & edges to notes and includes isolated & words fields.
+	grRec := httptest.NewRecorder()
+	h.ServeHTTP(grRec, newLocalRequest(http.MethodGet, "/api/graph?c=notes"))
+	if grRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/graph?c=notes = %d", grRec.Code)
+	}
+	var grResp struct {
+		Nodes []struct {
+			ID       string `json:"id"`
+			Isolated bool   `json:"isolated"`
+			Orphan   bool   `json:"orphan"`
+			Words    int    `json:"words"`
+		} `json:"nodes"`
+		Edges []any `json:"edges"`
+	}
+	if err := json.Unmarshal(grRec.Body.Bytes(), &grResp); err != nil {
+		t.Fatalf("unmarshal /api/graph?c=notes: %v", err)
+	}
+	if len(grResp.Nodes) != 1 || grResp.Nodes[0].ID != "notes/alpha-note.md" || grResp.Nodes[0].Isolated || grResp.Nodes[0].Orphan || grResp.Nodes[0].Words == 0 {
+		t.Fatalf("unexpected /api/graph?c=notes payload: %+v", grResp)
+	}
+	if len(grResp.Edges) != 0 {
+		t.Fatalf("expected 0 intra-notes edges in /api/graph?c=notes, got %d", len(grResp.Edges))
+	}
+	badGrRec := httptest.NewRecorder()
+	h.ServeHTTP(badGrRec, newLocalRequest(http.MethodGet, "/api/graph?c=nope"))
+	if badGrRec.Code != http.StatusBadRequest {
+		t.Fatalf("GET /api/graph?c=nope = %d, want 400", badGrRec.Code)
+	}
+
 	// Live-reload fsnotify + SSE test using real httptest.Server.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

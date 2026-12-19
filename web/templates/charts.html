@@ -1,49 +1,98 @@
 {{define "content"}}
-<div class="meninx-charts-grid">
-  <section class="meninx-card meninx-card-full">
-    <div class="meninx-toolbar">
-      <div>
-        <strong>Knowledge Graph</strong>
-        <span id="meninx-graph-tooltip" class="meninx-doc-meta">Click any node to open document; drag to rearrange.</span>
-      </div>
-      <div class="meninx-filter-group">
-        <label class="meninx-chip">Color:
-          <select id="meninx-graph-color">
-            <option value="collection">Collection</option>
-            <option value="domain">Tag Domain</option>
-          </select>
-        </label>
-        <label class="meninx-chip">
-          <input id="meninx-graph-orphans" type="checkbox" checked> Show Orphans
-        </label>
-        <label class="meninx-chip">Cluster:
-          <select id="meninx-graph-cluster">
-            <option value="all">All</option>
-          </select>
-        </label>
-      </div>
+<div id="meninx-insights-root" data-initial-collection="{{.SelectedCollection}}">
+  <nav class="meninx-toolbar" aria-label="Insights scope">
+    <div id="meninx-scope-tabs" class="meninx-filter-group">
+      <a class="meninx-chip" href="/charts" data-collection=""{{if eq .SelectedCollection ""}} aria-current="true"{{end}}>All <span class="meninx-count">{{.TotalDocs}}</span></a>
+      {{- range .Collections}}
+      <a class="meninx-chip" href="/charts?c={{.Name}}" data-collection="{{.Name}}"{{if eq $.SelectedCollection .Name}} aria-current="true"{{end}}>{{.Name}} <span class="meninx-count">{{.Count}}</span></a>
+      {{- end}}
     </div>
-    <canvas id="meninx-graph-canvas" class="meninx-graph-canvas"></canvas>
-  </section>
+  </nav>
 
-  <section class="meninx-card">
-    <h2 class="meninx-sidebar-title">Tag Distribution (Top 20)</h2>
-    <div id="meninx-chart-tags">Loading...</div>
-  </section>
+  <section id="meninx-insights-kpis" class="meninx-stats-strip" aria-label="Scope summary"></section>
 
-  <section class="meninx-card">
-    <h2 class="meninx-sidebar-title">Link Density Distribution</h2>
-    <div id="meninx-chart-links">Loading...</div>
-  </section>
+  <div class="meninx-charts-grid">
+    <section class="meninx-card meninx-card-full">
+      <div class="meninx-toolbar meninx-toolbar-tight">
+        <strong>Knowledge Graph</strong>
+        <div class="meninx-filter-group">
+          <label class="meninx-chip">Color:
+            <select id="meninx-graph-color">
+              <option value="collection">Collection</option>
+              <option value="domain">Tag Domain</option>
+            </select>
+          </label>
+          <label class="meninx-chip">Cluster:
+            <select id="meninx-graph-cluster">
+              <option value="all">All</option>
+            </select>
+          </label>
+          <label class="meninx-chip">
+            <input id="meninx-graph-isolated" type="checkbox"> Show isolated
+          </label>
+          <button type="button" id="meninx-graph-zoom-out" class="meninx-btn" title="Zoom out" aria-label="Zoom out">−</button>
+          <button type="button" id="meninx-graph-fit" class="meninx-btn" title="Fit graph to view">Fit</button>
+          <button type="button" id="meninx-graph-zoom-in" class="meninx-btn" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+      <div id="meninx-graph-legend" class="meninx-graph-legend" aria-label="Graph color legend"></div>
+      <canvas id="meninx-graph-canvas" class="meninx-graph-canvas"></canvas>
+      <div id="meninx-graph-tooltip" class="meninx-graph-status">Hover to inspect neighbors; click to open; drag canvas to pan or scroll to zoom.</div>
+    </section>
 
-  <section class="meninx-card">
-    <h2 class="meninx-sidebar-title">Word Count Distribution</h2>
-    <div id="meninx-chart-words">Loading...</div>
-  </section>
+    <section class="meninx-card">
+      <div class="meninx-card-head">
+        <h2 class="meninx-sidebar-title">Top Connected Hubs</h2>
+      </div>
+      <div id="meninx-insight-hubs" class="meninx-insight-body">Loading...</div>
+    </section>
 
-  <section class="meninx-card">
-    <h2 class="meninx-sidebar-title">Activity Timeline</h2>
-    <div id="meninx-chart-activity">Loading...</div>
-  </section>
+    <section class="meninx-card">
+      <div class="meninx-card-head">
+        <h2 class="meninx-sidebar-title">Needs Attention</h2>
+      </div>
+      <div id="meninx-insight-attention" class="meninx-insight-body">Loading...</div>
+    </section>
+
+    <section class="meninx-card">
+      <div class="meninx-card-head">
+        <h2 id="meninx-tags-heading" class="meninx-sidebar-title">Tags &amp; Domains</h2>
+        <div id="meninx-tags-mode" class="meninx-filter-group" hidden>
+          <button type="button" class="meninx-chip" data-tag-mode="domains" aria-current="true">Domains</button>
+          <button type="button" class="meninx-chip" data-tag-mode="tags">Top Tags</button>
+        </div>
+      </div>
+      <div id="meninx-chart-tags">Loading...</div>
+    </section>
+
+    <section class="meninx-card">
+      <div class="meninx-card-head">
+        <h2 class="meninx-sidebar-title">Word Count &amp; Outliers</h2>
+      </div>
+      <div id="meninx-chart-words">Loading...</div>
+      <div id="meninx-insight-outliers" class="meninx-outliers-grid"></div>
+    </section>
+
+    <section class="meninx-card">
+      <div class="meninx-card-head">
+        <h2 class="meninx-sidebar-title">Link Density Distribution</h2>
+      </div>
+      <div id="meninx-chart-links">Loading...</div>
+    </section>
+
+    <section id="meninx-card-collections" class="meninx-card">
+      <div class="meninx-card-head">
+        <h2 class="meninx-sidebar-title">Collections Overview</h2>
+      </div>
+      <div id="meninx-insight-collections">Loading...</div>
+    </section>
+
+    <section id="meninx-card-activity" class="meninx-card">
+      <div class="meninx-card-head">
+        <h2 class="meninx-sidebar-title">Activity Timeline</h2>
+      </div>
+      <div id="meninx-chart-activity">Loading...</div>
+    </section>
+  </div>
 </div>
 {{end}}

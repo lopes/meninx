@@ -63,37 +63,72 @@ type LayoutIssue struct {
 
 // Document represents an indexed Markdown file in the vault.
 type Document struct {
-	Collection       string
-	RelPath          string // Vault-relative POSIX path
-	RelToCollection  string // Collection-relative POSIX path
-	RelSlug          string // URL-friendly path slug within collection
-	Slug             string // Filename stem or bundle directory name
-	BundleDir        string // Vault-relative POSIX bundle dir (empty unless bundle)
-	BundleFiles      []BundleFile
-	ModTime          time.Time
-	Size             int64
-	RawContent       []byte
-	HasFrontmatter   bool
-	Frontmatter      map[string]any
-	FrontmatterErr   error
-	Body             string
-	BodyLineOffset   int
-	Title            string
-	Description      string
-	Date             string
-	Tags             []string
-	TopicTags        []string
-	WorkflowTags     []string
-	IsDraft          bool
-	Headings         []Heading
-	Links            []RawLink
-	WordCount        int
-	Markers          []MarkerMatch
-	Entries          []Entry
-	EntryIssues      []EntryIssue
-	ListSectionCount int
-	EffectiveRules   config.RulesConfig
-	MatchesOverride  bool
+	Collection          string
+	RelPath             string // Vault-relative POSIX path
+	RelToCollection     string // Collection-relative POSIX path
+	RelSlug             string // URL-friendly path slug within collection
+	Slug                string // Filename stem or bundle directory name
+	BundleDir           string // Vault-relative POSIX bundle dir (empty unless bundle)
+	BundleFiles         []BundleFile
+	ModTime             time.Time
+	Size                int64
+	RawContent          []byte
+	HasFrontmatter      bool
+	Frontmatter         map[string]any
+	FrontmatterErr      error
+	Body                string
+	BodyLineOffset      int
+	Title               string
+	Description         string
+	Date                string
+	Tags                []string
+	TopicTags           []string
+	WorkflowTags        []string
+	IsDraft             bool
+	Headings            []Heading
+	Links               []RawLink
+	WordCount           int
+	Markers             []MarkerMatch
+	Entries             []Entry
+	EntryIssues         []EntryIssue
+	ListSectionCount    int
+	EffectiveRules      config.RulesConfig
+	MatchesOverride     bool
+	IgnoredRules        []string
+	InvalidIgnoredRules []string
+}
+
+// IgnoresRule reports whether rule is suppressed for this document via config rules.ignore,
+// matching overrides, or an opt-in frontmatter ignore_field.
+func (d *Document) IgnoresRule(rule string) bool {
+	if d == nil {
+		return false
+	}
+	for _, ig := range d.IgnoredRules {
+		if ig == "*" || ig == rule {
+			return true
+		}
+	}
+	return false
+}
+
+// IsOrphanExempt reports whether this document is excluded from orphan tracking
+// (via rules.ignore: ["orphans"] / ["*"] or rules.orphans.exempt_tags).
+func (d *Document) IsOrphanExempt() bool {
+	if d == nil {
+		return false
+	}
+	if d.IgnoresRule("orphans") {
+		return true
+	}
+	for _, tag := range d.Tags {
+		for _, pat := range d.EffectiveRules.Orphans.ExemptTags {
+			if ok, err := config.MatchGlob(pat, tag); err == nil && ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Vault holds the complete in-memory index of all scoped documents and layout issues.
@@ -862,6 +897,25 @@ func (v *Vault) loadDocument(t docTask) (*Document, error) {
 			}
 		}
 	}
+
+	// Ignored rules: collection/override rules.ignore + optional opt-in frontmatter ignore_field.
+	ignored := slices.Clone(effRules.Ignore)
+	if ignoreField := strings.TrimSpace(effRules.Frontmatter.IgnoreField); ignoreField != "" && fm != nil {
+		for _, rawRule := range ExtractYAMLTags(fm[ignoreField]) {
+			ruleName := strings.TrimSpace(rawRule)
+			if ruleName == "" {
+				continue
+			}
+			if config.IsValidIgnoreRule(ruleName) {
+				if !slices.Contains(ignored, ruleName) {
+					ignored = append(ignored, ruleName)
+				}
+			} else if !slices.Contains(doc.InvalidIgnoredRules, ruleName) {
+				doc.InvalidIgnoredRules = append(doc.InvalidIgnoredRules, ruleName)
+			}
+		}
+	}
+	doc.IgnoredRules = ignored
 
 	// Entries parsing when configured.
 	if effRules.Entries.Enabled() {
