@@ -173,14 +173,75 @@ a.meninx-stat-item:hover,
   white-space: nowrap;
 }
 
-.meninx-sidebar-section {
-  margin-top: 0.25rem;
+.meninx-tags-widget {
+  padding: 0.65rem 0.85rem;
 }
 
-.meninx-sidebar-section .meninx-sidebar-title {
-  padding-bottom: 0.45rem;
-  margin-bottom: 0.65rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+.meninx-tags-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.meninx-tags-summary::-webkit-details-marker,
+.meninx-tag-group-head::-webkit-details-marker {
+  display: none;
+}
+
+.meninx-tags-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.meninx-tags-summary .meninx-sidebar-title {
+  margin: 0;
+}
+
+.meninx-tags-body {
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.meninx-tag-clear {
+  margin: 0 0 0.5rem;
+}
+
+.meninx-tag-caret {
+  display: inline-block;
+  width: 0.7rem;
+  font-size: 0.7rem;
+  line-height: 1;
+  opacity: 0.68;
+  flex: 0 0 auto;
+}
+
+.meninx-tag-caret::before {
+  content: "▸";
+}
+
+.meninx-tags-widget[open] > .meninx-tags-summary .meninx-tag-caret::before,
+.meninx-tag-group[open] > .meninx-tag-group-head .meninx-tag-caret::before {
+  content: "▾";
+}
+
+.meninx-tag-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.meninx-tag-group-head .meninx-tag-link {
+  flex: 1;
+  min-width: 0;
 }
 
 .meninx-explorer-grid {
@@ -223,8 +284,8 @@ a.meninx-stat-item:hover,
 }
 
 .meninx-tag-children {
-  padding-left: 0.9rem;
-  margin: 0.2rem 0 0.4rem;
+  padding-left: 1.25rem;
+  margin: 0.12rem 0 0.3rem;
 }
 
 .meninx-tag-link {

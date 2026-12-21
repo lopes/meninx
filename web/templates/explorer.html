@@ -139,36 +139,51 @@
     {{- end}}
 
     {{- if or .TagTree .SelectedTag}}
-    <section class="meninx-sidebar-section" aria-label="Tag navigator">
-      <h2 class="meninx-sidebar-title">Tags</h2>
-      {{- if .SelectedTag}}
-      <p><a class="meninx-chip" href="{{.ClearTagURL}}">Clear tag: {{.SelectedTag}} ×</a></p>
-      {{- end}}
-      {{- if .TagTree}}
-      <ul class="meninx-tag-tree">
-        {{- range .TagTree}}
-        <li>
-          <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
-            <span>{{.Label}}</span>
-            <span class="meninx-count">{{.Count}}</span>
-          </a>
-          {{- if .Children}}
-          <ul class="meninx-tag-children">
-            {{- range .Children}}
-            <li>
-              <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
-                <span>{{.Label}}</span>
-                <span class="meninx-count">{{.Count}}</span>
-              </a>
-            </li>
-            {{- end}}
-          </ul>
-          {{- end}}
-        </li>
+    <details class="meninx-card meninx-tags-widget" aria-label="Tag navigator"{{if .SelectedTag}} open{{end}}>
+      <summary class="meninx-tags-summary">
+        <span class="meninx-tags-summary-left"><span class="meninx-tag-caret" aria-hidden="true"></span><span class="meninx-sidebar-title">Tags</span></span>
+        <span class="meninx-count">{{len .TagTree}}</span>
+      </summary>
+      <div class="meninx-tags-body">
+        {{- if .SelectedTag}}
+        <p class="meninx-tag-clear"><a class="meninx-chip" href="{{.ClearTagURL}}">Clear tag: {{.SelectedTag}} ×</a></p>
         {{- end}}
-      </ul>
-      {{- end}}
-    </section>
+        {{- if .TagTree}}
+        <ul class="meninx-tag-tree">
+          {{- range .TagTree}}
+          <li>
+            {{- if .Children}}
+            <details class="meninx-tag-group"{{if .Expanded}} open{{end}}>
+              <summary class="meninx-tag-group-head">
+                <span class="meninx-tag-caret" aria-hidden="true"></span>
+                <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
+                  <span>{{.Label}}</span>
+                  <span class="meninx-count">{{.Count}}</span>
+                </a>
+              </summary>
+              <ul class="meninx-tag-children">
+                {{- range .Children}}
+                <li>
+                  <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
+                    <span>{{.Label}}</span>
+                    <span class="meninx-count">{{.Count}}</span>
+                  </a>
+                </li>
+                {{- end}}
+              </ul>
+            </details>
+            {{- else}}
+            <a class="meninx-tag-link" href="{{.URL}}"{{if eq $.SelectedTag .FullTag}} aria-current="true"{{end}}>
+              <span>{{.Label}}</span>
+              <span class="meninx-count">{{.Count}}</span>
+            </a>
+            {{- end}}
+          </li>
+          {{- end}}
+        </ul>
+        {{- end}}
+      </div>
+    </details>
     {{- end}}
   </aside>
 </div>
