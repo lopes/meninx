@@ -1,0 +1,80 @@
+{{define "content"}}
+{{- if or .FeedTitle .FeedMeta}}
+<header class="feed-header">
+  {{- if .FeedTitle}}
+  <h1 class="feed-title">{{.FeedTitle}}</h1>
+  {{- end}}
+  {{- if .FeedMeta}}
+  <p class="feed-meta">{{.FeedMeta}}</p>
+  {{- end}}
+</header>
+{{- end}}
+
+<div class="feed-layout">
+  <section class="post-list" aria-label="Posts">
+    {{- range $idx, $post := .Posts}}
+    <article class="post-card">
+      <div class="post-card-body">
+        {{- if $post.Date}}
+        <time class="post-card-date" datetime="{{$post.DateISO}}">{{$post.Date}}</time>
+        {{- end}}
+        <h2 class="post-card-title"><a href="{{$post.URL}}">{{$post.Title}}</a></h2>
+        {{- if $post.Description}}
+        <p class="post-card-desc">{{$post.Description}}</p>
+        {{- end}}
+        {{- if $post.Tags}}
+        <div class="post-tags">
+          {{- range $post.Tags}}
+          <a class="post-tag" href="{{.URL}}">{{.Label}}</a>
+          {{- end}}
+        </div>
+        {{- end}}
+      </div>
+      {{- if $post.ThumbURL}}
+      <a class="post-card-thumb" href="{{$post.URL}}" aria-hidden="true" tabindex="-1">
+        <img src="{{$post.ThumbURL}}" alt="" loading="{{if lt $idx 4}}eager{{else}}lazy{{end}}">
+      </a>
+      {{- end}}
+    </article>
+    {{- else}}
+    <p class="feed-meta">No posts published yet.</p>
+    {{- end}}
+
+    {{- if gt .TotalPages 1}}
+    <nav class="pagination" aria-label="Pagination">
+      {{- if .PrevURL}}
+      <a class="page-link" rel="prev" href="{{.PrevURL}}">← Previous</a>
+      {{- else}}
+      <span class="page-link is-disabled" aria-disabled="true">← Previous</span>
+      {{- end}}
+      {{- range .PageLinks}}
+      {{- if .Active}}
+      <span class="page-link is-active" aria-current="page">{{.Num}}</span>
+      {{- else}}
+      <a class="page-link" href="{{.URL}}">{{.Num}}</a>
+      {{- end}}
+      {{- end}}
+      {{- if .NextURL}}
+      <a class="page-link" rel="next" href="{{.NextURL}}">Next →</a>
+      {{- else}}
+      <span class="page-link is-disabled" aria-disabled="true">Next →</span>
+      {{- end}}
+    </nav>
+    {{- end}}
+  </section>
+
+  {{- if .AllTags}}
+  <aside class="tag-sidebar" aria-label="Topics">
+    <h2>Topics</h2>
+    <nav class="tag-nav">
+      {{- range .AllTags}}
+      <a class="tag-link{{if eq $.ActiveTagSlug .Slug}} is-active{{end}}" href="{{.URL}}"{{if eq $.ActiveTagSlug .Slug}} aria-current="page"{{end}}>
+        <span>{{.Label}}</span>
+        <span class="tag-count">{{.Count}}</span>
+      </a>
+      {{- end}}
+    </nav>
+  </aside>
+  {{- end}}
+</div>
+{{end}}

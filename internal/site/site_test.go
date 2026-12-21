@@ -3,6 +3,7 @@ package site
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -211,8 +212,8 @@ build:
 
 	// Prev/Next on beta: Next (newer) = gamma, Prev (older) = alpha.
 	betaHTML := string(art.Files["log/beta/index.html"])
-	if !strings.Contains(betaHTML, `class="post-nav-next" href="/essays/gamma/"`) ||
-		!strings.Contains(betaHTML, `class="post-nav-prev" href="/log/alpha/"`) {
+	if !strings.Contains(betaHTML, `class="post-nav-next" rel="next" href="/essays/gamma/"`) ||
+		!strings.Contains(betaHTML, `class="post-nav-prev" rel="prev" href="/log/alpha/"`) {
 		t.Fatalf("unexpected Prev/Next on beta:\n%s", betaHTML)
 	}
 
@@ -912,5 +913,299 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 	// Non-origin override rejected.
 	if _, _, err := buildVault(t, root, cfgYAML, Options{BaseURL: "https://example.com/subpath/"}); err == nil {
 		t.Fatalf("expected error for non-origin BaseURL override")
+	}
+}
+
+func TestBuildTriStateStylesheetsSemanticHTMLTOCAndCSP(t *testing.T) {
+	setupVault := func(t *testing.T, stylesheetsYAML string) (*Artifact, string) {
+		t.Helper()
+		root := t.TempDir()
+		// 5 posts with thumbnails to test first 4 eager + 5th lazy.
+		for i := 1; i <= 5; i++ {
+			slug := fmt.Sprintf("post-%d", i)
+			extra := ""
+			if i == 5 {
+				extra = "lang: pt-BR\n"
+			}
+			if i == 4 {
+				extra = "toc: false\n"
+			}
+			body := "## Section One\n\n### Subsection A\n\n#### Deep Heading Ignored In TOC\n\nBody text.\n"
+			if i == 3 {
+				body = "# Only H1\n\nPlain paragraph without H2 or H3 headings.\n"
+			}
+			if i == 5 {
+				body = "## Primeiras Certificações\n\nInline \\(x+y\\) and:\n\n```go\npackage main\n```\n\n```\nplain pre\n```\n\n```mermaid\nflowchart LR\n  A --> B\n```\n"
+			}
+			content := fmt.Sprintf("---\ntitle: \"Post %d\"\ndate: 2026-01-%02d\ndescription: \"Desc %d\"\ntags: [security]\nimage: og.webp\n%s---\n%s", i, i, i, extra, body)
+			writeFixture(t, root, "posts/"+slug+"/index.md", content)
+			writeFixture(t, root, "posts/"+slug+"/og.webp", "SYNTHETIC_WEBP")
+		}
+		writeFixture(t, root, "pages/about.md", `---
+title: About
+description: Author profile
+image: /images/og-about.webp
+---
+## Background
+
+Hello world.
+`)
+		writeFixture(t, root, "static/images/og-home.webp", "HOME_OG")
+		writeFixture(t, root, "static/images/og-about.webp", "ABOUT_OG")
+		writeFixture(t, root, "static/images/favicon.ico", "ICO")
+		writeFixture(t, root, ".config/site/vigil.css", `@font-face { src: url("fonts/sans.woff2"); } body { color: #222; }`)
+		writeFixture(t, root, ".config/site/fonts/sans.woff2", "SYNTHETIC_FONT_BYTES")
+
+		cfgYAML := fmt.Sprintf(`
+version: 1
+scope: { mode: allow, patterns: ["posts/**", "pages/**"] }
+collections:
+  posts: { path: "posts", layout: "bundle", url_prefix: "/log/" }
+  pages: { path: "pages", layout: "flat" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  title: "example.log"
+  description: "Site tagline"
+  author: "Example Author"
+  language: "en-us"
+  image: "/images/og-home.webp"
+  favicon: "/images/favicon.ico"
+  footer: "© 2026 Example Author"
+  page_size: 5
+  static_dir: "static"
+%s
+  pages:
+    - collection: "pages"
+      slug: "about"
+      url: "/about/"
+      nav: "About"
+  links:
+    - label: "GitHub"
+      url: "https://github.com/example"
+`, stylesheetsYAML)
+
+		_, art, err := buildVault(t, root, cfgYAML, Options{})
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		return art, root
+	}
+
+	t.Run("default CSS mode emits site-default.css and full semantic contract", func(t *testing.T) {
+		art, _ := setupVault(t, "")
+		if _, ok := art.Files["styles/site-default.css"]; !ok {
+			t.Fatalf("expected styles/site-default.css when build.stylesheets omitted")
+		}
+		home := string(art.Files["index.html"])
+		for _, want := range []string{
+			`<html lang="en-us">`,
+			`<link rel="stylesheet" href="/styles/site-default.css?v=`,
+			`<link rel="canonical" href="https://example.com/">`,
+			`<link rel="alternate" type="application/rss+xml"`,
+			`<link rel="icon" href="/images/favicon.ico">`,
+			`<meta property="og:image" content="https://example.com/images/og-home.webp">`,
+			`<meta name="twitter:card" content="summary_large_image">`,
+			`<script src="/assets/theme-init.js?v=`,
+			`data-storage-key="meninx-site-theme"`,
+			`<header class="site-header">`,
+			`<a class="site-brand" href="/">example.log</a>`,
+			`<nav class="site-nav"`,
+			`href="/about/"`,
+			`href="https://github.com/example"`,
+			`<button class="theme-toggle"`,
+			`<header class="feed-header">`,
+			`<p class="feed-meta">Site tagline</p>`,
+			`<div class="feed-layout">`,
+			`<section class="post-list"`,
+			`<article class="post-card">`,
+			`<aside class="tag-sidebar"`,
+			`<footer class="site-footer">`,
+			`© 2026 Example Author`,
+		} {
+			if !strings.Contains(home, want) {
+				t.Errorf("home HTML missing %q", want)
+			}
+		}
+
+		// Verify first 4 thumbnails loading="eager" and 5th loading="lazy".
+		if got := strings.Count(home, `loading="eager"`); got != 4 {
+			t.Errorf("home eager thumbnails = %d, want 4", got)
+		}
+		if got := strings.Count(home, `loading="lazy"`); got != 1 {
+			t.Errorf("home lazy thumbnails = %d, want 1", got)
+		}
+
+		// Post 5 (pt-BR, math, mermaid, H2 Unicode heading, OG bundle image, Chroma + plain pre).
+		post5 := string(art.Files["log/post-5/index.html"])
+		for _, want := range []string{
+			`<html lang="pt-BR">`,
+			`<meta property="og:type" content="article">`,
+			`<meta property="og:image" content="https://example.com/log/post-5/og.webp">`,
+			`<meta property="article:published_time" content="2026-01-05">`,
+			`<aside class="article-toc"`,
+			`<details class="toc-mobile">`,
+			`<h2 id="primeiras-certificações">`,
+			`href="#primeiras-certifica%c3%a7%c3%b5es"`,
+			`<div class="article-meta">`,
+			`<figure class="article-hero">`,
+			`<nav class="post-nav"`,
+			`<span class="math math-inline">`,
+			`<div class="highlight">`,
+			`<pre class="mermaid">`,
+			`/assets/katex/katex.min.css?v=`,
+			`/assets/katex/katex.min.js?v=`,
+			`/assets/katex/auto-render.min.js?v=`,
+			`/assets/mermaid/mermaid.min.js?v=`,
+			`/assets/site.js?v=`,
+		} {
+			if !strings.Contains(post5, want) {
+				t.Errorf("post-5 HTML missing %q", want)
+			}
+		}
+
+		// Post 1 has H2 + H3 nested TOC and ignores H4.
+		post1 := string(art.Files["log/post-1/index.html"])
+		if !strings.Contains(post1, `href="#section-one"`) || !strings.Contains(post1, `href="#subsection-a"`) {
+			t.Errorf("post-1 missing H2/H3 TOC links")
+		}
+		if strings.Contains(post1, `href="#deep-heading-ignored-in-toc"`) {
+			t.Errorf("post-1 TOC must cap at H3 and exclude H4")
+		}
+
+		// Post 4 has toc: false -> .no-toc, no .article-toc or .toc-mobile.
+		post4 := string(art.Files["log/post-4/index.html"])
+		if !strings.Contains(post4, `<div class="article-layout no-toc">`) ||
+			strings.Contains(post4, `class="article-toc"`) ||
+			strings.Contains(post4, `class="toc-mobile"`) {
+			t.Errorf("post-4 with toc: false must render .no-toc without TOC widgets")
+		}
+
+		// Post 3 has zero H2-H3 headings -> .no-toc.
+		post3 := string(art.Files["log/post-3/index.html"])
+		if !strings.Contains(post3, `<div class="article-layout no-toc">`) {
+			t.Errorf("post-3 with 0 H2-H3 headings must render .no-toc")
+		}
+
+		// Standalone /about/ page omits .article-meta, .article-hero, and .post-nav.
+		about := string(art.Files["about/index.html"])
+		if strings.Contains(about, `class="article-meta"`) ||
+			strings.Contains(about, `class="article-hero"`) ||
+			strings.Contains(about, `class="post-nav"`) {
+			t.Errorf("standalone page must omit .article-meta, .article-hero, and .post-nav")
+		}
+		if !strings.Contains(about, `<meta property="og:image" content="https://example.com/images/og-about.webp">`) {
+			t.Errorf("standalone page missing resolved root-relative og:image")
+		}
+
+		// 404 page has semantic classes and omits canonical/OG tags.
+		notFound := string(art.Files["404.html"])
+		if !strings.Contains(notFound, `class="not-found"`) ||
+			!strings.Contains(notFound, `class="not-found-code"`) ||
+			strings.Contains(notFound, `rel="canonical"`) {
+			t.Errorf("unexpected 404.html:\n%s", notFound)
+		}
+
+		// Strict CSP: zero inline <script> tags across EVERY generated HTML file.
+		for rel, raw := range art.Files {
+			if !strings.HasSuffix(rel, ".html") {
+				continue
+			}
+			htmlStr := string(raw)
+			rest := htmlStr
+			for {
+				idx := strings.Index(strings.ToLower(rest), "<script")
+				if idx == -1 {
+					break
+				}
+				rest = rest[idx+len("<script"):]
+				end := strings.IndexByte(rest, '>')
+				if end == -1 {
+					t.Fatalf("%s: malformed <script> tag", rel)
+				}
+				tagAttrs := rest[:end]
+				if !strings.Contains(tagAttrs, `src="/assets/`) {
+					t.Fatalf("CSP violation in %s: inline or non-local script tag <script%s>", rel, tagAttrs)
+				}
+				rest = rest[end+1:]
+			}
+		}
+
+		// Verify site.js supports both .highlight and .article-body pre:not(.mermaid) copy buttons and meninx-site-theme.
+		siteJS := string(art.Files["assets/site.js"])
+		for _, want := range []string{
+			`meninx-site-theme`,
+			`.article-body .highlight`,
+			`.article-body pre:not(.mermaid)`,
+			`.math.math-display`,
+			`.math.math-inline`,
+			`--mermaid-font-family`,
+		} {
+			if !strings.Contains(siteJS, want) {
+				t.Errorf("assets/site.js missing %q", want)
+			}
+		}
+	})
+
+	t.Run("bare mode (stylesheets: []) omits all site stylesheets", func(t *testing.T) {
+		art, _ := setupVault(t, `  stylesheets: []`)
+		if _, exists := art.Files["styles/site-default.css"]; exists {
+			t.Fatalf("bare mode must not emit site-default.css")
+		}
+		home := string(art.Files["index.html"])
+		if strings.Contains(home, `rel="stylesheet"`) {
+			t.Fatalf("bare mode home page must emit zero stylesheets:\n%s", home)
+		}
+	})
+
+	t.Run("BYO CSS mode emits user stylesheet and sibling fonts without site-default.css", func(t *testing.T) {
+		art, _ := setupVault(t, `  stylesheets: [".config/site/vigil.css"]`)
+		if _, exists := art.Files["styles/site-default.css"]; exists {
+			t.Fatalf("BYO CSS mode must not emit site-default.css")
+		}
+		if _, ok := art.Files["styles/vigil.css"]; !ok {
+			t.Fatalf("expected styles/vigil.css")
+		}
+		if _, ok := art.Files["styles/fonts/sans.woff2"]; !ok {
+			t.Fatalf("expected sibling font styles/fonts/sans.woff2")
+		}
+		home := string(art.Files["index.html"])
+		if !strings.Contains(home, `<link rel="stylesheet" href="/styles/vigil.css?v=`) {
+			t.Fatalf("home HTML missing versioned BYO stylesheet link")
+		}
+	})
+}
+
+func TestBuildHTMLEscapingOfHostileMetadata(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/xss/index.md", `---
+title: "<script>alert(1)</script>"
+date: 2026-01-01
+description: "\"quoted\" & <img onerror=x>"
+tags: ["sec"]
+---
+Safe body.
+`)
+	_, art, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "bundle", url_prefix: "/log/" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  title: "Site <b>Title</b>"
+  author: "Author <script>"
+  footer: "Footer <img src=x>"
+`, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	for _, key := range []string{"index.html", "log/xss/index.html", "index.xml"} {
+		body := string(art.Files[key])
+		if strings.Contains(body, "<script>alert(1)</script>") ||
+			strings.Contains(body, "<b>Title</b>") ||
+			strings.Contains(body, "<img src=x>") {
+			t.Fatalf("unescaped hostile metadata found in %s:\n%s", key, body)
+		}
 	}
 }

@@ -1,0 +1,102 @@
+{{define "content"}}
+<div class="article-layout{{if not .TOC}} no-toc{{end}}">
+  {{- if .TOC}}
+  <aside class="article-toc" aria-label="Table of contents">
+    <h2>Contents</h2>
+    <nav class="toc-nav">
+      <ul>
+        {{- range .TOC}}
+        <li>
+          <a href="#{{.ID}}">{{.Text}}</a>
+          {{- if .Children}}
+          <ul>
+            {{- range .Children}}
+            <li><a href="#{{.ID}}">{{.Text}}</a></li>
+            {{- end}}
+          </ul>
+          {{- end}}
+        </li>
+        {{- end}}
+      </ul>
+    </nav>
+  </aside>
+  {{- end}}
+
+  <article class="article-main">
+    <header class="article-header">
+      <h1 class="article-title">{{.Title}}</h1>
+      {{- if .ArticleDesc}}
+      <p class="article-desc">{{.ArticleDesc}}</p>
+      {{- end}}
+      {{- if and .IsPost .Tags}}
+      <div class="post-tags">
+        {{- range .Tags}}
+        <a class="post-tag" href="{{.URL}}">{{.Label}}</a>
+        {{- end}}
+      </div>
+      {{- end}}
+      {{- if .IsPost}}
+      <div class="article-meta">
+        {{- if .Date}}
+        <time datetime="{{.DateISO}}">{{.Date}}</time>
+        {{- end}}
+        <span>{{.WordCount}} words</span>
+        {{- if .ArticleAuthor}}
+        <span>{{.ArticleAuthor}}</span>
+        {{- end}}
+      </div>
+      {{- if .HeroURL}}
+      <figure class="article-hero">
+        <img src="{{.HeroURL}}" alt="{{.Title}}" loading="eager">
+      </figure>
+      {{- end}}
+      {{- end}}
+    </header>
+
+    {{- if .TOC}}
+    <details class="toc-mobile">
+      <summary>Table of contents</summary>
+      <nav class="toc-nav" aria-label="Table of contents">
+        <ul>
+          {{- range .TOC}}
+          <li>
+            <a href="#{{.ID}}">{{.Text}}</a>
+            {{- if .Children}}
+            <ul>
+              {{- range .Children}}
+              <li><a href="#{{.ID}}">{{.Text}}</a></li>
+              {{- end}}
+            </ul>
+            {{- end}}
+          </li>
+          {{- end}}
+        </ul>
+      </nav>
+    </details>
+    {{- end}}
+
+    <div class="article-body">
+      {{.BodyHTML}}
+    </div>
+
+    {{- if and .IsPost (or .Prev .Next)}}
+    <nav class="post-nav" aria-label="Post navigation">
+      {{- if .Prev}}
+      <a class="post-nav-prev" rel="prev" href="{{.Prev.URL}}">
+        <span>← Previous</span>
+        <strong>{{.Prev.Title}}</strong>
+      </a>
+      {{- else}}
+      <span></span>
+      {{- end}}
+      {{- if .Next}}
+      <a class="post-nav-next" rel="next" href="{{.Next.URL}}">
+        <span>Next →</span>
+        <strong>{{.Next.Title}}</strong>
+      </a>
+      {{- end}}
+    </nav>
+    {{- end}}
+  </article>
+</div>
+{{end}}

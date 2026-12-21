@@ -1,0 +1,98 @@
+{{define "base"}}<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.PageTitle}}</title>
+  {{- if .Description}}
+  <meta name="description" content="{{.Description}}">
+  {{- end}}
+  {{- if .Author}}
+  <meta name="author" content="{{.Author}}">
+  {{- end}}
+  {{- if .CanonicalURL}}
+  <link rel="canonical" href="{{.CanonicalURL}}">
+  {{- end}}
+  <link rel="alternate" type="application/rss+xml" title="{{.SiteTitle}}" href="{{.RSSURL}}">
+  {{- if .Favicon}}
+  <link rel="icon" href="{{.Favicon}}">
+  {{- end}}
+  {{- if not .Is404}}
+  <meta property="og:site_name" content="{{.SiteTitle}}">
+  <meta property="og:title" content="{{.OGTitle}}">
+  <meta property="og:type" content="{{.OGType}}">
+  {{- if .CanonicalURL}}
+  <meta property="og:url" content="{{.CanonicalURL}}">
+  {{- end}}
+  {{- if .Description}}
+  <meta property="og:description" content="{{.Description}}">
+  {{- end}}
+  {{- if .OGImage}}
+  <meta property="og:image" content="{{.OGImage}}">
+  {{- end}}
+  {{- if .PublishedISO}}
+  <meta property="article:published_time" content="{{.PublishedISO}}">
+  {{- end}}
+  <meta name="twitter:card" content="{{if .OGImage}}summary_large_image{{else}}summary{{end}}">
+  <meta name="twitter:title" content="{{.OGTitle}}">
+  {{- if .Description}}
+  <meta name="twitter:description" content="{{.Description}}">
+  {{- end}}
+  {{- if .OGImage}}
+  <meta name="twitter:image" content="{{.OGImage}}">
+  {{- end}}
+  {{- end}}
+  <script src="{{.ThemeInitURL}}" data-storage-key="meninx-site-theme"></script>
+  {{- range .Stylesheets}}
+  <link rel="stylesheet" href="{{.}}">
+  {{- end}}
+  {{- if .HasMath}}
+  <link rel="stylesheet" href="{{.KaTeXCSSURL}}">
+  {{- end}}
+</head>
+<body>
+  <header class="site-header">
+    <a class="site-brand" href="/">{{.SiteTitle}}</a>
+    <nav class="site-nav" aria-label="Primary">
+      <a class="nav-link{{if .IsHome}} is-active{{end}}" href="/"{{if .IsHome}} aria-current="page"{{end}}>Home</a>
+      {{- range .NavPages}}
+      <a class="nav-link{{if eq $.CurrentURL .URL}} is-active{{end}}" href="{{.URL}}"{{if eq $.CurrentURL .URL}} aria-current="page"{{end}}>{{.Label}}</a>
+      {{- end}}
+    </nav>
+    <div class="site-links">
+      {{- range .NavLinks}}
+      <a class="nav-link" href="{{.URL}}" rel="noopener noreferrer">{{.Label}}</a>
+      {{- end}}
+      <a class="nav-link" href="/index.xml">RSS</a>
+      <button class="theme-toggle" type="button" aria-label="Toggle color theme" aria-pressed="false">Theme</button>
+    </div>
+  </header>
+
+  <main class="site-main">
+    {{template "content" .}}
+  </main>
+
+  <footer class="site-footer">
+    {{- if .Footer}}
+    <p>{{.Footer}}</p>
+    {{- end}}
+    <nav class="footer-links" aria-label="Footer">
+      <a href="/">Home</a>
+      {{- range .NavPages}}
+      <a href="{{.URL}}">{{.Label}}</a>
+      {{- end}}
+      <a href="/index.xml">RSS</a>
+    </nav>
+  </footer>
+
+  {{- if .HasMath}}
+  <script defer src="{{.KaTeXJSURL}}"></script>
+  <script defer src="{{.KaTeXAutoURL}}"></script>
+  {{- end}}
+  {{- if .HasMermaid}}
+  <script defer src="{{.MermaidJSURL}}"></script>
+  {{- end}}
+  <script defer src="{{.SiteJSURL}}"></script>
+</body>
+</html>
+{{end}}

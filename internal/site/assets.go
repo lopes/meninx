@@ -388,11 +388,7 @@ func collectStylesheets(canonRoot string, cfg *config.Config, addAsset func(relO
 	if cfg.Build.UsesDefaultTheme() {
 		data, rerr := web.FS.ReadFile("static/site-default.css")
 		if rerr != nil {
-			if os.IsNotExist(rerr) {
-				data = []byte("/* meninx site-default.css */\n")
-			} else {
-				return nil, false, 0, fmt.Errorf("read embedded site-default.css: %w", rerr)
-			}
+			return nil, false, 0, fmt.Errorf("read embedded site-default.css: %w", rerr)
 		}
 		outPath := "styles/site-default.css"
 		if err := addAsset(outPath, data); err != nil {
@@ -549,11 +545,7 @@ func collectEmbeddedSiteAssets(hasMath, hasMermaid bool, sa *siteAssets, addAsse
 
 	siteJSBytes, err := web.FS.ReadFile("static/site.js")
 	if err != nil {
-		if os.IsNotExist(err) {
-			siteJSBytes = []byte("/* meninx site.js */\n")
-		} else {
-			return count, fmt.Errorf("read embedded site.js: %w", err)
-		}
+		return count, fmt.Errorf("read embedded site.js: %w", err)
 	}
 	if err := addAsset("assets/site.js", siteJSBytes); err != nil {
 		return count, err
