@@ -1,0 +1,916 @@
+package site
+
+import (
+	"bytes"
+	"encoding/xml"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/graph"
+	"github.com/lopes/meninx/internal/vault"
+)
+
+func writeFixture(t *testing.T, root, rel, content string) string {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", full, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", full, err)
+	}
+	return full
+}
+
+func buildVault(t *testing.T, root, cfgYAML string, opts Options) (*config.Config, *Artifact, error) {
+	t.Helper()
+	cfg, err := config.Parse([]byte(cfgYAML), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	v, err := vault.Load(cfg)
+	if err != nil {
+		t.Fatalf("vault.Load: %v", err)
+	}
+	g := graph.Build(v)
+	art, err := Build(cfg, v, g, opts)
+	return cfg, art, err
+}
+
+func TestBuildRefusesMissingBuildConfig(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/hello.md", "---\ntitle: Hello\n---\nBody.\n")
+	_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections:
+  posts: { path: "posts", layout: "flat" }
+`, Options{})
+	if err == nil {
+		t.Fatalf("expected error when build: config is omitted")
+	}
+}
+
+func TestBuildMultiCollectionOrderPrevNextPaginationAndURLPrefix(t *testing.T) {
+	root := t.TempDir()
+	// Two published collections: posts (bundle, url_prefix: /log/) and essays (flat, default /essays/).
+	writeFixture(t, root, "posts/alpha/index.md", `---
+title: Alpha Post
+date: 2026-01-10
+tags: [AI, security]
+description: Alpha summary
+image: og.webp
+---
+Read [Beta](/posts/beta/index.md#details) and [About](/pages/about.md#bio) and [Deck](/decks/talk/).
+`)
+	writeFixture(t, root, "posts/alpha/og.webp", "SYNTHETIC_WEBP_ALPHA")
+	writeFixture(t, root, "posts/alpha/_scratch.md", "private scratch notes must not copy")
+
+	writeFixture(t, root, "posts/beta/index.md", `---
+title: Beta Post
+date: 2026-02-01
+tags: [ai]
+description: Beta summary
+---
+## Details
+
+Link back to [Alpha](/log/alpha/).
+`)
+	writeFixture(t, root, "posts/draft-post/index.md", `---
+title: Draft Post
+date: 2026-03-01
+draft: true
+tags: [security]
+---
+Unpublished draft content.
+`)
+	// Same date as beta to test deterministic RelPath tie-breaking: essays/gamma.md < posts/beta/index.md.
+	writeFixture(t, root, "essays/gamma.md", `---
+title: Gamma Essay
+date: 2026-02-01
+tags: [engineering]
+image: hero.webp
+---
+![Diagram](./diagram.webp)
+`)
+	writeFixture(t, root, "essays/hero.webp", "SYNTHETIC_HERO_GAMMA")
+	writeFixture(t, root, "essays/diagram.webp", "SYNTHETIC_DIAGRAM_GAMMA")
+
+	writeFixture(t, root, "essays/undated.md", `---
+title: Undated Essay
+tags: [security]
+---
+No frontmatter date.
+`)
+	writeFixture(t, root, "pages/about.md", `---
+title: About
+description: Author bio
+---
+## Bio
+
+See [Alpha](/log/alpha/).
+`)
+
+	cfgYAML := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**", "essays/**", "pages/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    index_file: "index.md"
+    url_prefix: "/log/"
+    allow_auxiliary_md_pattern: "^_.*\\.md$"
+    rules:
+      frontmatter:
+        draft_field: "draft"
+  essays:
+    path: "essays"
+    layout: "flat"
+  pages:
+    path: "pages"
+    layout: "flat"
+build:
+  collections: ["posts", "essays"]
+  base_url: "https://example.com/"
+  title: "example.log"
+  description: "Synthetic engineering log"
+  author: "Example Author"
+  page_size: 2
+  pages:
+    - collection: "pages"
+      slug: "about"
+      url: "/about/"
+      nav: "About"
+`
+
+	_, art, err := buildVault(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	// Draft post excluded by default: 4 posts (gamma, beta, alpha, undated), 1 standalone page, 3 tags (ai, security, engineering).
+	if art.Stats.Posts != 4 || art.Stats.Pages != 1 || art.Stats.Tags != 3 || art.Stats.DraftsIncluded {
+		t.Fatalf("unexpected stats: %+v", art.Stats)
+	}
+	if _, leaked := art.Files["log/draft-post/index.html"]; leaked {
+		t.Fatalf("draft post must not be emitted without --drafts")
+	}
+	if _, leaked := art.Files["log/alpha/_scratch.md"]; leaked {
+		t.Fatalf("auxiliary markdown file must not be copied into bundle output")
+	}
+
+	// Verify url_prefix, bundle asset, flat relative images, pagination (4 posts / page_size 2 = 2 pages, no /page/1/).
+	for _, wantKey := range []string{
+		"index.html",
+		"page/2/index.html",
+		"log/alpha/index.html",
+		"log/alpha/og.webp",
+		"log/beta/index.html",
+		"essays/gamma/index.html",
+		"essays/gamma/hero.webp",
+		"essays/gamma/diagram.webp",
+		"essays/undated/index.html",
+		"about/index.html",
+		"tags/ai/index.html",
+		"tags/security/index.html",
+		"tags/engineering/index.html",
+		"404.html",
+		"index.xml",
+		"sitemap.xml",
+	} {
+		if _, ok := art.Files[wantKey]; !ok {
+			t.Errorf("missing expected output file %q", wantKey)
+		}
+	}
+	if _, bad := art.Files["page/1/index.html"]; bad {
+		t.Fatalf("must never emit /page/1/ stub")
+	}
+
+	// Feed order: gamma (2026-02-01, essays/gamma.md) -> beta (2026-02-01, posts/beta/index.md) -> alpha (2026-01-10) -> undated.
+	page1 := string(art.Files["index.html"])
+	gammaIdx := strings.Index(page1, `/essays/gamma/`)
+	betaIdx := strings.Index(page1, `/log/beta/`)
+	if gammaIdx == -1 || betaIdx == -1 || gammaIdx > betaIdx {
+		t.Fatalf("expected gamma before beta on page 1 (RelPath tie-break), got:\n%s", page1)
+	}
+	if strings.Contains(page1, `/log/alpha/`) || strings.Contains(page1, `/essays/undated/`) {
+		t.Fatalf("page 1 must only hold first 2 posts")
+	}
+	page2 := string(art.Files["page/2/index.html"])
+	if !strings.Contains(page2, `/log/alpha/`) || !strings.Contains(page2, `/essays/undated/`) || !strings.Contains(page2, `href="/"`) {
+		t.Fatalf("page 2 missing remaining posts or prev link to '/':\n%s", page2)
+	}
+
+	// Prev/Next on beta: Next (newer) = gamma, Prev (older) = alpha.
+	betaHTML := string(art.Files["log/beta/index.html"])
+	if !strings.Contains(betaHTML, `class="post-nav-next" href="/essays/gamma/"`) ||
+		!strings.Contains(betaHTML, `class="post-nav-prev" href="/log/alpha/"`) {
+		t.Fatalf("unexpected Prev/Next on beta:\n%s", betaHTML)
+	}
+
+	// Link rewriting & pass-through on alpha.
+	alphaHTML := string(art.Files["log/alpha/index.html"])
+	for _, want := range []string{
+		`href="/log/beta/#details"`,
+		`href="/about/#bio"`,
+		`href="/decks/talk/"`,
+	} {
+		if !strings.Contains(alphaHTML, want) {
+			t.Errorf("alpha HTML missing %q:\n%s", want, alphaHTML)
+		}
+	}
+
+	// Draft inclusion via Options{IncludeDrafts: true}.
+	_, draftArt, err := buildVault(t, root, cfgYAML, Options{IncludeDrafts: true})
+	if err != nil {
+		t.Fatalf("Build(--drafts) failed: %v", err)
+	}
+	if draftArt.Stats.Posts != 5 || !draftArt.Stats.DraftsIncluded {
+		t.Fatalf("expected 5 posts with --drafts, got %+v", draftArt.Stats)
+	}
+	if _, ok := draftArt.Files["log/draft-post/index.html"]; !ok {
+		t.Fatalf("expected draft post emitted with --drafts")
+	}
+	// Remainder pagination check: 5 posts / page_size 2 = 3 pages.
+	if _, ok := draftArt.Files["page/3/index.html"]; !ok {
+		t.Fatalf("expected page/3/index.html for 5 posts with page_size=2")
+	}
+
+	// page_size: 0 disables pagination completely.
+	noPagYAML := strings.Replace(cfgYAML, "page_size: 2", "page_size: 0", 1)
+	_, noPagArt, err := buildVault(t, root, noPagYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build(page_size=0) failed: %v", err)
+	}
+	if _, ok := noPagArt.Files["page/2/index.html"]; ok {
+		t.Fatalf("page_size=0 must not emit /page/2/")
+	}
+
+	// page_size: 1 creates 4 home pages.
+	onePerPageYAML := strings.Replace(cfgYAML, "page_size: 2", "page_size: 1", 1)
+	_, oneArt, err := buildVault(t, root, onePerPageYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build(page_size=1) failed: %v", err)
+	}
+	if _, ok := oneArt.Files["page/4/index.html"]; !ok {
+		t.Fatalf("page_size=1 with 4 posts must emit page/4/index.html")
+	}
+}
+
+func TestBuildPrivateLinkIsolationAndIgnorePrefixesBypass(t *testing.T) {
+	baseCfg := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**", "notes/**", "pages/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    url_prefix: "/log/"
+    rules:
+      frontmatter: { draft_field: "draft" }
+      links:
+        ignore_prefixes: ["/notes/", "/log/", "../"]
+  notes:
+    path: "notes"
+    layout: "flat"
+  pages:
+    path: "pages"
+    layout: "flat"
+    rules:
+      frontmatter: { draft_field: "draft" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  pages:
+    - collection: "pages"
+      slug: "secret-page"
+      url: "/secret-page/"
+`
+
+	cases := []struct {
+		name      string
+		postBody  string
+		wantError string
+	}{
+		{
+			name:      "private collection link ignored by ignore_prefixes still fails hard",
+			postBody:  "See [Secret](/notes/private-note.md).\n",
+			wantError: "private link leak",
+		},
+		{
+			name:      "bare private collection link without .md fails hard",
+			postBody:  "See [Secret](/notes/private-note).\n",
+			wantError: "private link leak",
+		},
+		{
+			name:      "relative parent traversal to private collection fails hard",
+			postBody:  "See [Secret](../../notes/private-note.md).\n",
+			wantError: "private link leak",
+		},
+		{
+			name:      "wikilink to private collection fails hard",
+			postBody:  "See [[private-note]].\n",
+			wantError: "private link leak",
+		},
+		{
+			name:      "link to excluded draft post via url_prefix fails hard",
+			postBody:  "See [Draft](/log/wip-draft/).\n",
+			wantError: "excluded draft",
+		},
+		{
+			name:      "link to excluded draft standalone page via public URL fails hard",
+			postBody:  "See [Draft Page](/secret-page/).\n",
+			wantError: "excluded draft",
+		},
+		{
+			name:      "link inside footnote to private note fails hard",
+			postBody:  "Ref[^1].\n\n[^1]: See [Private](/notes/private-note.md).\n",
+			wantError: "private link leak",
+		},
+		{
+			name:      "unresolved markdown link fails hard",
+			postBody:  "Broken [Missing](/posts/nope.md).\n",
+			wantError: "unresolved markdown link",
+		},
+		{
+			name:      "unresolved wikilink fails hard",
+			postBody:  "Broken [[nonexistent-target]].\n",
+			wantError: "unresolved wikilink",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "notes/private-note.md", "---\ntitle: Private\n---\nSecret.\n")
+			writeFixture(t, root, "posts/wip-draft/index.md", "---\ntitle: WIP\ndraft: true\n---\nDraft.\n")
+			writeFixture(t, root, "pages/secret-page.md", "---\ntitle: Draft Page\ndraft: true\n---\nDraft page.\n")
+			writeFixture(t, root, "posts/pub/index.md", "---\ntitle: Public\n---\n"+tc.postBody)
+
+			_, _, err := buildVault(t, root, baseCfg, Options{})
+			if err == nil {
+				t.Fatalf("expected build failure (%q), got nil", tc.wantError)
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), tc.wantError) {
+				t.Fatalf("error %q did not contain %q", err.Error(), tc.wantError)
+			}
+		})
+	}
+}
+
+func TestBuildTagSlugCollisionAndCaseFolding(t *testing.T) {
+	t.Run("distinct tags colliding to same slug fail build", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/a.md", "---\ntitle: A\ntags: [\"foo:bar\"]\n---\nBody.\n")
+		writeFixture(t, root, "posts/b.md", "---\ntitle: B\ntags: [\"foo-bar\"]\n---\nBody.\n")
+
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "tag slug collision") {
+			t.Fatalf("expected tag slug collision error, got %v", err)
+		}
+	})
+
+	t.Run("case-only tag variants fold cleanly into one archive", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/a.md", "---\ntitle: A\ntags: [AI, ai]\n---\nBody.\n")
+		writeFixture(t, root, "posts/b.md", "---\ntitle: B\ntags: [ai]\n---\nBody.\n")
+
+		_, art, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+`, Options{})
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		if art.Stats.Tags != 1 {
+			t.Fatalf("expected 1 folded tag archive, got %d", art.Stats.Tags)
+		}
+		if _, ok := art.Files["tags/ai/index.html"]; !ok {
+			t.Fatalf("expected tags/ai/index.html")
+		}
+	})
+}
+
+func TestBuildMultiStylesheetIsolationAndConditionalVendors(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/plain.md", "---\ntitle: Plain\ndate: 2026-01-01\n---\nCosts $50/month.\n")
+	writeFixture(t, root, "css-a/theme.css", "body { font-family: A; }\n")
+	writeFixture(t, root, "css-a/fonts/a.woff2", "FONT_A_BYTES")
+	writeFixture(t, root, "css-b/theme.css", "body { font-family: B; }\n")
+	writeFixture(t, root, "css-b/fonts/b.woff2", "FONT_B_BYTES")
+	writeFixture(t, root, "static/robots.txt", "User-agent: *\nAllow: /\n")
+	writeFixture(t, root, "static/_redirects", "/old/ /new/ 301\n")
+
+	cfgYAML := `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  static_dir: "static"
+  stylesheets:
+    - "css-a/theme.css"
+    - "css-b/theme.css"
+`
+
+	_, art, err := buildVault(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	// Multi-stylesheet isolation: styles/0/theme.css + styles/0/fonts/a.woff2 and styles/1/theme.css + styles/1/fonts/b.woff2.
+	for _, want := range []string{
+		"styles/0/theme.css",
+		"styles/0/fonts/a.woff2",
+		"styles/1/theme.css",
+		"styles/1/fonts/b.woff2",
+		"robots.txt",
+		"_redirects",
+		"assets/theme-init.js",
+		"assets/site.js",
+	} {
+		if _, ok := art.Files[want]; !ok {
+			t.Errorf("missing expected asset %q", want)
+		}
+	}
+
+	// Zero math/mermaid docs -> KaTeX and Mermaid must NOT be emitted at all.
+	if art.Stats.HasMath || art.Stats.HasMermaid {
+		t.Fatalf("expected HasMath=false, HasMermaid=false, got %+v", art.Stats)
+	}
+	for k := range art.Files {
+		if strings.HasPrefix(k, "assets/katex/") || strings.HasPrefix(k, "assets/mermaid/") {
+			t.Fatalf("unexpected vendor asset emitted on plain site: %q", k)
+		}
+	}
+
+	// Add one math + mermaid post -> vendor assets emitted with ?v=<hash8>, loaded ONLY on that post, ordered before site.js.
+	writeFixture(t, root, "posts/rich.md", "---\ntitle: Rich\ndate: 2026-02-01\n---\nInline \\(x+1\\).\n\n```mermaid\ngraph LR\n  A --> B\n```\n")
+	_, richArt, err := buildVault(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build(rich) failed: %v", err)
+	}
+	if !richArt.Stats.HasMath || !richArt.Stats.HasMermaid {
+		t.Fatalf("expected HasMath=true and HasMermaid=true")
+	}
+	for _, want := range []string{
+		"assets/katex/katex.min.css",
+		"assets/katex/katex.min.js",
+		"assets/katex/auto-render.min.js",
+		"assets/mermaid/mermaid.min.js",
+	} {
+		if _, ok := richArt.Files[want]; !ok {
+			t.Errorf("missing conditional vendor asset %q", want)
+		}
+	}
+
+	plainHTML := string(richArt.Files["posts/plain/index.html"])
+	if strings.Contains(plainHTML, "/assets/katex/") || strings.Contains(plainHTML, "/assets/mermaid/") {
+		t.Fatalf("plain post must not load KaTeX or Mermaid scripts:\n%s", plainHTML)
+	}
+
+	richHTML := string(richArt.Files["posts/rich/index.html"])
+	katexIdx := strings.Index(richHTML, "/assets/katex/katex.min.js?v=")
+	autoIdx := strings.Index(richHTML, "/assets/katex/auto-render.min.js?v=")
+	mermaidIdx := strings.Index(richHTML, "/assets/mermaid/mermaid.min.js?v=")
+	siteJSIdx := strings.Index(richHTML, "/assets/site.js?v=")
+	if katexIdx == -1 || autoIdx == -1 || mermaidIdx == -1 || siteJSIdx == -1 {
+		t.Fatalf("rich post missing versioned vendor or site scripts:\n%s", richHTML)
+	}
+	if !(katexIdx < autoIdx && autoIdx < siteJSIdx && mermaidIdx < siteJSIdx) {
+		t.Fatalf("vendor scripts must be ordered before site.js")
+	}
+}
+
+func TestBuildDeterministicFeedsAndByteIdenticalRuns(t *testing.T) {
+	root := t.TempDir()
+	postFile := writeFixture(t, root, "posts/dated/index.md", `---
+title: "Post & <Escape>"
+date: 2026-05-15
+description: "Summary with <tags> & quotes"
+tags: [sec]
+---
+Hello.
+`)
+	writeFixture(t, root, "posts/undated/index.md", "---\ntitle: Undated\n---\nNo date.\n")
+	writeFixture(t, root, "pages/about.md", "---\ntitle: About\n---\nAbout page.\n")
+
+	cfgYAML := `
+version: 1
+scope: { mode: allow, patterns: ["posts/**", "pages/**"] }
+collections:
+  posts: { path: "posts", layout: "bundle", url_prefix: "/log/" }
+  pages: { path: "pages", layout: "flat" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  title: "example.log"
+  description: "Deterministic feed test"
+  language: "en-us"
+  pages:
+    - { collection: "pages", slug: "about", url: "/about/" }
+`
+
+	_, art1, err := buildVault(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build #1 failed: %v", err)
+	}
+
+	// Mutate file mtime to prove ModTime NEVER leaks into sitemap.xml or index.xml.
+	future := time.Date(2031, 7, 4, 12, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(postFile, future, future); err != nil {
+		t.Fatal(err)
+	}
+
+	_, art2, err := buildVault(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build #2 failed: %v", err)
+	}
+
+	if len(art1.Files) != len(art2.Files) {
+		t.Fatalf("file count differed across runs: %d vs %d", len(art1.Files), len(art2.Files))
+	}
+	for k, b1 := range art1.Files {
+		b2, ok := art2.Files[k]
+		if !ok || !bytes.Equal(b1, b2) {
+			t.Fatalf("non-deterministic output on %q across runs", k)
+		}
+	}
+
+	// Validate RSS 2.0 XML structure and deterministic dates.
+	var parsedRSS rssFeed
+	if err := xml.Unmarshal(art1.Files["index.xml"], &parsedRSS); err != nil {
+		t.Fatalf("unmarshal index.xml: %v\n%s", err, art1.Files["index.xml"])
+	}
+	if parsedRSS.Channel.LastBuildDate != "Fri, 15 May 2026 00:00:00 +0000" {
+		t.Fatalf("lastBuildDate = %q, want Fri, 15 May 2026 00:00:00 +0000", parsedRSS.Channel.LastBuildDate)
+	}
+	if len(parsedRSS.Channel.Items) != 2 {
+		t.Fatalf("RSS items = %d, want 2 (standalone pages must be excluded)", len(parsedRSS.Channel.Items))
+	}
+	if parsedRSS.Channel.Items[0].PubDate != "Fri, 15 May 2026 00:00:00 +0000" {
+		t.Fatalf("item[0] pubDate = %q", parsedRSS.Channel.Items[0].PubDate)
+	}
+	if parsedRSS.Channel.Items[1].PubDate != "" {
+		t.Fatalf("undated item should omit pubDate, got %q", parsedRSS.Channel.Items[1].PubDate)
+	}
+
+	// Validate sitemap.xml uses frontmatter date only (never 2031 mtime).
+	sitemapStr := string(art1.Files["sitemap.xml"])
+	if strings.Contains(sitemapStr, "2031") {
+		t.Fatalf("sitemap.xml leaked filesystem ModTime:\n%s", sitemapStr)
+	}
+	var parsedSM sitemapURLSet
+	if err := xml.Unmarshal(art1.Files["sitemap.xml"], &parsedSM); err != nil {
+		t.Fatalf("unmarshal sitemap.xml: %v", err)
+	}
+	lastmodByLoc := make(map[string]string)
+	for _, u := range parsedSM.URLs {
+		lastmodByLoc[u.Loc] = u.LastMod
+	}
+	if lastmodByLoc["https://example.com/"] != "2026-05-15" ||
+		lastmodByLoc["https://example.com/log/dated/"] != "2026-05-15" ||
+		lastmodByLoc["https://example.com/tags/sec/"] != "2026-05-15" ||
+		lastmodByLoc["https://example.com/log/undated/"] != "" ||
+		lastmodByLoc["https://example.com/about/"] != "" {
+		t.Fatalf("unexpected sitemap lastmod map: %+v", lastmodByLoc)
+	}
+
+	// Site with zero dated posts must omit <lastBuildDate> completely (never time.Now()).
+	rootUndated := t.TempDir()
+	writeFixture(t, rootUndated, "posts/only.md", "---\ntitle: Only\n---\nBody.\n")
+	_, artUndated, err := buildVault(t, rootUndated, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`, Options{})
+	if err != nil {
+		t.Fatalf("Build undated site failed: %v", err)
+	}
+	if strings.Contains(string(artUndated.Files["index.xml"]), "lastBuildDate") {
+		t.Fatalf("undated site RSS must omit lastBuildDate:\n%s", artUndated.Files["index.xml"])
+	}
+}
+
+func TestBuildRouteCollisionsAndSymlinkEscapes(t *testing.T) {
+	t.Run("static_dir route collision fails build", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\nHi.\n")
+		writeFixture(t, root, "static/index.xml", "<conflict/>")
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  static_dir: "static"
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "route collision") {
+			t.Fatalf("expected route collision error, got %v", err)
+		}
+	})
+
+	t.Run("duplicate url_prefix slug collision across collections fails build", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "a/same.md", "---\ntitle: A\n---\nHi.\n")
+		writeFixture(t, root, "b/same.md", "---\ntitle: B\n---\nHi.\n")
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["a/**", "b/**"] }
+collections:
+  a: { path: "a", layout: "flat", url_prefix: "/log/" }
+  b: { path: "b", layout: "flat", url_prefix: "/log/" }
+build:
+  collections: ["a", "b"]
+  base_url: "https://example.com/"
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "route collision") {
+			t.Fatalf("expected route collision error, got %v", err)
+		}
+	})
+
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("SYNTHETIC_OUTSIDE_SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretCSS := filepath.Join(outside, "evil.css")
+	if err := os.WriteFile(secretCSS, []byte("body{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretFont := filepath.Join(outside, "evil.woff2")
+	if err := os.WriteFile(secretFont, []byte("FONT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("symlink escape in bundle directory rejected", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo/index.md", "---\ntitle: Demo\n---\nHi.\n")
+		if err := os.Symlink(secret, filepath.Join(root, "posts", "demo", "leak.webp")); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "bundle" } }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("expected symlink escape error in bundle, got %v", err)
+		}
+	})
+
+	t.Run("symlink escape in static_dir rejected", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\nHi.\n")
+		if err := os.MkdirAll(filepath.Join(root, "static"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(secret, filepath.Join(root, "static", "leak.txt")); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/", static_dir: "static" }
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("expected symlink escape error in static_dir, got %v", err)
+		}
+	})
+
+	t.Run("symlink escape in stylesheet rejected", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\nHi.\n")
+		if err := os.MkdirAll(filepath.Join(root, "styles"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(secretCSS, filepath.Join(root, "styles", "site.css")); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/", stylesheets: ["styles/site.css"] }
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("expected symlink escape error in stylesheet, got %v", err)
+		}
+	})
+
+	t.Run("symlink escape in sibling font rejected", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\nHi.\n")
+		writeFixture(t, root, "styles/site.css", "body{}\n")
+		if err := os.MkdirAll(filepath.Join(root, "styles", "fonts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(secretFont, filepath.Join(root, "styles", "fonts", "escape.woff2")); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/", stylesheets: ["styles/site.css"] }
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("expected symlink escape error in sibling font, got %v", err)
+		}
+	})
+
+	t.Run("symlink escape in flat collection relative image rejected", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\n![Leak](leak.webp)\n")
+		if err := os.Symlink(secret, filepath.Join(root, "posts", "leak.webp")); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("expected symlink escape error for flat relative image, got %v", err)
+		}
+	})
+}
+
+func TestWriteSafetyGuardsAndWriteThenPrune(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "vault")
+	writeFixture(t, root, ".git/HEAD", "ref: refs/heads/main\n")
+	writeFixture(t, root, "posts/hello.md", "---\ntitle: Hello\n---\nBody.\n")
+	writeFixture(t, root, "notes/private.md", "---\ntitle: Private\n---\nSecret.\n")
+	writeFixture(t, root, "static/robots.txt", "User-agent: *\n")
+	writeFixture(t, root, "styles/site.css", "body{}\n")
+
+	cfg, art, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**", "notes/**"] }
+collections:
+  posts: { path: "posts", layout: "flat" }
+  notes: { path: "notes", layout: "flat" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  static_dir: "static"
+  stylesheets: ["styles/site.css"]
+`, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	// 1. Symlink out_dir must be rejected.
+	realTarget := t.TempDir()
+	symOut := filepath.Join(root, ".cache", "sym-out")
+	if err := os.MkdirAll(filepath.Dir(symOut), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realTarget, symOut); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(symOut, root, cfg, art, true); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink out_dir rejection, got %v", err)
+	}
+
+	// 2. Unsafe targets: vaultRoot, ancestor of vaultRoot, .git, collection dirs, static_dir, stylesheet dir.
+	unsafeTargets := []string{
+		root,
+		parent,
+		filepath.Join(root, ".git"),
+		filepath.Join(root, ".git", "site"),
+		filepath.Join(root, "posts"),
+		filepath.Join(root, "posts", "sub"),
+		filepath.Join(root, "notes"),
+		filepath.Join(root, "static"),
+		filepath.Join(root, "styles"),
+	}
+	for _, badOut := range unsafeTargets {
+		if err := Write(badOut, root, cfg, art, true); err == nil {
+			t.Errorf("Write(%q) unexpectedly succeeded", badOut)
+		}
+	}
+
+	// 3. Valid vault-relative out_dir with --clean prunes stale files & empty dirs.
+	outDir := filepath.Join(root, ".cache", "site")
+	staleFile := writeFixture(t, outDir, "old/stale.html", "stale")
+	if err := Write(outDir, root, cfg, art, true); err != nil {
+		t.Fatalf("Write clean failed: %v", err)
+	}
+	if _, err := os.Stat(staleFile); !os.IsNotExist(err) {
+		t.Fatalf("expected stale file pruned with clean=true")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "old")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty stale directory pruned with clean=true")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "index.html")); err != nil {
+		t.Fatalf("expected index.html written: %v", err)
+	}
+
+	// 4. Write-then-prune guarantee: if writing fails mid-build (e.g., destination file is a symlink),
+	// stale files are NOT deleted prematurely.
+	failOut := filepath.Join(t.TempDir(), "write-then-prune")
+	keepStale := writeFixture(t, failOut, "keep-stale.txt", "still-here")
+	outside := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(outside, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(failOut, "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(failOut, root, cfg, art, true); err == nil {
+		t.Fatalf("expected Write to refuse overwriting symlink target file")
+	}
+	if data, err := os.ReadFile(keepStale); err != nil || string(data) != "still-here" {
+		t.Fatalf("write-then-prune violated: stale file was deleted despite write failure (err=%v)", err)
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "original" {
+		t.Fatalf("symlink target outside outDir was modified!")
+	}
+
+	// 5. External out_dir outside vault works cleanly.
+	extOut := filepath.Join(t.TempDir(), "external-site")
+	if err := Write(extOut, root, cfg, art, true); err != nil {
+		t.Fatalf("Write to external dir failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(extOut, "sitemap.xml")); err != nil {
+		t.Fatalf("expected sitemap.xml in external out_dir: %v", err)
+	}
+}
+
+func TestNormalizeTagSlug(t *testing.T) {
+	cases := map[string]string{
+		"AI":             "ai",
+		"eng:go":         "eng-go",
+		"Cloud Security": "cloud-security",
+		"foo__bar--baz":  "foo-bar-baz",
+		"  Sec / Ops  ":  "sec-ops",
+		"Certificações":  "certificações",
+		"---":            "",
+	}
+	keys := make([]string, 0, len(cases))
+	for k := range cases {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, in := range keys {
+		want := cases[in]
+		if got := normalizeTagSlug(in); got != want {
+			t.Errorf("normalizeTagSlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestBuildBaseURLOverride(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/one.md", "---\ntitle: One\n---\nBody.\n")
+	cfgYAML := `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`
+	_, art, err := buildVault(t, root, cfgYAML, Options{BaseURL: "http://127.0.0.1:1313"})
+	if err != nil {
+		t.Fatalf("Build with BaseURL override failed: %v", err)
+	}
+	if art.Stats.BaseURL != "http://127.0.0.1:1313/" {
+		t.Fatalf("BaseURL = %q, want http://127.0.0.1:1313/", art.Stats.BaseURL)
+	}
+	if !strings.Contains(string(art.Files["sitemap.xml"]), "<loc>http://127.0.0.1:1313/</loc>") {
+		t.Fatalf("sitemap did not use overridden base URL:\n%s", art.Files["sitemap.xml"])
+	}
+
+	// Non-origin override rejected.
+	if _, _, err := buildVault(t, root, cfgYAML, Options{BaseURL: "https://example.com/subpath/"}); err == nil {
+		t.Fatalf("expected error for non-origin BaseURL override")
+	}
+}
