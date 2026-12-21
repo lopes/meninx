@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -79,6 +80,9 @@ const (
 	DefaultTagDelimiter  = ":"
 	DefaultIndexFile     = "index.md"
 	DefaultCollectionKey = "default"
+	DefaultBuildOutDir   = ".cache/site"
+	DefaultBuildLanguage = "en"
+	DefaultBuildPageSize = 15
 )
 
 // DefaultBlockPatterns are used in zero-config mode.
@@ -104,6 +108,7 @@ type Config struct {
 	Scope       ScopeConfig                  `yaml:"scope"`
 	Tags        TagsConfig                   `yaml:"tags"`
 	Serve       ServeConfig                  `yaml:"serve"`
+	Build       *BuildConfig                 `yaml:"build"`
 	Collections map[string]*CollectionConfig `yaml:"collections"`
 
 	// Runtime metadata (not serialized from YAML).
@@ -147,6 +152,96 @@ func (s ServeConfig) StylesheetPaths() []string {
 	out := make([]string, len(*s.Stylesheets))
 	copy(out, *s.Stylesheets)
 	return out
+}
+
+// BuildConfig configures strictly opt-in static site publishing (`meninx build` / `serve --site`).
+type BuildConfig struct {
+	Collections []string          `yaml:"collections" json:"collections"`
+	BaseURL     string            `yaml:"base_url" json:"base_url"`
+	OutDir      string            `yaml:"out_dir" json:"out_dir"`
+	Title       string            `yaml:"title" json:"title,omitempty"`
+	Description string            `yaml:"description" json:"description,omitempty"`
+	Author      string            `yaml:"author" json:"author,omitempty"`
+	Language    string            `yaml:"language" json:"language"`
+	Image       string            `yaml:"image" json:"image,omitempty"`
+	Favicon     string            `yaml:"favicon" json:"favicon,omitempty"`
+	Footer      string            `yaml:"footer" json:"footer,omitempty"`
+	PageSize    *int              `yaml:"page_size" json:"page_size"`
+	Stylesheets *[]string         `yaml:"stylesheets" json:"stylesheets,omitempty"`
+	StaticDir   string            `yaml:"static_dir" json:"static_dir,omitempty"`
+	Pages       []BuildPageConfig `yaml:"pages" json:"pages,omitempty"`
+	Links       []BuildNavLink    `yaml:"links" json:"links,omitempty"`
+}
+
+// BuildPageConfig maps a document from an existing collection to a standalone public URL.
+type BuildPageConfig struct {
+	Collection string `yaml:"collection" json:"collection"`
+	Slug       string `yaml:"slug" json:"slug,omitempty"`
+	URL        string `yaml:"url" json:"url"`
+	Nav        string `yaml:"nav" json:"nav,omitempty"`
+}
+
+// BuildNavLink represents an external navigation link rendered in the site header.
+type BuildNavLink struct {
+	Label string `yaml:"label" json:"label"`
+	URL   string `yaml:"url" json:"url"`
+}
+
+// UsesDefaultTheme reports true only when build.stylesheets was omitted.
+func (b *BuildConfig) UsesDefaultTheme() bool {
+	return b == nil || b.Stylesheets == nil
+}
+
+// StylesheetPaths returns configured user stylesheets (nil if default theme is active,
+// non-nil empty slice if explicitly set to [] for bare HTML).
+func (b *BuildConfig) StylesheetPaths() []string {
+	if b == nil || b.Stylesheets == nil {
+		return nil
+	}
+	out := make([]string, len(*b.Stylesheets))
+	copy(out, *b.Stylesheets)
+	return out
+}
+
+// EffectivePageSize returns the configured feed page size (defaulting to DefaultBuildPageSize).
+func (b *BuildConfig) EffectivePageSize() int {
+	if b == nil || b.PageSize == nil {
+		return DefaultBuildPageSize
+	}
+	return *b.PageSize
+}
+
+// ValidateBaseURL validates an origin-only http:// or https:// base URL (no subpath, query,
+// fragment, or userinfo) and normalizes it with a lowercase scheme and trailing slash.
+func ValidateBaseURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("base_url is required")
+	}
+	if strings.ContainsRune(trimmed, 0) || strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("invalid base_url %q: contains whitespace or NUL", raw)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid base_url %q: %w", raw, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("invalid base_url %q: scheme must be http or https", raw)
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("invalid base_url %q: userinfo is not allowed", raw)
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return "", fmt.Errorf("invalid base_url %q: host is required", raw)
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", fmt.Errorf("invalid base_url %q: must be origin-only (non-root path %q is not supported)", raw, u.Path)
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
+		return "", fmt.Errorf("invalid base_url %q: query strings and fragments are not allowed", raw)
+	}
+	return scheme + "://" + u.Host + "/", nil
 }
 
 type CollectionConfig struct {
@@ -726,8 +821,254 @@ func (c *Config) finalizeAndValidate() error {
 		c.Serve.HomeCollections = dedup
 	}
 
+	if c.Build != nil {
+		if err := c.validateBuild(); err != nil {
+			return err
+		}
+	}
+
 	c.buildOwnershipOrder()
 	return nil
+}
+
+func (c *Config) validateBuild() error {
+	b := c.Build
+	if len(b.Collections) == 0 {
+		return fmt.Errorf("build.collections is required and must list at least one collection")
+	}
+
+	pubCols := make(map[string]bool, len(b.Collections))
+	cleanedCols := make([]string, 0, len(b.Collections))
+	for _, rawName := range b.Collections {
+		name := strings.TrimSpace(rawName)
+		if name == "" {
+			return fmt.Errorf("build.collections cannot contain an empty collection name")
+		}
+		if pubCols[name] {
+			return fmt.Errorf("build.collections contains duplicate collection %q", name)
+		}
+		col, ok := c.Collections[name]
+		if !ok {
+			return fmt.Errorf("build.collections references unknown collection %q", name)
+		}
+		if col.Layout == LayoutSingleFile {
+			return fmt.Errorf("build.collections cannot include single_file collection %q (use build.pages instead)", name)
+		}
+		pubCols[name] = true
+		cleanedCols = append(cleanedCols, name)
+	}
+	b.Collections = cleanedCols
+
+	normBase, err := ValidateBaseURL(b.BaseURL)
+	if err != nil {
+		return fmt.Errorf("build.%w", err)
+	}
+	b.BaseURL = normBase
+
+	if strings.TrimSpace(b.OutDir) == "" {
+		b.OutDir = DefaultBuildOutDir
+	} else {
+		normOut, err := validateVaultRelPath("build.out_dir", b.OutDir, false)
+		if err != nil {
+			return err
+		}
+		b.OutDir = normOut
+	}
+
+	if b.PageSize == nil {
+		def := DefaultBuildPageSize
+		b.PageSize = &def
+	} else if *b.PageSize < 0 {
+		return fmt.Errorf("build.page_size must be >= 0 (got %d)", *b.PageSize)
+	}
+
+	if b.Stylesheets != nil {
+		cleaned := make([]string, 0, len(*b.Stylesheets))
+		for _, s := range *b.Stylesheets {
+			norm, err := validateVaultRelPath("build.stylesheets", s, false)
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(path.Ext(norm), ".css") {
+				return fmt.Errorf("build.stylesheets path %q must have .css extension", s)
+			}
+			cleaned = append(cleaned, norm)
+		}
+		b.Stylesheets = &cleaned
+	}
+
+	if strings.TrimSpace(b.StaticDir) != "" {
+		normStatic, err := validateVaultRelPath("build.static_dir", b.StaticDir, false)
+		if err != nil {
+			return err
+		}
+		b.StaticDir = normStatic
+	}
+
+	b.Language = strings.TrimSpace(b.Language)
+	if b.Language == "" {
+		b.Language = DefaultBuildLanguage
+	}
+	b.Title = strings.TrimSpace(b.Title)
+	b.Description = strings.TrimSpace(b.Description)
+	b.Author = strings.TrimSpace(b.Author)
+	b.Footer = strings.TrimSpace(b.Footer)
+
+	if err := validateOptionalAssetRef("build.image", &b.Image); err != nil {
+		return err
+	}
+	if err := validateOptionalAssetRef("build.favicon", &b.Favicon); err != nil {
+		return err
+	}
+
+	seenPageOut := make(map[string]bool, len(b.Pages))
+	seenPageDoc := make(map[string]bool, len(b.Pages))
+	for i := range b.Pages {
+		p := &b.Pages[i]
+		p.Collection = strings.TrimSpace(p.Collection)
+		p.Slug = strings.Trim(strings.TrimSpace(p.Slug), "/")
+		p.Nav = strings.TrimSpace(p.Nav)
+
+		if p.Collection == "" {
+			return fmt.Errorf("build.pages[%d].collection is required", i)
+		}
+		col, ok := c.Collections[p.Collection]
+		if !ok {
+			return fmt.Errorf("build.pages[%d] references unknown collection %q", i, p.Collection)
+		}
+		if pubCols[p.Collection] {
+			return fmt.Errorf("build.pages[%d] collection %q is already listed in build.collections", i, p.Collection)
+		}
+		if col.Layout != LayoutSingleFile && p.Slug == "" {
+			return fmt.Errorf("build.pages[%d].slug is required for non-single_file collection %q", i, p.Collection)
+		}
+		if p.Slug != "" {
+			if strings.ContainsRune(p.Slug, 0) || strings.Contains(p.Slug, `\`) {
+				return fmt.Errorf("build.pages[%d].slug %q is invalid", i, p.Slug)
+			}
+			for _, seg := range strings.Split(p.Slug, "/") {
+				if seg == "" || seg == "." || seg == ".." {
+					return fmt.Errorf("build.pages[%d].slug %q contains invalid path segment", i, p.Slug)
+				}
+			}
+		}
+
+		docKey := p.Collection + "\x00" + p.Slug
+		if col.Layout == LayoutSingleFile {
+			docKey = p.Collection + "\x00"
+		}
+		if seenPageDoc[docKey] {
+			return fmt.Errorf("build.pages[%d] duplicates standalone page target (%s/%s)", i, p.Collection, p.Slug)
+		}
+		seenPageDoc[docKey] = true
+
+		normURL, outFile, err := normalizeBuildPageURL(i, p.URL)
+		if err != nil {
+			return err
+		}
+		if seenPageOut[outFile] {
+			return fmt.Errorf("build.pages[%d].url %q collides with another standalone page URL", i, p.URL)
+		}
+		seenPageOut[outFile] = true
+		p.URL = normURL
+	}
+
+	for i := range b.Links {
+		l := &b.Links[i]
+		l.Label = strings.TrimSpace(l.Label)
+		l.URL = strings.TrimSpace(l.URL)
+		if l.Label == "" {
+			return fmt.Errorf("build.links[%d].label is required", i)
+		}
+		if l.URL == "" || strings.ContainsRune(l.URL, 0) {
+			return fmt.Errorf("build.links[%d].url is required", i)
+		}
+		u, err := url.Parse(l.URL)
+		if err != nil {
+			return fmt.Errorf("build.links[%d].url %q is invalid: %w", i, l.URL, err)
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https":
+			if u.Host == "" || u.Hostname() == "" {
+				return fmt.Errorf("build.links[%d].url %q must include a host", i, l.URL)
+			}
+		case "mailto":
+			if strings.TrimSpace(u.Opaque) == "" {
+				return fmt.Errorf("build.links[%d].url %q must include a mailto address", i, l.URL)
+			}
+		default:
+			return fmt.Errorf("build.links[%d].url %q must use http, https, or mailto scheme", i, l.URL)
+		}
+	}
+
+	return nil
+}
+
+func validateOptionalAssetRef(field string, val *string) error {
+	trimmed := strings.TrimSpace(*val)
+	*val = trimmed
+	if trimmed == "" {
+		return nil
+	}
+	if strings.ContainsRune(trimmed, 0) || strings.ContainsAny(trimmed, "\r\n") {
+		return fmt.Errorf("%s %q contains invalid control characters", field, trimmed)
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "vbscript:") {
+		return fmt.Errorf("%s %q uses a disallowed URL scheme", field, trimmed)
+	}
+	return nil
+}
+
+func normalizeBuildPageURL(idx int, raw string) (normURL, outFile string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", fmt.Errorf("build.pages[%d].url is required", idx)
+	}
+	if strings.ContainsRune(trimmed, 0) || strings.ContainsAny(trimmed, "?#\\\t\r\n ") {
+		return "", "", fmt.Errorf("build.pages[%d].url %q contains disallowed characters", idx, raw)
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return "", "", fmt.Errorf("build.pages[%d].url %q must start with /", idx, raw)
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == ".." || seg == "." {
+			return "", "", fmt.Errorf("build.pages[%d].url %q must not contain %q segments", idx, raw, seg)
+		}
+	}
+
+	cleaned := path.Clean(trimmed)
+	if cleaned == "/" {
+		return "", "", fmt.Errorf("build.pages[%d].url %q collides with reserved route /", idx, raw)
+	}
+	lowerRaw := strings.ToLower(cleaned)
+	for _, r := range []string{"/index.html", "/index.xml", "/sitemap.xml", "/404.html"} {
+		if lowerRaw == r {
+			return "", "", fmt.Errorf("build.pages[%d].url %q collides with reserved route %s", idx, raw, r)
+		}
+	}
+	if !strings.HasSuffix(lowerRaw, ".html") {
+		cleaned += "/"
+	}
+
+	lower := strings.ToLower(cleaned)
+	for _, r := range []string{"/", "/index.html", "/index.xml/", "/sitemap.xml/", "/404.html"} {
+		if lower == r {
+			return "", "", fmt.Errorf("build.pages[%d].url %q collides with reserved route %s", idx, raw, r)
+		}
+	}
+	for _, pref := range []string{"/tags/", "/page/", "/styles/", "/assets/"} {
+		if strings.HasPrefix(lower, pref) {
+			return "", "", fmt.Errorf("build.pages[%d].url %q collides with reserved route prefix %s", idx, raw, pref)
+		}
+	}
+
+	if strings.HasSuffix(cleaned, "/") {
+		outFile = strings.TrimPrefix(cleaned, "/") + "index.html"
+	} else {
+		outFile = strings.TrimPrefix(cleaned, "/")
+	}
+	return cleaned, outFile, nil
 }
 
 func validateRules(ctx string, r RulesConfig) error {

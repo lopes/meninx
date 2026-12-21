@@ -472,12 +472,19 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 	}
 
 	// Post with existing local frontmatter image renders hero image in reader and 16:9 thumb + description in explorer.
+	// Also verify conditional KaTeX & Mermaid loading: alpha-note includes both, demo-post omits both.
+	if !strings.Contains(docHTML, "/static/vendor/katex/katex.min.js") || !strings.Contains(docHTML, "/static/vendor/mermaid/mermaid.min.js") {
+		t.Fatalf("expected alpha-note (with math + mermaid) to load KaTeX and Mermaid")
+	}
 	postDocRec := httptest.NewRecorder()
 	h.ServeHTTP(postDocRec, newLocalRequest(http.MethodGet, "/doc/posts/demo-post"))
 	if postDocRec.Code != http.StatusOK {
 		t.Fatalf("GET /doc/posts/demo-post returned %d", postDocRec.Code)
 	}
 	postDocHTML := postDocRec.Body.String()
+	if strings.Contains(postDocHTML, "/static/vendor/katex/") || strings.Contains(postDocHTML, "/static/vendor/mermaid/") {
+		t.Fatalf("expected demo-post (without math or mermaid) to omit KaTeX and Mermaid scripts")
+	}
 	if !strings.Contains(postDocHTML, `<figure class="meninx-reader-hero">`) ||
 		!strings.Contains(postDocHTML, `src="/assets/doc/posts/demo-post/chart.webp"`) {
 		t.Fatalf("expected frontmatter hero image on /doc/posts/demo-post; got:\n%s", postDocHTML)

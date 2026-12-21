@@ -258,6 +258,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 
 	snap := s.current()
 	var homeDocs []homeDocView
+	var hasMath, hasMermaid bool
 	for _, colName := range s.cfg.Serve.HomeCollections {
 		col := s.cfg.Collections[colName]
 		if col == nil {
@@ -267,6 +268,12 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 			rendered, err := s.renderDocMarkdown(snap, col, doc)
 			if err != nil {
 				continue
+			}
+			if rendered.HasMath {
+				hasMath = true
+			}
+			if rendered.HasMermaid {
+				hasMermaid = true
 			}
 			homeDocs = append(homeDocs, homeDocView{
 				Collection:   doc.Collection,
@@ -282,10 +289,8 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 
 	layout := s.buildLayoutData(snap, "Overview", "home")
 	layout.IncludeCharts = true
-	if len(homeDocs) > 0 {
-		layout.IncludeKaTeX = true
-		layout.IncludeMermaid = true
-	}
+	layout.IncludeKaTeX = hasMath
+	layout.IncludeMermaid = hasMermaid
 	s.renderHTML(w, s.homeTmpl, homePageData{
 		layoutData: layout,
 		HomeDocs:   homeDocs,
@@ -791,8 +796,8 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	layout := s.buildLayoutData(snap, doc.Title, doc.Collection)
-	layout.IncludeKaTeX = true
-	layout.IncludeMermaid = true
+	layout.IncludeKaTeX = rendered.HasMath
+	layout.IncludeMermaid = rendered.HasMermaid
 
 	var tocSections []tocSection
 	var collapseTOC bool

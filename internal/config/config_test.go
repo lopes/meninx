@@ -760,3 +760,293 @@ collections:
 		t.Fatalf("expected unknown home_collections error, got %v", err)
 	}
 }
+
+func TestBuildConfigParsingAndValidation(t *testing.T) {
+	t.Run("valid complete build config with defaults and normalizations", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**", "pages/**", "about.md"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    url_prefix: "/log/"
+  pages:
+    path: "pages"
+    layout: "flat"
+  about_single:
+    path: "about.md"
+    layout: "single_file"
+build:
+  collections: ["posts"]
+  base_url: "HTTPS://example.com"
+  title: "example.log"
+  description: "Synthetic notes."
+  author: "Example Author"
+  image: "/images/og.webp"
+  favicon: "/images/favicon.ico"
+  footer: "© 2026 Example Author"
+  static_dir: ".config/meninx/site/static"
+  stylesheets:
+    - ".config/meninx/site/styles/site.css"
+  pages:
+    - collection: "pages"
+      slug: "now"
+      url: "/now"
+      nav: "Now"
+    - collection: "about_single"
+      url: "/about.html"
+      nav: "About"
+  links:
+    - label: "GitHub"
+      url: "https://github.com/example"
+    - label: "Email"
+      url: "mailto:author@example.com"
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("Parse failed: %v", err)
+		}
+		if cfg.Build == nil {
+			t.Fatalf("expected non-nil Build")
+		}
+		if cfg.Build.BaseURL != "https://example.com/" {
+			t.Fatalf("BaseURL = %q, want https://example.com/", cfg.Build.BaseURL)
+		}
+		if cfg.Build.OutDir != DefaultBuildOutDir {
+			t.Fatalf("OutDir = %q, want %q", cfg.Build.OutDir, DefaultBuildOutDir)
+		}
+		if cfg.Build.Language != DefaultBuildLanguage {
+			t.Fatalf("Language = %q, want %q", cfg.Build.Language, DefaultBuildLanguage)
+		}
+		if cfg.Build.EffectivePageSize() != DefaultBuildPageSize {
+			t.Fatalf("PageSize = %d, want %d", cfg.Build.EffectivePageSize(), DefaultBuildPageSize)
+		}
+		if cfg.Build.UsesDefaultTheme() {
+			t.Fatalf("expected custom theme mode when build.stylesheets set")
+		}
+		if !slices.Equal(cfg.Build.StylesheetPaths(), []string{".config/meninx/site/styles/site.css"}) {
+			t.Fatalf("unexpected stylesheets: %#v", cfg.Build.StylesheetPaths())
+		}
+		if len(cfg.Build.Pages) != 2 || cfg.Build.Pages[0].URL != "/now/" || cfg.Build.Pages[1].URL != "/about.html" {
+			t.Fatalf("unexpected pages: %+v", cfg.Build.Pages)
+		}
+	})
+
+	t.Run("build.stylesheets tri-state and page_size zero", func(t *testing.T) {
+		omitted, err := Parse([]byte(`
+version: 1
+scope: { mode: block, patterns: [] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  page_size: 0
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("Parse omitted failed: %v", err)
+		}
+		if !omitted.Build.UsesDefaultTheme() || omitted.Build.StylesheetPaths() != nil {
+			t.Fatalf("omitted build.stylesheets should use default theme")
+		}
+		if omitted.Build.EffectivePageSize() != 0 {
+			t.Fatalf("page_size=0 should disable pagination, got %d", omitted.Build.EffectivePageSize())
+		}
+
+		bare, err := Parse([]byte(`
+version: 1
+scope: { mode: block, patterns: [] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  stylesheets: []
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("Parse bare failed: %v", err)
+		}
+		if bare.Build.UsesDefaultTheme() || bare.Build.StylesheetPaths() == nil || len(bare.Build.StylesheetPaths()) != 0 {
+			t.Fatalf("empty build.stylesheets should select bare mode")
+		}
+	})
+
+	t.Run("rejects invalid build configurations", func(t *testing.T) {
+		baseCols := `
+version: 1
+scope: { mode: block, patterns: [] }
+collections:
+  posts: { path: "posts", layout: "bundle" }
+  pages: { path: "pages", layout: "flat" }
+  single: { path: "about.md", layout: "single_file" }
+`
+		badCases := []struct {
+			name    string
+			build   string
+			wantErr string
+		}{
+			{
+				name:    "empty collections",
+				build:   `build: { collections: [], base_url: "https://example.com/" }`,
+				wantErr: "build.collections",
+			},
+			{
+				name:    "unknown collection",
+				build:   `build: { collections: ["missing"], base_url: "https://example.com/" }`,
+				wantErr: "unknown collection",
+			},
+			{
+				name:    "duplicate collection",
+				build:   `build: { collections: ["posts", "posts"], base_url: "https://example.com/" }`,
+				wantErr: "duplicate",
+			},
+			{
+				name:    "single_file in build.collections",
+				build:   `build: { collections: ["single"], base_url: "https://example.com/" }`,
+				wantErr: "single_file",
+			},
+			{
+				name:    "missing base_url",
+				build:   `build: { collections: ["posts"] }`,
+				wantErr: "base_url",
+			},
+			{
+				name:    "base_url with subpath",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/blog/" }`,
+				wantErr: "origin-only",
+			},
+			{
+				name:    "base_url with query",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/?x=1" }`,
+				wantErr: "query",
+			},
+			{
+				name:    "base_url with fragment",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/#top" }`,
+				wantErr: "fragment",
+			},
+			{
+				name:    "base_url with non-http scheme",
+				build:   `build: { collections: ["posts"], base_url: "ftp://example.com/" }`,
+				wantErr: "scheme",
+			},
+			{
+				name:    "base_url with userinfo",
+				build:   `build: { collections: ["posts"], base_url: "https://user:pass@example.com/" }`,
+				wantErr: "userinfo",
+			},
+			{
+				name:    "out_dir dot rejected",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", out_dir: "." }`,
+				wantErr: "out_dir",
+			},
+			{
+				name:    "out_dir traversal rejected",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", out_dir: "../outside" }`,
+				wantErr: "out_dir",
+			},
+			{
+				name:    "out_dir .git rejected",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", out_dir: ".git/site" }`,
+				wantErr: ".git",
+			},
+			{
+				name:    "negative page_size",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", page_size: -1 }`,
+				wantErr: "page_size",
+			},
+			{
+				name:    "non-css stylesheet",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", stylesheets: ["styles/site.js"] }`,
+				wantErr: ".css",
+			},
+			{
+				name:    "static_dir traversal",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", static_dir: "../static" }`,
+				wantErr: "static_dir",
+			},
+			{
+				name:    "page referencing build.collections member",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"posts\", slug: \"a\", url: \"/a/\" }\n",
+				wantErr: "already listed",
+			},
+			{
+				name:    "page missing slug for non-single_file",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"pages\", url: \"/about/\" }\n",
+				wantErr: "slug is required",
+			},
+			{
+				name:    "page URL without leading slash",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"single\", url: \"about/\" }\n",
+				wantErr: "must start with /",
+			},
+			{
+				name:    "page URL with parent traversal",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"single\", url: \"/a/../about/\" }\n",
+				wantErr: "..",
+			},
+			{
+				name:    "page URL reserved root",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"single\", url: \"/\" }\n",
+				wantErr: "reserved",
+			},
+			{
+				name:    "page URL reserved tags prefix",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"single\", url: \"/tags/custom/\" }\n",
+				wantErr: "reserved",
+			},
+			{
+				name:    "page URL reserved index.xml",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"single\", url: \"/index.xml\" }\n",
+				wantErr: "reserved",
+			},
+			{
+				name:    "page URL reserved sitemap.xml",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"single\", url: \"/sitemap.xml\" }\n",
+				wantErr: "reserved",
+			},
+			{
+				name:    "page URL reserved 404.html",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"single\", url: \"/404.html\" }\n",
+				wantErr: "reserved",
+			},
+			{
+				name:    "duplicate page URLs via /about/ and /about/index.html",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  pages:\n    - { collection: \"pages\", slug: \"a\", url: \"/about/\" }\n    - { collection: \"pages\", slug: \"b\", url: \"/about/index.html\" }\n",
+				wantErr: "collides",
+			},
+			{
+				name:    "link with javascript scheme",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  links:\n    - { label: \"Bad\", url: \"javascript:alert(1)\" }\n",
+				wantErr: "scheme",
+			},
+			{
+				name:    "link with data scheme",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  links:\n    - { label: \"Bad\", url: \"data:text/html,hi\" }\n",
+				wantErr: "scheme",
+			},
+			{
+				name:    "link missing label",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  links:\n    - { label: \"\", url: \"https://example.com\" }\n",
+				wantErr: "label",
+			},
+			{
+				name:    "unknown key inside build block rejected by KnownFields",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  bogus_key: true\n",
+				wantErr: "bogus_key",
+			},
+		}
+
+		for _, tc := range badCases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := Parse([]byte(baseCols+tc.build+"\n"), t.TempDir())
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+				}
+				if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.wantErr)) {
+					t.Fatalf("error %q did not contain %q", err.Error(), tc.wantErr)
+				}
+			})
+		}
+	})
+}
