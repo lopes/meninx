@@ -1087,3 +1087,139 @@ Late synthetic entry.
 		t.Fatalf("non-entries collection /c/notes should not render journal date-filter inputs")
 	}
 }
+
+func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
+	t.Run("serves confined sibling font files alongside configured stylesheet including dot-prefixed theme dirs", func(t *testing.T) {
+		cfg, root := makeSyntheticServerVault(t, `  stylesheets: [".config/theme/custom.css"]`)
+		themeDir := filepath.Join(root, ".config", "theme")
+		fontsDir := filepath.Join(themeDir, "fonts")
+		if err := os.MkdirAll(fontsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(themeDir, "custom.css"), []byte("@font-face { src: url('fonts/sample.woff2'); }\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sampleFont := []byte("wOF2_SYNTHETIC_FONT_000000")
+		if err := os.WriteFile(filepath.Join(fontsDir, "sample.woff2"), sampleFont, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fontsDir, "payload.js"), []byte("alert(1)"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(themeDir, ".hidden"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(themeDir, ".hidden", "secret.woff2"), []byte("wOF2_HIDDEN"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// File outside stylesheet directory inside vault + symlink escape attempt.
+		outsideFont := filepath.Join(t.TempDir(), "escape.woff2")
+		if err := os.WriteFile(outsideFont, []byte("wOF2_OUTSIDE"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideFont, filepath.Join(fontsDir, "escape.woff2")); err != nil {
+			t.Fatal(err)
+		}
+		siblingOutside := filepath.Join(root, "notes", "sibling.woff2")
+		if err := os.WriteFile(siblingOutside, []byte("wOF2_VAULT_OTHER"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(siblingOutside, filepath.Join(fontsDir, "sibling-escape.woff2")); err != nil {
+			t.Fatal(err)
+		}
+
+		srv, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := srv.Handler()
+
+		// 1. Existing /assets/css/0.css route still works.
+		cssRec := httptest.NewRecorder()
+		h.ServeHTTP(cssRec, newLocalRequest(http.MethodGet, "/assets/css/0.css"))
+		if cssRec.Code != http.StatusOK || !strings.Contains(cssRec.Body.String(), "fonts/sample.woff2") {
+			t.Fatalf("GET /assets/css/0.css failed: code=%d body=%q", cssRec.Code, cssRec.Body.String())
+		}
+
+		// 2. Valid relative .woff2 font alongside stylesheet serves with font/woff2 MIME.
+		fontRec := httptest.NewRecorder()
+		h.ServeHTTP(fontRec, newLocalRequest(http.MethodGet, "/assets/css/fonts/sample.woff2"))
+		if fontRec.Code != http.StatusOK {
+			t.Fatalf("GET /assets/css/fonts/sample.woff2 = %d, want 200", fontRec.Code)
+		}
+		if ct := fontRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "font/woff2") {
+			t.Fatalf("expected font/woff2 Content-Type, got %q", ct)
+		}
+		if fontRec.Body.String() != string(sampleFont) {
+			t.Fatalf("font body mismatch: got %q", fontRec.Body.String())
+		}
+
+		// 3. Adversarial escapes, non-font files, and hidden segments must be rejected.
+		for _, badPath := range []string{
+			"/assets/css/fonts/payload.js",
+			"/assets/css/custom.css",
+			"/assets/css/fonts/escape.woff2",
+			"/assets/css/fonts/sibling-escape.woff2",
+			"/assets/css/.hidden/secret.woff2",
+			"/assets/css/..%2Fnotes%2Fsibling.woff2",
+			"/assets/css/fonts/missing.woff2",
+		} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, newLocalRequest(http.MethodGet, badPath))
+			if rec.Code == http.StatusOK {
+				t.Fatalf("expected %s to be rejected, got 200", badPath)
+			}
+		}
+	})
+
+	t.Run("font asset route returns 404 when using default theme or bare mode", func(t *testing.T) {
+		for _, yamlVal := range []string{"", "  stylesheets: []"} {
+			cfg, _ := makeSyntheticServerVault(t, yamlVal)
+			srv, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, newLocalRequest(http.MethodGet, "/assets/css/fonts/sample.woff2"))
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("expected 404 for stylesheets=%q, got %d", yamlVal, rec.Code)
+			}
+		}
+	})
+
+	t.Run("shell.css exposes generic --mx-font-ui, --mx-font-mono, and --mx-measure hooks", func(t *testing.T) {
+		cfg, _ := makeSyntheticServerVault(t, "")
+		srv, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, newLocalRequest(http.MethodGet, "/static/shell.css"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /static/shell.css = %d", rec.Code)
+		}
+		css := rec.Body.String()
+		for _, token := range []string{"--mx-font-ui", "--mx-font-mono", "--mx-measure"} {
+			if !strings.Contains(css, token) {
+				t.Fatalf("shell.css missing generic CSS hook %q", token)
+			}
+		}
+
+		homeRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(homeRec, newLocalRequest(http.MethodGet, "/"))
+		homeHTML := homeRec.Body.String()
+		if !strings.Contains(homeHTML, `class="meninx-brand-icon"`) || !strings.Contains(homeHTML, `stroke="currentColor"`) {
+			t.Fatalf("expected inline currentColor brand logo SVG inside .meninx-brand")
+		}
+
+		appRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(appRec, newLocalRequest(http.MethodGet, "/static/app.js"))
+		appJS := appRec.Body.String()
+		for _, tok := range []string{"--mermaid-primary-color", "--mermaid-line-color", "themeVariables"} {
+			if !strings.Contains(appJS, tok) {
+				t.Fatalf("app.js missing generic Mermaid CSS hook %q", tok)
+			}
+		}
+	})
+}

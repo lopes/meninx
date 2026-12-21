@@ -373,6 +373,59 @@
   }
 
   // 7. Client-side Mermaid rendering from vendored offline bundle.
+  function readMermaidConfig(isDark) {
+    var rootStyle = window.getComputedStyle(htmlEl);
+    var cssVar = function (name) {
+      return rootStyle.getPropertyValue(name).trim();
+    };
+    var font = cssVar('--mermaid-font-family');
+    var explicitTheme = cssVar('--mermaid-theme');
+    var bg = cssVar('--mermaid-bg');
+    var primary = cssVar('--mermaid-primary-color');
+    var primaryText = cssVar('--mermaid-primary-text');
+    var primaryBorder = cssVar('--mermaid-primary-border');
+    var secondary = cssVar('--mermaid-secondary-color');
+    var tertiary = cssVar('--mermaid-tertiary-color');
+    var line = cssVar('--mermaid-line-color');
+    var text = cssVar('--mermaid-text-color');
+    var clusterBg = cssVar('--mermaid-cluster-bg');
+    var clusterBorder = cssVar('--mermaid-cluster-border');
+    var noteBg = cssVar('--mermaid-note-bg');
+    var noteText = cssVar('--mermaid-note-text');
+    var noteBorder = cssVar('--mermaid-note-border');
+
+    var hasPalette = Boolean(bg || primary || primaryBorder || line);
+    var theme = explicitTheme || (hasPalette ? 'base' : (isDark ? 'dark' : (font ? 'neutral' : 'default')));
+    var vars = {};
+    if (font) vars.fontFamily = font;
+    if (hasPalette) {
+      vars.darkMode = isDark;
+      if (bg) { vars.background = bg; vars.edgeLabelBackground = bg; }
+      if (primary) { vars.primaryColor = primary; vars.mainBkg = primary; vars.actorBkg = primary; }
+      if (primaryText) { vars.primaryTextColor = primaryText; vars.actorTextColor = primaryText; }
+      if (primaryBorder) { vars.primaryBorderColor = primaryBorder; vars.nodeBorder = primaryBorder; vars.actorBorder = primaryBorder; }
+      if (secondary) vars.secondaryColor = secondary;
+      if (tertiary) vars.tertiaryColor = tertiary;
+      if (line) { vars.lineColor = line; vars.signalColor = line; }
+      if (text) { vars.textColor = text; vars.signalTextColor = text; }
+      if (clusterBg) vars.clusterBkg = clusterBg;
+      if (clusterBorder) vars.clusterBorder = clusterBorder;
+      if (noteBg) vars.noteBkgColor = noteBg;
+      if (noteText) vars.noteTextColor = noteText;
+      if (noteBorder) vars.noteBorderColor = noteBorder;
+    }
+
+    var cfg = {
+      startOnLoad: false,
+      theme: theme,
+      securityLevel: 'strict'
+    };
+    if (Object.keys(vars).length) {
+      cfg.themeVariables = vars;
+    }
+    return cfg;
+  }
+
   function renderMermaidDiagrams() {
     var blocks = document.querySelectorAll('pre.mermaid');
     if (!blocks.length || !window.mermaid) return;
@@ -385,18 +438,8 @@
       }
     });
     var isDark = htmlEl.getAttribute('data-theme') === 'dark';
-    var rootStyle = window.getComputedStyle(htmlEl);
-    var mermaidFont = rootStyle.getPropertyValue('--mermaid-font-family').trim();
-    var cfg = {
-      startOnLoad: false,
-      theme: isDark ? 'dark' : (mermaidFont ? 'neutral' : 'default'),
-      securityLevel: 'strict'
-    };
-    if (mermaidFont) {
-      cfg.themeVariables = { fontFamily: mermaidFont };
-    }
     try {
-      window.mermaid.initialize(cfg);
+      window.mermaid.initialize(readMermaidConfig(isDark));
       window.mermaid.run({ nodes: blocks });
     } catch (_) {}
   }
