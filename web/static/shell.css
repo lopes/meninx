@@ -342,7 +342,8 @@ a.meninx-stat-item:hover,
   cursor: pointer;
 }
 
-.meninx-chip select {
+.meninx-chip select,
+.meninx-date-input {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
@@ -930,6 +931,21 @@ html[data-theme="dark"] .meninx-dialog::backdrop {
 .meninx-search-item.is-selected {
   border-color: currentColor;
   background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.meninx-search-snippet {
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+
+.meninx-search-mark {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+  font-weight: 600;
+  padding: 0 0.12rem;
+  border-radius: 2px;
 }
 
 .meninx-bar-row {

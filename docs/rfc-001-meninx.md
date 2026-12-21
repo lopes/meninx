@@ -1,9 +1,9 @@
 # RFC-001: Meninx — Standalone Go Note-Management Binary
 
-- **Status:** Final Draft (Ready for Phase 0 — Aligned with RFC-002)
+- **Status:** Implemented (`v0.1.0`)
 - **Project Name:** `meninx` *(singular of meninges — the protective structural layer surrounding the cortex)*
 - **Author:** Joe Lopes
-- **Date:** 2026-12-17 *(revised from 2026-11-30)*
+- **Date:** 2026-12-21 *(revised from 2026-12-17)*
 - **Target Language:** Go (`CGO_ENABLED=0`, static single binary)
 - **Target Platforms:** Linux (including remote workstations over SSH) and macOS
 
@@ -324,11 +324,11 @@ The rule engine provides a **closed, typed catalog** of built-in validators. No 
 | **`overrides`** | Ordered list of `{ match: "<glob-relative-to-collection>", template?: "<path>", rules?: {...} }`. Matching overrides extend/tighten the collection's base rules and select file-specific templates for `new`. |
 | **`slug`** | Regex validation and `max_length` on filename stem (or bundle directory name). Capture groups are exposed to `frontmatter.match_slug_groups`. |
 | **`ignore` & `frontmatter.ignore_field`** | Declarative rule suppression validated against the closed rule catalog (`assets`, `entries`, `forbidden_extensions`, `frontmatter`, `headings`, `layout`, `links`, `orphans`, `required_files`, `slug`, `strict_overrides`, `tags`, `word_count`, or `"*"`). Configured per collection (`rules.ignore`), per folder/file glob (`overrides[].rules.ignore`), or optionally per document via `frontmatter.ignore_field` (unknown frontmatter rule names fail `check`). |
-| **`frontmatter`** | Parses YAML (`---`) via `yaml.v3`. Coerces YAML scalars cleanly for checks (`int` → decimal string, `time.Time` → `YYYY-MM-DD`, `bool` → `"true"`/`"false"`, trimmed non-empty required). Supports `required`, `max_length`, `equals` (exact scalar equality, e.g., `image == "og.webp"`), `match_slug` (`field == slug`), `match_slug_groups` (`field == regex group N`), `draft_field` (accepts YAML `bool` `true` or case-insensitive `"true"`/`"yes"`/`"1"`), and opt-in `ignore_field`. |
+| **`frontmatter`** | Parses YAML (`---`) via `yaml.v3`. Coerces YAML scalars cleanly for checks (`int` → decimal string, `time.Time` → `YYYY-MM-DD`, `bool` → `"true"`/`"false"`, trimmed non-empty required). Supports `required`, `max_length`, `equals` (exact scalar equality, e.g., `image == "og.webp"`), `match_slug` (`field == slug`; fails cleanly when absent), `match_slug_groups` (`field == regex group N`; fails cleanly even when frontmatter is absent), `draft_field` (accepts YAML `bool` `true` or case-insensitive `"true"`/`"yes"`/`"1"`), and opt-in `ignore_field`. |
 | **`tags`** | Parses inline (`[a, b]`) and block (`- a`) YAML tag lists (plus optional body `#hashtags` when `tags.inline_hashtags: true`). Validates against `pattern` or `allowed_values`, exempts `workflow_tags` from `min`/`max` counts and `stats --tags` breakdowns, and recognizes `status:draft` (or configured `workflow_tags`) for `--draft` filtering. |
 | **`word_count`** | Computes prose words via whitespace tokenization (`strings.Fields`) after stripping frontmatter and any section listed in `exclude_sections` (stripping from the matched heading line until the next heading of equal/higher level or EOF). Violations of `min`/`max` fail `check` (exit `1`); exceeding `target_max` emits an advisory warning (exit `0`, included in `--json` `warnings` and UI metadata). |
 | **`headings`** | Extracted via Goldmark AST (never matching `#` comments inside fenced code blocks). Supports exact `required`, regex `required_patterns`, exact `forbidden`, and regex `forbidden_patterns` (Go RE2 syntax including `(?i)`). |
-| **`entries`** | Splits periodic files on H2 headings matching `heading_pattern`. Optionally validates real calendar dates (`time.Parse("2006-01-02", ...)`), enforces entry `YYYY-MM == file period`, enforces non-decreasing (`asc`) or non-increasing (`desc`) date order, rejects non-entry H2 headings when `subheadings_min_level: 3`, and parses an optional freeform comma-separated `inline_tags_prefix` line immediately following the H2 (ignoring blank lines is not required—must be the first non-empty line under H2). |
+| **`entries`** | Splits periodic files on H2 headings matching `heading_pattern`. When `subheadings_min_level` is omitted, any non-entry H2 cleanly closes the currently open dated entry (supporting mixed topic + dated H2 logs); setting `subheadings_min_level: 3` rejects non-entry H2 headings. Optionally validates real calendar dates (`time.Parse("2006-01-02", ...)`), enforces entry `YYYY-MM == file period` regardless of `validate_calendar_date`, enforces non-decreasing (`asc`) or non-increasing (`desc`) date order, parses an optional freeform comma-separated `inline_tags_prefix` line immediately following the H2, and honors `tags.inline_hashtags` and `links.ignore_prefixes`. |
 | **`links`** | Parsed strictly from **Goldmark AST** `ast.Link` nodes (never `ast.Image`, never fenced code blocks, never inline code spans, and never mistaking Markdown `[[1](/url)]` footnote links for wikilinks). Ignores external schemes (`http://`, `https://`, `mailto:`) and pure `#anchor` links; strips `<...>` and `#fragment`. By default resolves sibling links, relative `../`, vault-root `/path`, collection `url_prefix` (e.g., `/log/<slug>/`), and `[[wikilinks]]`. Opt-in lint rules enforce `style: "markdown_only"`, `allow_parent_traversal: false`, `allow_self: false` (default `false`), `require_md_target: true`, `allowed_targets`, and `ignore_prefixes`. Graph edges deduplicate multiple links between the same pair of documents and exclude self-links. |
 | **`assets`** | Generic bundle companion-file validator using pure stdlib (`os.Stat` + `filepath.Ext`). Restricts checks to files matching `match_extensions` (leaving `_*.md` untouched), enforces `required` filenames, `allowed_extensions`, `max_bytes`, and `max_name_length`. `draft_skip` lists the exact sub-checks waived when a document is a draft (e.g., `["required", "allowed_extensions"]`, while still enforcing `max_bytes` and `max_name_length`). |
 | **`orphans`** | Zero-inbound and zero-outbound detection across the resolved cross-collection graph. **Defaults to `warn: false`** unless explicitly set `true` on a collection; supports `exempt_tags` globs (e.g., `random:*`). Documents excluded via `rules.ignore: ["orphans"]` or `exempt_tags` are omitted from orphan counts, badges, and `--orphan` filters everywhere while remaining distinguishable via raw `isolated` (`degree == 0`) topology in graph outputs. |
@@ -360,10 +360,10 @@ Every read/query verb supports `--json` for deterministic consumption by shell p
 - **`check --staged` semantics:**
   1. Reads staged paths via `git diff --cached --name-only --diff-filter=ACMR`.
   2. If **0 vault files are staged**, exits `0` cleanly (no spurious full-vault check on unrelated commits).
-  3. Always indexes the **full working-tree vault graph** so cross-file link targets and backlinks resolve accurately, then filters reported violations strictly to staged documents (and maps any staged bundle asset such as `posts/<slug>/og.webp` to its owning bundle `posts/<slug>/index.md`).
+  3. Always indexes the **full working-tree vault graph** so cross-file link targets and backlinks resolve accurately, filters reported violations strictly to staged documents (mapping any staged bundle asset such as `posts/<slug>/og.webp` to its owning bundle `posts/<slug>/index.md`), and deduplicates staged bundle assets when counting `checked_files`.
 - **`new <collection> [target]` contract:**
-  1. Strips optional trailing `.md` from `[target]`; if `[target]` is omitted, expands `default_slug` (e.g., `date:2006-01` → current `YYYY-MM`).
-  2. Validates `[target]` against the collection's `rules.slug` before touching disk.
+  1. Strips optional trailing `.md` from `[target]`; if `[target]` is omitted, expands `default_slug` (e.g., `date:2006-01` → current `YYYY-MM`). Exits `2` on unknown collection names (consistent with `-c <unknown>` across all query verbs).
+  2. Validates `[target]` against the collection's `rules.slug`, `strict_overrides`, and `layout: tree` `max_depth` before touching disk.
   3. Selects the template from the first matching `overrides[].template` (e.g., `2027-Q1.md` → `checkpoint-quarterly.md`; `2027.md` → `checkpoint-annual.md`), falling back to `collection.template`.
   4. For `layout: bundle`, creates `<path>/<slug>/<index_file>` and fails if `<path>/<slug>/` already exists. Always opens the target file with `O_CREATE|O_EXCL`.
   5. Renders via Go `text/template` with deterministic, **target-derived** variables (so `meninx new checkpoints 2027-Q1` run in Dec 2026 populates `2027`, `1`, `2028`, not `2026`):
@@ -394,7 +394,7 @@ When `--entries` is passed on a collection configured with `entries` (such as `j
 
 ### Non-Mutation Guarantee
 
-- `serve`, `search`, `list`, `stats`, `check`, and `graph` open vault files **read-only**.
+- `serve`, `search`, `list`, `stats`, `check`, `graph`, `inspect`, and `config` open vault files **read-only**.
 - `new` uses exclusive create (`O_CREATE|O_EXCL`) and refuses to overwrite or append to any existing file. For periodic journals, `meninx new journal` creates `journal/YYYY-MM.md` once per month; adding new `## YYYY-MM-DD` entries happens in the external editor (`hx`) or a user-owned shell helper outside `meninx`.
 
 ---
@@ -419,12 +419,12 @@ Running `serve` indexes the vault in RAM, binds strictly to `127.0.0.1`, and ser
 
 1. **Homepage Command Center (`/` via `meninx` brand link):**
    - Settled interactive Knowledge Graph directly beneath the topbar (component-aware Fruchterman-Reingold layout, 2D shelf packing, auto-fit viewport, pan/zoom/fit, multi-select collection filter pills with stable color dots, hub labels, hover neighborhood focus, opt-in `Show isolated (N)`), followed by the Insights grid starting with a **Summary** widget (docs, connected ratio, tracked orphans, edges, avg links, total/median/avg words, clickable queue/diagnostic jumps) alongside Top Connected Hubs, Needs Attention, Tag Domains / Top Tags, Word Count & Outliers, Link Density, Collections Overview, and Activity Timeline.
-   - Optional pinned collections via `serve.home_collections` rendered inline below a divider with full Markdown rendering and omitted from the top menu bar. Legacy `/charts` and `/charts?c=<col>` redirect cleanly to `/` and `/c/<col>`.
+   - Optional pinned collections via `serve.home_collections` rendered inline below a divider with full Markdown, Mermaid, and KaTeX rendering and omitted from the top menu bar. Legacy `/charts` and `/charts?c=<col>` redirect cleanly to `/` and `/c/<col>`.
 2. **All-Vault Explorer (`/all`) & Collection Views (`/c/<collection>`):**
    - Centered `1200px` topbar shows `All` plus every declared collection in YAML order (excluding collections pinned via `serve.home_collections`), with zero competing stat banner beneath it.
-   - Collection views (`/c/<collection>`) display a collapsible 2-column framed **Collection Overview** (compact settled Knowledge Graph + tabbed `Hubs` / `Attention` / `Tags` / `Words` insights, automatically omitted when a collection has zero edges), followed by the document list (or entry timeline) with facet/sort controls on the left and a sticky right sidebar containing the scoped **Summary** widget above the hierarchical tag tree.
+   - Collection views (`/c/<collection>`) display a collapsible 2-column framed **Collection Overview** (compact settled Knowledge Graph + tabbed `Hubs` / `Attention` / `Tags` / `Words` insights, automatically omitted when a collection has zero edges), followed by the document list (or entry timeline) with facet/sort controls (plus `since` / `until` date-filter inputs on collections with `entries` enabled) on the left and a sticky right sidebar containing the scoped **Summary** widget above the collapsible hierarchical tag tree.
 3. **Global & Collection-Scoped Instant Search (`/` or `Cmd+K` from any view):**
-   - Queries the in-memory index (`/api/search`) across full body text, title, slug, entry headings, tags (`tag:detection:rules`), collection (`in:journal` or the `"In <collection>"` toggle on collection views), and date bounds (`since:2026-10-01`), with optional regex toggle and highlighted snippets.
+   - Queries the in-memory index (`/api/search`) across full body text, title, slug, frontmatter (`description` and string scalars), entry headings, tags (`tag:detection:rules`), collection (`in:journal` or the `"In <collection>"` toggle on collection views), and date bounds (`since:2026-10-01`), with optional regex toggle and XSS-safe DOM `<mark>` term highlighting on snippets.
 4. **Document Reader (`/doc/<collection>/<rel-slug>`):**
    - Rendered via `goldmark` with GFM (tables, task lists, footnotes), Typographer smart punctuation, GitHub alerts (`> [!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), heading anchors, and **direct `chroma/v2` highlighting with `html.WithClasses(true)`** (emitting `.chroma` classes compatible with `vigil.css` light/dark syntax highlighting).
    - Left sticky scroll-spy Table of Contents rail (doubling as a chronological date-jump rail for `journal/YYYY-MM.md`), capped at H2–H3 with collapsible subsections on long documents, respecting `toc: false`, and collapsing cleanly when a document has no headings.
@@ -435,7 +435,7 @@ Running `serve` indexes the vault in RAM, binds strictly to `127.0.0.1`, and ser
 
 ### Live-Reload & Editor Loop
 
-- `fsnotify` watches configured collection roots and configured `serve.stylesheets` (debounced ~100ms), incrementally re-parses modified files, updates the in-memory graph/search/rule/entry index, and pushes an event over Server-Sent Events (`/events`).
+- `fsnotify` watches configured collection roots and configured `serve.stylesheets` (debounced ~100ms), performs a concurrent full reload across `GOMAXPROCS` workers (atomically swapping the in-memory vault, graph, rule, search, and entry snapshot), and pushes an event over Server-Sent Events (`/events`).
 - Saving a buffer in `hx` (`:w`) automatically updates the open view—or navigates directly to the saved file when auto-follow mode is toggled on.
 
 ### Offline Bundling, Default Theme & Bring-Your-Own CSS (`serve.stylesheets`)
@@ -476,10 +476,12 @@ meninx/
 
 ### Search Ranking Model (v1)
 
-- **Default mode:** Zero-dependency in-memory **field-weighted BM25** with deterministic boosts (`title > tags > slug > headings/entry_title > body`), tokenized cleanly for prose and kebab-case slugs.
+- **Default mode:** Zero-dependency in-memory **field-weighted BM25** with deterministic boosts (`title > tags > slug > frontmatter > headings/entry_title > body`), indexing frontmatter `description` and string frontmatter scalars and tokenizing cleanly for prose and kebab-case slugs.
 - **Exact/pattern mode (`--regex`):** Deterministic Go `regexp` scan across the same indexed fields for identifiers, error codes, or literal strings.
 
-### Dependency Budget (Minimalist by Contract)
+### Dependency Budget (Minimalist by Contract — 4 Direct Go Modules)
+
+Mechanically enforced by `arch_test.go`: Go standard library plus exactly **4** direct Go modules (`goldmark`, `chroma/v2`, `go.yaml.in/yaml/v3`, `fsnotify`).
 
 | Concern | Implementation | Notes |
 | :--- | :--- | :--- |
@@ -491,8 +493,8 @@ meninx/
 ### Performance & Binary Targets
 
 - **Cold full index + rule check (1,000 documents):** `< 50ms`.
-- **Incremental save re-index (`fsnotify`):** `< 10ms`.
-- **Binary size:** ~12–16 MB static binary (including vendored Mermaid + KaTeX assets via `//go:embed`).
+- **Live-reload full re-index (`fsnotify`):** concurrent full reload across `GOMAXPROCS` workers on ~100ms debounce with atomic snapshot swap.
+- **Binary size:** ~18 MB stripped static binary (`CGO_ENABLED=0`, `-ldflags="-s -w"`), including vendored Mermaid 13 + KaTeX 0.19 (`//go:embed`) and Chroma v2 syntax highlighters.
 - **Cross-compilation & install:** `CGO_ENABLED=0 GOOS={linux,darwin} GOARCH={amd64,arm64} go build`, installed locally via `go install` into `~/.local/bin/meninx` (`GOBIN`).
 
 ---
@@ -500,8 +502,8 @@ meninx/
 ## 9. Security & Privacy Guardrails
 
 1. **Loopback-only by default:** `serve` binds strictly to `127.0.0.1`. Exposing on `0.0.0.0` is discouraged and requires an explicit opt-in flag.
-2. **Read-only HTTP surface:** The server exposes `GET` routes and an SSE stream only—zero `POST`/`PUT`/`DELETE` endpoints that touch disk, eliminating localhost CSRF write risk.
-3. **Strict Content-Security-Policy:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';` — enforces the 100% offline guarantee at the browser level.
+2. **Read-only HTTP surface:** The server exposes `GET`/`HEAD` routes and an SSE stream only—zero `POST`/`PUT`/`DELETE` endpoints that touch disk, eliminating localhost CSRF write risk.
+3. **Strict Content-Security-Policy:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self';` — enforces the 100% offline guarantee at the browser level.
 4. **Path confinement:** Every document, stylesheet, and local-image request canonicalizes paths (`filepath.EvalSymlinks`) and rejects symlinks or traversals resolving outside the vault root.
 5. **Local trust boundary:** Raw HTML in Markdown is disabled in Goldmark by default (`allow_unsafe_html: false`); enabling it globally under `serve:` or per collection must be explicit in YAML.
 

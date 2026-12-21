@@ -333,6 +333,26 @@ func TestCLICheckStagedSemantics(t *testing.T) {
 	if !strings.Contains(out.String(), "posts/sample-post/index.md") {
 		t.Fatalf("expected staged bundle asset error mapped to posts/sample-post/index.md: %s", out.String())
 	}
+
+	// Stage BOTH posts/sample-post/index.md AND valid posts/sample-post/og.webp -> checked_files must deduplicate to 1!
+	writeCLITestFile(t, root, "posts/sample-post/og.webp", "SYNTHETIC_WEBP_VALID")
+	writeCLITestFile(t, root, "posts/sample-post/index.md", "---\ntitle: Sample Post Updated\ndescription: Synthetic post\ntags: [eng]\nimage: og.webp\ndraft: false\n---\nPublished content on backpressure.\n")
+	git("add", "posts/sample-post/index.md", "posts/sample-post/og.webp")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"check", "--staged", "--json"}, &out, &errBuf, root); code != 0 {
+		t.Fatalf("expected clean check --staged on valid bundle + asset, got %d: %s %s", code, out.String(), errBuf.String())
+	}
+	var stagedPayload struct {
+		OK           bool `json:"ok"`
+		CheckedFiles int  `json:"checked_files"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &stagedPayload); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+	}
+	if !stagedPayload.OK || stagedPayload.CheckedFiles != 1 {
+		t.Fatalf("expected checked_files=1 for staged bundle index + companion asset, got %+v", stagedPayload)
+	}
 }
 
 func TestCLIStatsAndListRespectOrphanIgnores(t *testing.T) {

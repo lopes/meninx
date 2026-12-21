@@ -360,8 +360,18 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 	}
 
 	// match_slug
-	if fmRules.MatchSlug != "" && doc.Frontmatter != nil {
-		if val, exists := doc.Frontmatter[fmRules.MatchSlug]; exists && val != nil {
+	if fmRules.MatchSlug != "" {
+		var val any
+		var exists bool
+		if doc.Frontmatter != nil {
+			val, exists = doc.Frontmatter[fmRules.MatchSlug]
+		}
+		if !exists || val == nil {
+			if !slices.Contains(fmRules.Required, fmRules.MatchSlug) {
+				e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
+					fmt.Sprintf("frontmatter field %q must match slug %q (missing)", fmRules.MatchSlug, doc.Slug))
+			}
+		} else {
 			got, ok := vault.CoerceScalar(val)
 			if !ok || got != doc.Slug {
 				e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
@@ -371,7 +381,7 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 	}
 
 	// match_slug_groups
-	if len(fmRules.MatchSlugGroups) > 0 && len(slugSubmatches) > 0 && doc.Frontmatter != nil {
+	if len(fmRules.MatchSlugGroups) > 0 && len(slugSubmatches) > 0 {
 		grpKeys := sortedMapKeys(fmRules.MatchSlugGroups)
 		for _, field := range grpKeys {
 			grpIdx := fmRules.MatchSlugGroups[field]
@@ -379,7 +389,11 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 				continue
 			}
 			expected := slugSubmatches[grpIdx]
-			val, exists := doc.Frontmatter[field]
+			var val any
+			var exists bool
+			if doc.Frontmatter != nil {
+				val, exists = doc.Frontmatter[field]
+			}
 			if !exists || val == nil {
 				if !slices.Contains(fmRules.Required, field) {
 					e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,

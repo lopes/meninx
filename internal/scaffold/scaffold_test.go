@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,6 +227,41 @@ collections:
 		}
 		if _, err := os.Stat(filepath.Join(outside, "escape-write.md")); !os.IsNotExist(err) {
 			t.Fatalf("file must not be created outside vault root")
+		}
+	})
+
+	t.Run("validates layout tree max_depth upfront before touching disk", func(t *testing.T) {
+		treeRoot := t.TempDir()
+		treeCfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["docs/**"] }
+collections:
+  docs:
+    path: "docs"
+    layout: "tree"
+    max_depth: 2
+`), treeRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Depth 2 ("guides/intro.md") is within max_depth: 2 -> succeeds.
+		res, err := Create(treeCfg, Options{Collection: "docs", Target: "guides/intro", DryRun: true, Now: now})
+		if err != nil {
+			t.Fatalf("expected depth 2 to succeed, got: %v", err)
+		}
+		if res.RelPath != "docs/guides/intro.md" {
+			t.Fatalf("RelPath = %q, want docs/guides/intro.md", res.RelPath)
+		}
+
+		// Depth 3 ("guides/deep/too-far.md") exceeds max_depth: 2 -> fails upfront with ErrInvalidTarget.
+		if _, err := Create(treeCfg, Options{Collection: "docs", Target: "guides/deep/too-far", DryRun: false, Now: now}); err == nil {
+			t.Fatalf("expected max_depth violation error for depth 3 target")
+		} else if !errors.Is(err, ErrInvalidTarget) || !strings.Contains(err.Error(), "max_depth") {
+			t.Fatalf("expected ErrInvalidTarget max_depth error, got: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(treeRoot, "docs", "guides", "deep", "too-far.md")); !os.IsNotExist(err) {
+			t.Fatalf("file exceeding max_depth must not be created on disk")
 		}
 	})
 }

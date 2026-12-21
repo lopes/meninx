@@ -50,6 +50,15 @@
         <a class="meninx-chip" href="{{.ToggleEntriesURL}}"{{if .EntriesView}} aria-current="true"{{end}}>Timeline</a>
         {{- end}}
       </div>
+      {{- if .ShowDateFilter}}
+      <div class="meninx-filter-group meninx-date-filter" data-base-path="{{.BasePath}}"{{if .EntriesView}} data-entries-view="1"{{end}} aria-label="Date range filter">
+        <label class="meninx-chip">Since <input id="meninx-filter-since" class="meninx-date-input" type="date" name="since" value="{{.Since}}" aria-label="Filter since date"></label>
+        <label class="meninx-chip">Until <input id="meninx-filter-until" class="meninx-date-input" type="date" name="until" value="{{.Until}}" aria-label="Filter until date"></label>
+        {{- if or .Since .Until}}
+        <a class="meninx-chip" href="{{.ClearDateURL}}">Clear dates ×</a>
+        {{- end}}
+      </div>
+      {{- end}}
       {{- if not .EntriesView}}
       <div class="meninx-filter-group" aria-label="Sort controls">
         <span class="meninx-doc-meta">Sort:</span>

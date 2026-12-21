@@ -961,3 +961,129 @@ collections:
 		t.Fatalf("expected toc: false to suppress TOC rail")
 	}
 }
+
+func TestServerHomeKaTeXSafeHighlightingAndTimelineDateFilters(t *testing.T) {
+	cfg, root := makeSyntheticServerVault(t, "  home_collections: [\"inbox\"]")
+	// Put KaTeX math and currency into inbox.md (rendered inline on / via home_collections).
+	writeSrvFile(t, root, "inbox.md", `---
+title: Inbox
+---
+## Queue
+- Check \(a_1 + b_2\) and block math:
+
+$$
+x^2 + y^2 = z^2
+$$
+
+- Budget note: $50/month stays plain text.
+`)
+	// Add a second journal entry on a later date so ?since=&until= filtering is verifiable.
+	writeSrvFile(t, root, "journal/2026-12.md", `---
+title: "2026-12 Journal"
+period: "2026-12"
+---
+## 2026-12-05 — Early Lab Check
+tags: eng:go
+
+Early synthetic entry.
+
+## 2026-12-20 — Late Lab Check
+tags: eng:go
+
+Late synthetic entry.
+`)
+
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h := srv.Handler()
+
+	// 1. Home page with home_collections includes KaTeX assets + .article-body math, and app.js targets all .article-body containers.
+	homeRec := httptest.NewRecorder()
+	h.ServeHTTP(homeRec, newLocalRequest(http.MethodGet, "/"))
+	if homeRec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", homeRec.Code)
+	}
+	homeHTML := homeRec.Body.String()
+	for _, want := range []string{
+		`<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">`,
+		`href="/static/vendor/katex/katex.min.css"`,
+		`src="/static/vendor/katex/katex.min.js"`,
+		`src="/static/vendor/katex/auto-render.min.js"`,
+		`class="article-body"`,
+		`\(a_1 + b_2\)`,
+		`$50/month`,
+	} {
+		if !strings.Contains(homeHTML, want) {
+			t.Fatalf("GET / missing %q for home_collections KaTeX rendering", want)
+		}
+	}
+
+	favRec := httptest.NewRecorder()
+	h.ServeHTTP(favRec, newLocalRequest(http.MethodGet, "/static/favicon.svg"))
+	if favRec.Code != http.StatusOK || !strings.Contains(favRec.Header().Get("Content-Type"), "image/svg+xml") || !strings.Contains(favRec.Body.String(), "<svg") {
+		t.Fatalf("GET /static/favicon.svg = (%d, %q), want 200 image/svg+xml", favRec.Code, favRec.Header().Get("Content-Type"))
+	}
+	icoRec := httptest.NewRecorder()
+	h.ServeHTTP(icoRec, newLocalRequest(http.MethodGet, "/favicon.ico"))
+	if icoRec.Code != http.StatusFound || icoRec.Header().Get("Location") != "/static/favicon.svg" {
+		t.Fatalf("GET /favicon.ico = (%d, %q), want 302 -> /static/favicon.svg", icoRec.Code, icoRec.Header().Get("Location"))
+	}
+
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, newLocalRequest(http.MethodGet, "/static/app.js"))
+	if jsRec.Code != http.StatusOK {
+		t.Fatalf("GET /static/app.js = %d", jsRec.Code)
+	}
+	jsSrc := jsRec.Body.String()
+	if !strings.Contains(jsSrc, `querySelectorAll('.article-body')`) {
+		t.Fatalf("app.js must run renderMathInElement across all .article-body containers (covering home.html and doc.html)")
+	}
+	if strings.Contains(jsSrc, `getElementById('meninx-article-body')`) {
+		t.Fatalf("app.js still hardcodes #meninx-article-body for KaTeX rendering")
+	}
+
+	// 2. Cmd+K search snippet highlighting uses DOM createElement('mark') + textContent with zero innerHTML.
+	if !strings.Contains(jsSrc, `createElement('mark')`) {
+		t.Fatalf("app.js must highlight Cmd+K search snippets using document.createElement('mark')")
+	}
+	if strings.Contains(jsSrc, `innerHTML`) || strings.Contains(jsSrc, `outerHTML`) || strings.Contains(jsSrc, `insertAdjacentHTML`) {
+		t.Fatalf("app.js must never use innerHTML/outerHTML/insertAdjacentHTML")
+	}
+
+	// 3. Entries-enabled collection explorer renders since/until date inputs and filters entries accurately.
+	jRec := httptest.NewRecorder()
+	h.ServeHTTP(jRec, newLocalRequest(http.MethodGet, "/c/journal?view=entries&since=2026-12-10&until=2026-12-31"))
+	if jRec.Code != http.StatusOK {
+		t.Fatalf("GET /c/journal?view=entries&since=... = %d", jRec.Code)
+	}
+	jHTML := jRec.Body.String()
+	for _, want := range []string{
+		`id="meninx-filter-since"`,
+		`name="since"`,
+		`value="2026-12-10"`,
+		`id="meninx-filter-until"`,
+		`name="until"`,
+		`value="2026-12-31"`,
+		`Clear dates`,
+		`Late Lab Check`,
+	} {
+		if !strings.Contains(jHTML, want) {
+			t.Fatalf("journal timeline explorer missing %q", want)
+		}
+	}
+	if strings.Contains(jHTML, `Early Lab Check`) {
+		t.Fatalf("entry before since=2026-12-10 should be filtered out")
+	}
+
+	// Non-entries collection (/c/notes) omits date filter inputs to keep its filter bar uncluttered.
+	nRec := httptest.NewRecorder()
+	h.ServeHTTP(nRec, newLocalRequest(http.MethodGet, "/c/notes"))
+	if nRec.Code != http.StatusOK {
+		t.Fatalf("GET /c/notes = %d", nRec.Code)
+	}
+	if strings.Contains(nRec.Body.String(), `id="meninx-filter-since"`) {
+		t.Fatalf("non-entries collection /c/notes should not render journal date-filter inputs")
+	}
+}

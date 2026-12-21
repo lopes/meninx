@@ -39,6 +39,8 @@ func ParseEntries(
 	fileRelPath string,
 	rules config.EntryRules,
 	markerPatterns []string,
+	inlineHashtags bool,
+	ignoreLinkPrefixes []string,
 ) ([]Entry, []EntryIssue) {
 	if !rules.Enabled() {
 		return nil, nil
@@ -80,6 +82,7 @@ func ParseEntries(
 	var issues []EntryIssue
 	var fenceChar byte
 	var fenceLen int
+	inEntry := false
 
 	for idx, rawLine := range lines {
 		lineNum := idx + 1 + lineOffset
@@ -93,7 +96,7 @@ func ParseEntries(
 				fenceChar = 0
 				fenceLen = 0
 			}
-			if len(rawEntries) > 0 {
+			if inEntry {
 				rawEntries[len(rawEntries)-1].lines = append(rawEntries[len(rawEntries)-1].lines, line)
 			}
 			continue
@@ -117,15 +120,27 @@ func ParseEntries(
 							line:     lineNum,
 							bodyLine: lineNum + 1,
 						})
+						inEntry = true
 						continue
 					}
+					inEntry = false
 					if minSubLevel > 2 {
 						issues = append(issues, EntryIssue{
 							Line:    lineNum,
 							Message: fmt.Sprintf("non-entry H2 heading %q violates subheadings_min_level %d", normalized, minSubLevel),
 						})
 					}
-				} else if len(rawEntries) > 0 && minSubLevel > 0 && level < minSubLevel {
+					continue
+				} else if level == 1 {
+					if inEntry && minSubLevel > 0 && level < minSubLevel {
+						issues = append(issues, EntryIssue{
+							Line:    lineNum,
+							Message: fmt.Sprintf("heading %q (level %d) violates subheadings_min_level %d", normalized, level, minSubLevel),
+						})
+					}
+					inEntry = false
+					continue
+				} else if inEntry && minSubLevel > 0 && level < minSubLevel {
 					issues = append(issues, EntryIssue{
 						Line:    lineNum,
 						Message: fmt.Sprintf("heading %q (level %d) violates subheadings_min_level %d", normalized, level, minSubLevel),
@@ -134,7 +149,7 @@ func ParseEntries(
 			}
 		}
 
-		if len(rawEntries) > 0 {
+		if inEntry {
 			rawEntries[len(rawEntries)-1].lines = append(rawEntries[len(rawEntries)-1].lines, line)
 		}
 	}
@@ -153,15 +168,15 @@ func ParseEntries(
 				})
 			}
 		}
-		if requirePeriod && period != "" && len(re.date) >= len(period) {
-			if !strings.HasPrefix(re.date, period) {
+		if requirePeriod && period != "" {
+			if re.date != period && !strings.HasPrefix(re.date, period+"-") {
 				issues = append(issues, EntryIssue{
 					Line:    re.line,
 					Message: fmt.Sprintf("entry date %q does not match file period %q", re.date, period),
 				})
 			}
 		}
-		if dateValid && prevValidDate != "" {
+		if dateValid && re.date != "" && prevValidDate != "" {
 			switch rules.Order {
 			case "asc":
 				if re.date < prevValidDate {
@@ -206,7 +221,12 @@ func ParseEntries(
 		}
 
 		entryBody := strings.TrimSpace(strings.Join(bodyLines, "\n"))
-		astInfo := ExtractMarkdownAST(entryBody, re.bodyLine, markerPatterns, false)
+		astInfo := ExtractMarkdownAST(entryBody, re.bodyLine, markerPatterns, inlineHashtags)
+		for _, ht := range astInfo.InlineHashtags {
+			if !slices.Contains(tags, ht) {
+				tags = append(tags, ht)
+			}
+		}
 
 		markers := make([]string, 0, len(astInfo.Markers))
 		for _, m := range astInfo.Markers {
@@ -214,7 +234,7 @@ func ParseEntries(
 		}
 		links := make([]string, 0, len(astInfo.Links))
 		for _, l := range astInfo.Links {
-			if isIgnoredOrExternalLink(l.RawTarget) {
+			if isIgnoredOrExternalLink(l, ignoreLinkPrefixes) {
 				continue
 			}
 			if !slices.Contains(links, l.RawTarget) {
@@ -243,10 +263,18 @@ func ParseEntries(
 
 var externalSchemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 
-func isIgnoredOrExternalLink(raw string) bool {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.HasPrefix(s, "#") {
+func isIgnoredOrExternalLink(l RawLink, ignorePrefixes []string) bool {
+	target := strings.TrimSpace(l.Target)
+	if target == "" {
 		return true
 	}
-	return externalSchemeRe.MatchString(s)
+	if !l.IsWikilink && externalSchemeRe.MatchString(target) {
+		return true
+	}
+	for _, pref := range ignorePrefixes {
+		if pref != "" && strings.HasPrefix(target, pref) {
+			return true
+		}
+	}
+	return false
 }

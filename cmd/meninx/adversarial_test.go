@@ -501,7 +501,7 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 		{
 			name:       "new_unknown_collection",
 			args:       []string{"new", "nonexistent", "some-slug", "--json"},
-			wantCode:   1,
+			wantCode:   2,
 			wantSubstr: "unknown collection",
 		},
 		{

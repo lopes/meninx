@@ -941,7 +941,7 @@ func (v *Vault) loadDocument(t docTask) (*Document, error) {
 		if period == "" {
 			period = t.slug
 		}
-		doc.Entries, doc.EntryIssues = ParseEntries(body, bodyLineOffset, period, t.col.Name, t.relPath, effRules.Entries, effRules.Markers.Track)
+		doc.Entries, doc.EntryIssues = ParseEntries(body, bodyLineOffset, period, t.col.Name, t.relPath, effRules.Entries, effRules.Markers.Track, v.Config.Tags.InlineHashtags, effRules.Links.IgnorePrefixes)
 	}
 
 	return doc, nil
