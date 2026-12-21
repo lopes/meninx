@@ -565,12 +565,78 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 	})
 
 	t.Run("subcommand --help exits 0", func(t *testing.T) {
-		for _, sub := range []string{"check", "list", "stats", "search", "graph", "inspect", "config", "new", "serve"} {
+		for _, sub := range []string{"check", "list", "stats", "search", "graph", "inspect", "config", "new", "build", "serve"} {
 			var out, errBuf bytes.Buffer
 			code := run([]string{sub, "--help"}, &out, &errBuf, root)
 			if code != 0 {
 				t.Fatalf("%s --help exited %d, want 0 (stderr=%s)", sub, code, errBuf.String())
 			}
+		}
+	})
+
+	t.Run("build and serve --site adversarial exit codes and JSON envelopes", func(t *testing.T) {
+		// 1. Vault without build: block -> exit 2 + JSON error envelope.
+		var out, errBuf bytes.Buffer
+		code := run([]string{"build", "--json"}, &out, &errBuf, root)
+		assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 2, "build configuration is required")
+
+		// 2. serve --site without build: block -> exit 2.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"serve", "--site", "--dry-run"}, &out, &errBuf, root); code != 2 {
+			t.Fatalf("serve --site without build: exited %d, want 2 (stderr=%s)", code, errBuf.String())
+		}
+
+		// 3. serve --drafts without --site -> exit 2.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"serve", "--drafts", "--dry-run"}, &out, &errBuf, root); code != 2 {
+			t.Fatalf("serve --drafts without --site exited %d, want 2 (stderr=%s)", code, errBuf.String())
+		}
+
+		// 4. build with invalid flags, positional arg, or non-origin --base-url -> exit 2.
+		buildRoot := makeSyntheticBuildVault(t)
+		for _, badArgs := range [][]string{
+			{"build", "--bogus-flag", "--json"},
+			{"build", "unexpected-arg", "--json"},
+			{"build", "--base-url", "https://example.com/subpath/", "--json"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			code := run(badArgs, &out, &errBuf, buildRoot)
+			assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 2, "")
+		}
+
+		// 5. serve --site with positional target argument -> exit 2.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"serve", "--site", "posts", "--dry-run"}, &out, &errBuf, buildRoot); code != 2 {
+			t.Fatalf("serve --site with positional arg exited %d, want 2", code)
+		}
+
+		// 6. build with unsafe --out (vault root / collection dir) -> exit 1 + JSON error envelope.
+		for _, unsafeOut := range []string{buildRoot, filepath.Join(buildRoot, "posts")} {
+			out.Reset()
+			errBuf.Reset()
+			code := run([]string{"build", "--out", unsafeOut, "--clean", "--json"}, &out, &errBuf, buildRoot)
+			assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 1, "")
+		}
+
+		// 7. build with private link leak -> exit 1 + JSON error envelope.
+		writeCLITestFile(t, buildRoot, "posts/first-post/index.md", "---\ntitle: First Post\ndate: 2026-02-01\ntags: [eng]\n---\nLeak [Secret](/notes/private.md).\n")
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"build", "--json"}, &out, &errBuf, buildRoot)
+		env := assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 1, "private link leak")
+		if env.Command != "build" {
+			t.Fatalf("expected command=build in JSON envelope, got %+v", env)
+		}
+
+		// 8. serve --site with private link leak -> exit 1.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"serve", "--site", "--dry-run"}, &out, &errBuf, buildRoot); code != 1 {
+			t.Fatalf("serve --site on private link leak exited %d, want 1", code)
 		}
 	})
 }

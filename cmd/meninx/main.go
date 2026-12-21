@@ -99,6 +99,8 @@ func run(args []string, stdout, stderr io.Writer, workDir string) int {
 		return runConfig(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "new":
 		return runNew(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
+	case "build":
+		return runBuild(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "serve":
 		return runServe(subArgs, globalConfig, stdout, stderr, workDir)
 	default:
@@ -192,7 +194,8 @@ Commands:
   inspect    Deep single-document inspection (metadata, links, headings, rules)
   config     Introspect active vault configuration, collections, and rules
   new        Scaffold a new document via exclusive create (O_CREATE|O_EXCL)
-  serve      Start ephemeral offline HTML workspace on 127.0.0.1
+  build      Build configured public collections into a deterministic static site
+  serve      Start ephemeral offline workspace (or --site static preview) on 127.0.0.1
   version    Print version
 `)
 }
