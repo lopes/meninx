@@ -1134,17 +1134,24 @@ var allowedDocAssetExts = map[string]bool{
 	".svg":  true,
 }
 
+var allowedFontAssetTypes = map[string]string{
+	".woff2": "font/woff2",
+	".woff":  "font/woff",
+	".ttf":   "font/ttf",
+	".otf":   "font/otf",
+}
+
 func (s *Server) handleUserCSS(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Serve.UsesDefaultTheme() {
 		http.NotFound(w, r)
 		return
 	}
-	name := r.PathValue("name")
-	if !strings.HasSuffix(name, ".css") {
-		http.NotFound(w, r)
+	rest := r.PathValue("rest")
+	if strings.Contains(rest, "/") || !strings.HasSuffix(rest, ".css") {
+		s.handleUserCSSFont(w, r, rest)
 		return
 	}
-	idxStr := strings.TrimSuffix(name, ".css")
+	idxStr := strings.TrimSuffix(rest, ".css")
 	idx, err := strconv.Atoi(idxStr)
 	paths := s.cfg.Serve.StylesheetPaths()
 	if err != nil || idx < 0 || idx >= len(paths) {
@@ -1183,6 +1190,78 @@ func (s *Server) handleUserCSS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+func (s *Server) handleUserCSSFont(w http.ResponseWriter, r *http.Request, rawRest string) {
+	paths := s.cfg.Serve.StylesheetPaths()
+	if s.cfg.Serve.UsesDefaultTheme() || len(paths) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	rel, ok := cleanAssetRel(rawRest)
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.HasPrefix(seg, ".") {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+	}
+	ext := strings.ToLower(path.Ext(rel))
+	if _, ok := allowedFontAssetTypes[ext]; !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	sawForbidden := false
+	for _, relCSS := range paths {
+		if relCSS == ".git" || strings.HasPrefix(relCSS, ".git/") || !strings.EqualFold(path.Ext(relCSS), ".css") {
+			continue
+		}
+		cssAbs := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(relCSS))
+		canonCSS, _, err := s.confinePath(s.canonRoot, cssAbs)
+		if err != nil {
+			continue
+		}
+		canonDir := filepath.Dir(canonCSS)
+		cand := filepath.Join(canonDir, filepath.FromSlash(rel))
+		canonFont, info, err := s.confinePath(s.canonRoot, cand)
+		if err != nil {
+			if os.IsPermission(err) {
+				sawForbidden = true
+			}
+			continue
+		}
+		if _, _, err := s.confinePath(canonDir, canonFont); err != nil {
+			sawForbidden = true
+			continue
+		}
+		canonExt := strings.ToLower(filepath.Ext(canonFont))
+		mimeType, ok := allowedFontAssetTypes[canonExt]
+		if !ok {
+			sawForbidden = true
+			continue
+		}
+
+		f, err := os.Open(canonFont)
+		if err != nil {
+			continue
+		}
+		defer f.Close()
+
+		w.Header().Set("Content-Type", mimeType)
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+		return
+	}
+
+	if sawForbidden {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	http.NotFound(w, r)
 }
 
 func (s *Server) handleDocAsset(w http.ResponseWriter, r *http.Request) {
