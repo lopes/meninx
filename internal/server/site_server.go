@@ -222,7 +222,8 @@ func writeArtifactBytes(w http.ResponseWriter, r *http.Request, status int, key 
 	ct := detectSiteContentType(key, data)
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	if strings.EqualFold(path.Ext(key), ".svg") {
+	ext := strings.ToLower(path.Ext(key))
+	if ext == ".svg" || ext == ".svgz" || strings.Contains(strings.ToLower(ct), "image/svg+xml") {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	}
 	w.WriteHeader(status)

@@ -1035,6 +1035,26 @@ collections:
 				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  bogus_key: true\n",
 				wantErr: "bogus_key",
 			},
+			{
+				name:    "build.image rejects protocol-relative URL",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", image: "//evil.example/a.png" }`,
+				wantErr: "protocol-relative",
+			},
+			{
+				name:    "build.favicon rejects tab-obfuscated javascript scheme",
+				build:   "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  favicon: \"java\\tscript:alert(1)\"\n",
+				wantErr: "control",
+			},
+			{
+				name:    "build.image rejects file scheme",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", image: "file:` + `//example.com/test.webp" }`,
+				wantErr: "disallowed url scheme",
+			},
+			{
+				name:    "build.image rejects blob scheme",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", image: "blob:https://example.com/id" }`,
+				wantErr: "disallowed url scheme",
+			},
 		}
 
 		for _, tc := range badCases {
@@ -1047,6 +1067,15 @@ collections:
 					t.Fatalf("error %q did not contain %q", err.Error(), tc.wantErr)
 				}
 			})
+		}
+	})
+
+	t.Run("rejects malformed collection url_prefix", func(t *testing.T) {
+		for _, badPref := range []string{"/log/../evil/", "//evil/", "/log?x=1", "/log#frag", "/log\\bad/"} {
+			y := "version: 1\nscope: { mode: block, patterns: [] }\ncollections:\n  posts: { path: \"posts\", layout: \"flat\", url_prefix: \"" + strings.ReplaceAll(badPref, `\`, `\\`) + "\" }\n"
+			if _, err := Parse([]byte(y), t.TempDir()); err == nil {
+				t.Fatalf("expected url_prefix %q to fail validation", badPref)
+			}
 		}
 	})
 }

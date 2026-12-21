@@ -64,6 +64,7 @@ build:
 
 	writeSrvFile(t, root, "posts/demo-post/index.md", "---\ntitle: Demo Post\ndate: 2026-02-01\ntags: [security]\n---\nInitial body text.\n")
 	writeSrvFile(t, root, "posts/demo-post/diagram.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	writeSrvFile(t, root, "posts/demo-post/compressed.svgz", "SYNTHETIC_SVGZ")
 	writeSrvFile(t, root, "posts/draft-post/index.md", "---\ntitle: Draft Post\ndate: 2026-03-01\ndraft: true\ntags: [security]\n---\nDraft body.\n")
 	writeSrvFile(t, root, "pages/about.md", "---\ntitle: About\n---\nAbout body.\n")
 	writeSrvFile(t, root, "notes/private.md", "---\ntitle: Private\n---\nPrivate note.\n")
@@ -136,10 +137,12 @@ func TestSiteServerExactBytesRoutingSecurityAndZeroDiskWrites(t *testing.T) {
 	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
 		t.Fatalf("unexpected CSP header: %q", csp)
 	}
-	svgRec := httptest.NewRecorder()
-	h.ServeHTTP(svgRec, newLocalRequest(http.MethodGet, "/log/demo-post/diagram.svg"))
-	if svgRec.Code != http.StatusOK || !strings.Contains(svgRec.Header().Get("Content-Security-Policy"), "sandbox") {
-		t.Fatalf("expected sandboxed CSP on SVG, got code=%d csp=%q", svgRec.Code, svgRec.Header().Get("Content-Security-Policy"))
+	for _, svgPath := range []string{"/log/demo-post/diagram.svg", "/log/demo-post/compressed.svgz"} {
+		svgRec := httptest.NewRecorder()
+		h.ServeHTTP(svgRec, newLocalRequest(http.MethodGet, svgPath))
+		if svgRec.Code != http.StatusOK || !strings.Contains(svgRec.Header().Get("Content-Security-Policy"), "sandbox") {
+			t.Fatalf("expected sandboxed CSP on %s, got code=%d csp=%q", svgPath, svgRec.Code, svgRec.Header().Get("Content-Security-Policy"))
+		}
 	}
 
 	// 3. Trailing-slash 301 redirects.

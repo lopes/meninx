@@ -65,7 +65,10 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 
 	// 1. Collect feed posts from allowlisted collections (excluding drafts unless IncludeDrafts).
 	publishedURLs := make(map[string]string)
+	excludedURLs := make(map[string]string)
+	pubColSet := make(map[string]bool, len(cfg.Build.Collections))
 	for _, colName := range cfg.Build.Collections {
+		pubColSet[colName] = true
 		col := cfg.Collections[colName]
 		if col == nil {
 			return nil, &Error{Err: fmt.Errorf("build.collections references unknown collection %q", colName)}
@@ -74,10 +77,11 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 			return nil, &Error{Err: fmt.Errorf("build.collections cannot include single_file collection %q", colName)}
 		}
 		for _, doc := range v.ByCollection[colName] {
+			pubURL, outFile, outDir := computeFeedDocPaths(col, doc)
 			if doc.IsDraft && !opts.IncludeDrafts {
+				excludedURLs[normalizeRouteLookup(pubURL)] = doc.RelPath
 				continue
 			}
-			pubURL, outFile, outDir := computeFeedDocPaths(col, doc)
 			parsedDate, hasDate := parseFrontmatterDate(doc.Date)
 			var lastMod string
 			if hasDate {
@@ -120,7 +124,6 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 	}
 
 	// 2. Resolve standalone build.pages referencing existing collections.
-	excludedPageURLs := make(map[string]string)
 	for i, pgCfg := range cfg.Build.Pages {
 		col := cfg.Collections[pgCfg.Collection]
 		if col == nil {
@@ -131,7 +134,7 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 			return nil, &Error{Err: fmt.Errorf("build.pages[%d]: %w", i, err)}
 		}
 		if doc.IsDraft && !opts.IncludeDrafts {
-			excludedPageURLs[normalizeRouteLookup(pgCfg.URL)] = doc.RelPath
+			excludedURLs[normalizeRouteLookup(pgCfg.URL)] = doc.RelPath
 			continue
 		}
 		outFile, outDir := computePageOutPaths(pgCfg.URL)
@@ -154,20 +157,38 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 		publishedURLs[doc.RelPath] = pgCfg.URL
 	}
 
+	// Record url_prefix routes of non-published collections so links cannot target them either.
+	for _, colName := range cfg.CollectionOrder {
+		if pubColSet[colName] {
+			continue
+		}
+		col := cfg.Collections[colName]
+		if col == nil || col.URLPrefix == "" {
+			continue
+		}
+		for _, doc := range v.ByCollection[colName] {
+			if _, pub := publishedURLs[doc.RelPath]; pub {
+				continue
+			}
+			privURL, _, _ := computeFeedDocPaths(col, doc)
+			excludedURLs[normalizeRouteLookup(privURL)] = doc.RelPath
+		}
+	}
+
 	// 3. Enforce unconditional private-collection and excluded-draft link isolation.
 	lc := &linkContext{
-		graph:            g,
-		publishedURLs:    publishedURLs,
-		excludedPageURLs: excludedPageURLs,
-		includeDrafts:    opts.IncludeDrafts,
+		graph:         g,
+		publishedURLs: publishedURLs,
+		excludedURLs:  excludedURLs,
+		includeDrafts: opts.IncludeDrafts,
 	}
 	for _, p := range plan.Posts {
-		if err := lc.validateDocLinks(p.Doc); err != nil {
+		if err := lc.validateDocLinks(p.Doc, p.URL); err != nil {
 			return nil, err
 		}
 	}
 	for _, pg := range plan.Pages {
-		if err := lc.validateDocLinks(pg.Doc); err != nil {
+		if err := lc.validateDocLinks(pg.Doc, pg.URL); err != nil {
 			return nil, err
 		}
 	}
@@ -187,7 +208,7 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 		var imgErr error
 		res, err := render.Render(doc.Body, render.Options{
 			AllowUnsafeHTML: cfg.EffectiveAllowUnsafeHTML(col),
-			ResolveLink:     lc.makeRenderResolver(doc, &linkErr),
+			ResolveLink:     lc.makeRenderResolver(doc, pubURL, &linkErr),
 			ResolveImage: func(rawTarget string) (string, bool) {
 				relOut, rerr := resolveAndCollectDocImage(canonRoot, cfg, col, doc, outDir, rawTarget, relativeDocImages)
 				if rerr != nil {
@@ -512,14 +533,15 @@ func buildTagArchives(posts []*builtPost) ([]*tagArchive, error) {
 }
 
 func validateFrontmatterImage(docPath, raw string) error {
-	if strings.ContainsRune(raw, 0) || strings.ContainsAny(raw, "\r\n") {
-		return &Error{Path: docPath, Err: fmt.Errorf("frontmatter image %q contains control characters", raw)}
-	}
-	lower := strings.ToLower(raw)
-	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "vbscript:") {
-		return &Error{Path: docPath, Err: fmt.Errorf("frontmatter image %q uses disallowed URL scheme", raw)}
+	if _, err := config.ValidateAssetRef("frontmatter image", raw); err != nil {
+		return &Error{Path: docPath, Err: err}
 	}
 	return nil
+}
+
+func hasHTTPScheme(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
 func resolveDocImageHref(pubURL, raw, resolvedRel string) string {
@@ -527,7 +549,7 @@ func resolveDocImageHref(pubURL, raw, resolvedRel string) string {
 	if trimmed == "" {
 		return ""
 	}
-	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "/") {
+	if hasHTTPScheme(trimmed) || strings.HasPrefix(trimmed, "/") {
 		return trimmed
 	}
 	rel := resolvedRel
@@ -546,7 +568,7 @@ func resolveOGImageURL(baseURL, pubURL, docImage, siteImage string) string {
 	if raw == "" {
 		return ""
 	}
-	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+	if hasHTTPScheme(raw) {
 		return raw
 	}
 	if strings.HasPrefix(raw, "/") {

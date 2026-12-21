@@ -935,7 +935,7 @@ func TestBuildTriStateStylesheetsSemanticHTMLTOCAndCSP(t *testing.T) {
 				body = "# Only H1\n\nPlain paragraph without H2 or H3 headings.\n"
 			}
 			if i == 5 {
-				body = "## Primeiras Certificações\n\nInline \\(x+y\\) and:\n\n```go\npackage main\n```\n\n```\nplain pre\n```\n\n```mermaid\nflowchart LR\n  A --> B\n```\n"
+				body = "## Notas e Certificações\n\nInline \\(x+y\\) and:\n\n```go\npackage main\n```\n\n```\nplain pre\n```\n\n```mermaid\nflowchart LR\n  A --> B\n```\n"
 			}
 			content := fmt.Sprintf("---\ntitle: \"Post %d\"\ndate: 2026-01-%02d\ndescription: \"Desc %d\"\ntags: [security]\nimage: og.webp\n%s---\n%s", i, i, i, extra, body)
 			writeFixture(t, root, "posts/"+slug+"/index.md", content)
@@ -953,7 +953,7 @@ Hello world.
 		writeFixture(t, root, "static/images/og-home.webp", "HOME_OG")
 		writeFixture(t, root, "static/images/og-about.webp", "ABOUT_OG")
 		writeFixture(t, root, "static/images/favicon.ico", "ICO")
-		writeFixture(t, root, ".config/site/vigil.css", `@font-face { src: url("fonts/sans.woff2"); } body { color: #222; }`)
+		writeFixture(t, root, ".config/site/custom.css", `@font-face { src: url("fonts/sans.woff2"); } body { color: #222; }`)
 		writeFixture(t, root, ".config/site/fonts/sans.woff2", "SYNTHETIC_FONT_BYTES")
 
 		cfgYAML := fmt.Sprintf(`
@@ -1045,8 +1045,8 @@ build:
 			`<meta property="article:published_time" content="2026-01-05">`,
 			`<aside class="article-toc"`,
 			`<details class="toc-mobile">`,
-			`<h2 id="primeiras-certificações">`,
-			`href="#primeiras-certifica%c3%a7%c3%b5es"`,
+			`<h2 id="notas-e-certificações">`,
+			`href="#notas-e-certifica%c3%a7%c3%b5es"`,
 			`<div class="article-meta">`,
 			`<figure class="article-hero">`,
 			`<nav class="post-nav"`,
@@ -1159,18 +1159,18 @@ build:
 	})
 
 	t.Run("BYO CSS mode emits user stylesheet and sibling fonts without site-default.css", func(t *testing.T) {
-		art, _ := setupVault(t, `  stylesheets: [".config/site/vigil.css"]`)
+		art, _ := setupVault(t, `  stylesheets: [".config/site/custom.css"]`)
 		if _, exists := art.Files["styles/site-default.css"]; exists {
 			t.Fatalf("BYO CSS mode must not emit site-default.css")
 		}
-		if _, ok := art.Files["styles/vigil.css"]; !ok {
-			t.Fatalf("expected styles/vigil.css")
+		if _, ok := art.Files["styles/custom.css"]; !ok {
+			t.Fatalf("expected styles/custom.css")
 		}
 		if _, ok := art.Files["styles/fonts/sans.woff2"]; !ok {
 			t.Fatalf("expected sibling font styles/fonts/sans.woff2")
 		}
 		home := string(art.Files["index.html"])
-		if !strings.Contains(home, `<link rel="stylesheet" href="/styles/vigil.css?v=`) {
+		if !strings.Contains(home, `<link rel="stylesheet" href="/styles/custom.css?v=`) {
 			t.Fatalf("home HTML missing versioned BYO stylesheet link")
 		}
 	})
@@ -1208,4 +1208,328 @@ build:
 			t.Fatalf("unescaped hostile metadata found in %s:\n%s", key, body)
 		}
 	}
+}
+
+func TestAdversarialSecurityReviewRegressions(t *testing.T) {
+	t.Run("non-bundle image resolution blocks markdown drafts, dotfiles, and cross-collection assets", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			body     string
+			filePath string
+			cfgYAML  string
+		}{
+			{
+				name:     "flat doc markdown image exfiltration of draft",
+				filePath: "posts/pub.md",
+				body:     "![Leak](draft.md)\n",
+				cfgYAML: `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections:
+  posts:
+    path: "posts"
+    layout: "flat"
+    rules: { frontmatter: { draft_field: "draft" } }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`,
+			},
+			{
+				name:     "vault-root single_file page cannot pull .env or private collection image",
+				filePath: "about.md",
+				body:     "![Leak](notes/secret.png)\n",
+				cfgYAML: `
+version: 1
+scope: { mode: allow, patterns: ["posts/**", "notes/**", "about.md"] }
+collections:
+  posts: { path: "posts", layout: "flat" }
+  notes: { path: "notes", layout: "flat" }
+  about: { path: "about.md", layout: "single_file" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  pages:
+    - { collection: "about", url: "/about/" }
+`,
+			},
+			{
+				name:     "vault-root single_file page cannot pull hidden .env file",
+				filePath: "about.md",
+				body:     "![Leak](.env)\n",
+				cfgYAML: `
+version: 1
+scope: { mode: allow, patterns: ["posts/**", "about.md"] }
+collections:
+  posts: { path: "posts", layout: "flat" }
+  about: { path: "about.md", layout: "single_file" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  pages:
+    - { collection: "about", url: "/about/" }
+`,
+			},
+			{
+				name:     "tree collection cannot pull image from nested private child collection",
+				filePath: "docs/pub.md",
+				body:     "![Leak](private/chart.png)\n",
+				cfgYAML: `
+version: 1
+scope: { mode: allow, patterns: ["docs/**"] }
+collections:
+  docs: { path: "docs", layout: "tree" }
+  private: { path: "docs/private", layout: "flat" }
+build: { collections: ["docs"], base_url: "https://example.com/" }
+`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				writeFixture(t, root, "posts/pub.md", "---\ntitle: Pub\n---\nOK.\n")
+				writeFixture(t, root, "posts/draft.md", "---\ntitle: Draft\ndraft: true\n---\nSECRET_DRAFT\n")
+				writeFixture(t, root, "notes/secret.png", "SECRET_PNG")
+				writeFixture(t, root, "docs/private/chart.png", "CHILD_PNG")
+				writeFixture(t, root, ".env", "SECRET=SYNTHETIC_000000")
+				writeFixture(t, root, tc.filePath, "---\ntitle: Target\n---\n"+tc.body)
+
+				_, _, err := buildVault(t, root, tc.cfgYAML, Options{})
+				if err == nil {
+					t.Fatalf("expected error for %s, got nil", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("link isolation blocks encoded, normalized, index.html, query-poisoned, and relative draft/private routes", func(t *testing.T) {
+		cfgYAML := `
+version: 1
+scope: { mode: allow, patterns: ["posts/**", "content/**", "pages/**", "notes/**"] }
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    url_prefix: "/log/"
+    rules: { frontmatter: { draft_field: "draft" } }
+  articles:
+    path: "content/articles"
+    layout: "flat"
+    rules: { frontmatter: { draft_field: "draft" } }
+  pages:
+    path: "pages"
+    layout: "flat"
+    rules: { frontmatter: { draft_field: "draft" } }
+  notes:
+    path: "notes"
+    layout: "flat"
+build:
+  collections: ["posts", "articles"]
+  base_url: "https://example.com/"
+  pages:
+    - { collection: "pages", slug: "secret-page", url: "/secret-page/" }
+`
+		bypasses := []string{
+			"See [Dot](/log/./wip-draft/).\n",
+			"See [DotDot](/foo/../log/wip-draft/).\n",
+			"See [Index](/log/wip-draft/index.html).\n",
+			"See [EncQuery](/log/wip-dr%61ft/?x=%ZZ).\n",
+			"See [EncPrivate](/notes/priv%61te-note?x=%ZZ).\n",
+			"See [EncQPage](/secret-page%3fx=1).\n",
+			"See [PageIdx](/secret-page/index.html).\n",
+			"See [RelPage](../../secret-page/).\n",
+			"See [RelDraft](../wip-draft/).\n",
+			"See [ArticleDraft](/articles/draft-art/).\n",
+		}
+		for _, body := range bypasses {
+			t.Run(strings.TrimSpace(body), func(t *testing.T) {
+				root := t.TempDir()
+				writeFixture(t, root, "notes/private-note.md", "---\ntitle: Private\n---\nSecret.\n")
+				writeFixture(t, root, "posts/wip-draft/index.md", "---\ntitle: WIP\ndraft: true\n---\nDraft.\n")
+				writeFixture(t, root, "content/articles/draft-art.md", "---\ntitle: Draft Art\ndraft: true\n---\nDraft.\n")
+				writeFixture(t, root, "pages/secret-page.md", "---\ntitle: Secret Page\ndraft: true\n---\nDraft.\n")
+				writeFixture(t, root, "posts/pub/index.md", "---\ntitle: Public\n---\n"+body)
+
+				_, _, err := buildVault(t, root, cfgYAML, Options{})
+				if err == nil {
+					t.Fatalf("bypass succeeded unexpectedly for %q", body)
+				}
+			})
+		}
+	})
+
+	t.Run("bundle symlink targeting excluded markdown file is rejected", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo/index.md", "---\ntitle: Demo\n---\nHi.\n")
+		writeFixture(t, root, "posts/demo/_scratch.md", "PRIVATE_SCRATCH\n")
+		if err := os.Symlink(filepath.Join(root, "posts", "demo", "_scratch.md"), filepath.Join(root, "posts", "demo", "notes.txt")); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections:
+  posts: { path: "posts", layout: "bundle", allow_auxiliary_md_pattern: "^_.*\\.md$" }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`, Options{})
+		if err == nil || !strings.Contains(err.Error(), "markdown") {
+			t.Fatalf("expected bundle symlink-to-markdown rejection, got %v", err)
+		}
+	})
+
+	t.Run("vault-root stylesheet does not leak fonts from private collection dirs", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\nHi.\n")
+		writeFixture(t, root, "notes/private.md", "---\ntitle: Private\n---\nSecret.\n")
+		writeFixture(t, root, "notes/private-font.woff2", "PRIVATE_FONT")
+		writeFixture(t, root, "fonts/public.woff2", "PUBLIC_FONT")
+		writeFixture(t, root, "site.css", "body{}\n")
+
+		_, art, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**", "notes/**"] }
+collections:
+  posts: { path: "posts", layout: "flat" }
+  notes: { path: "notes", layout: "flat" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  stylesheets: ["site.css"]
+`, Options{})
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		if _, leaked := art.Files["styles/notes/private-font.woff2"]; leaked {
+			t.Fatalf("vault-root stylesheet leaked font from private collection")
+		}
+		if _, ok := art.Files["styles/fonts/public.woff2"]; !ok {
+			t.Fatalf("expected public font styles/fonts/public.woff2")
+		}
+	})
+
+	t.Run("root collection --clean guards, config/template/font-dir protection, and pre-scan atomicity", func(t *testing.T) {
+		// 1. Root collection in allow mode with ["*.md", "content/posts/**"] must reject --out content --clean.
+		rootAllow := t.TempDir()
+		writeFixture(t, rootAllow, "content/posts/a.md", "---\ntitle: A\n---\nBody.\n")
+		cfgAllow, artAllow, err := buildVault(t, rootAllow, `
+version: 1
+scope: { mode: allow, patterns: ["*.md", "content/posts/**"] }
+collections: { all: { path: ".", layout: "tree" } }
+build: { collections: ["all"], base_url: "https://example.com/" }
+`, Options{})
+		if err != nil {
+			t.Fatalf("Build allow failed: %v", err)
+		}
+		if err := Write(filepath.Join(rootAllow, "content"), rootAllow, cfgAllow, artAllow, true); err == nil {
+			t.Fatalf("expected --out content --clean to be rejected under root collection allow scope")
+		}
+
+		// 2. Root collection in block mode with **/_*.md must still reject --out notes --clean.
+		rootBlock := t.TempDir()
+		writeFixture(t, rootBlock, "notes/a.md", "---\ntitle: A\n---\nBody.\n")
+		cfgBlock, artBlock, err := buildVault(t, rootBlock, `
+version: 1
+scope: { mode: block, patterns: [".cache/**", "**/_*.md"] }
+collections: { all: { path: ".", layout: "tree" } }
+build: { collections: ["all"], base_url: "https://example.com/" }
+`, Options{})
+		if err != nil {
+			t.Fatalf("Build block failed: %v", err)
+		}
+		if err := Write(filepath.Join(rootBlock, "notes"), rootBlock, cfgBlock, artBlock, true); err == nil {
+			t.Fatalf("expected --out notes --clean to be rejected under block **/_*.md")
+		}
+		// Valid .cache/site under block mode still succeeds!
+		if err := Write(filepath.Join(rootBlock, ".cache", "site"), rootBlock, cfgBlock, artBlock, true); err != nil {
+			t.Fatalf("expected .cache/site to succeed under block mode, got %v", err)
+		}
+
+		// 3. Config file, template path, and stylesheet font subdir protected from Write/--clean.
+		rootProt := t.TempDir()
+		cfgPath := writeFixture(t, rootProt, ".config/meninx/config.yaml", `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections:
+  posts: { path: "posts", layout: "flat", template: ".config/meninx/templates/post.md" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  stylesheets: ["styles/site.css"]
+`)
+		writeFixture(t, rootProt, ".config/meninx/templates/post.md", "---\ntitle: T\n---\n")
+		writeFixture(t, rootProt, "posts/a.md", "---\ntitle: A\n---\nBody.\n")
+		writeFixture(t, rootProt, "styles/site.css", "body{}\n")
+		writeFixture(t, rootProt, "styles/fonts/sans.woff2", "FONT")
+		cfgProt, err := config.Load(config.LoadOptions{StartDir: rootProt, ConfigPath: cfgPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		vProt, err := vault.Load(cfgProt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artProt, err := Build(cfgProt, vProt, graph.Build(vProt), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, protectedDir := range []string{
+			filepath.Join(rootProt, ".config", "meninx"),
+			filepath.Join(rootProt, ".config", "meninx", "templates"),
+			filepath.Join(rootProt, "styles", "fonts"),
+		} {
+			if err := Write(protectedDir, rootProt, cfgProt, artProt, true); err == nil {
+				t.Errorf("expected protected dir %q to be rejected by Write", protectedDir)
+			}
+		}
+
+		// 4. Pre-scan atomicity: if a later file (sitemap.xml) is a symlink while an earlier
+		//    target (404.html) is an existing directory, Write(clean=true) fails WITHOUT deleting 404.html dir.
+		atomicOut := filepath.Join(t.TempDir(), "atomic-check")
+		existingDir := filepath.Join(atomicOut, "404.html")
+		keepInside := writeFixture(t, existingDir, "keep.txt", "untouched")
+		outside := filepath.Join(t.TempDir(), "victim.xml")
+		if err := os.WriteFile(outside, []byte("original"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(atomicOut, "sitemap.xml")); err != nil {
+			t.Fatal(err)
+		}
+		if err := Write(atomicOut, rootProt, cfgProt, artProt, true); err == nil {
+			t.Fatalf("expected Write to fail on symlink sitemap.xml")
+		}
+		if data, err := os.ReadFile(keepInside); err != nil || string(data) != "untouched" {
+			t.Fatalf("pre-scan failed: earlier directory was removed before symlink check failed (err=%v)", err)
+		}
+	})
+
+	t.Run("frontmatter image strict allowlist and uppercase HTTPS preservation", func(t *testing.T) {
+		for _, badImg := range []string{"//evil.example/x.webp", "file:" + "//example.com/test.webp", "java\tscript:alert(1)"} {
+			root := t.TempDir()
+			writeFixture(t, root, "posts/a.md", fmt.Sprintf("---\ntitle: A\nimage: %q\n---\nBody.\n", badImg))
+			_, _, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`, Options{})
+			if err == nil {
+				t.Fatalf("expected frontmatter image %q to be rejected", badImg)
+			}
+		}
+
+		root := t.TempDir()
+		writeFixture(t, root, "posts/a.md", "---\ntitle: A\nimage: \"HTTPS://cdn.example.com/hero.webp\"\n---\nBody.\n")
+		_, art, err := buildVault(t, root, `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections: { posts: { path: "posts", layout: "flat" } }
+build: { collections: ["posts"], base_url: "https://example.com/" }
+`, Options{})
+		if err != nil {
+			t.Fatalf("Build with uppercase HTTPS image failed: %v", err)
+		}
+		htmlStr := string(art.Files["posts/a/index.html"])
+		if !strings.Contains(htmlStr, `content="HTTPS://cdn.example.com/hero.webp"`) {
+			t.Fatalf("uppercase HTTPS image URL was mangled:\n%s", htmlStr)
+		}
+	})
 }

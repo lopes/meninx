@@ -1084,7 +1084,7 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	var clean, drafts bool
 	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, nil)
-	fs.StringVar(&outFlag, "out", "", "override build.out_dir (vault-relative or absolute directory)")
+	fs.StringVar(&outFlag, "out", "", "override build.out_dir (cwd-relative or absolute directory)")
 	fs.BoolVar(&clean, "clean", false, "prune stale files inside out_dir after writing fresh files")
 	fs.BoolVar(&drafts, "drafts", false, "include draft documents in output")
 	fs.StringVar(&baseURLFlag, "base-url", "", "override build.base_url (origin-only http:// or https://)")

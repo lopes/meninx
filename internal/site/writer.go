@@ -73,6 +73,16 @@ func Write(outDir, vaultRoot string, cfg *config.Config, art *Artifact, clean bo
 	}
 	sort.Strings(keys)
 
+	// Pre-scan all target paths inside an existing outDir BEFORE mutating disk so that
+	// a symlink or conflict on a late file never causes partial deletions on an earlier path.
+	if _, err := os.Lstat(absOut); err == nil {
+		for _, rel := range keys {
+			if err := precheckTargetPath(absOut, rel, clean); err != nil {
+				return &Error{Path: rel, Err: err}
+			}
+		}
+	}
+
 	// Create output root and re-verify it is a real directory.
 	if err := os.MkdirAll(absOut, 0o755); err != nil {
 		return &Error{Path: outDir, Err: fmt.Errorf("create output directory: %w", err)}
@@ -97,7 +107,7 @@ func Write(outDir, vaultRoot string, cfg *config.Config, art *Artifact, clean bo
 		dst := filepath.Join(absOut, filepath.FromSlash(rel))
 		parent := filepath.Dir(dst)
 
-		if err := ensureRealDirUnder(absOut, realOutCanon, parent); err != nil {
+		if err := ensureRealDirUnder(absOut, realOutCanon, parent, clean); err != nil {
 			return &Error{Path: rel, Err: err}
 		}
 		if linfo, err := os.Lstat(dst); err == nil {
@@ -131,6 +141,33 @@ func Write(outDir, vaultRoot string, cfg *config.Config, art *Artifact, clean bo
 	return nil
 }
 
+func precheckTargetPath(absOut, rel string, clean bool) error {
+	segs := strings.Split(rel, "/")
+	cur := absOut
+	for i, seg := range segs {
+		cur = filepath.Join(cur, seg)
+		linfo, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to traverse or overwrite symlink at %q", cur)
+		}
+		isLast := i == len(segs)-1
+		if !isLast {
+			if !linfo.IsDir() && !clean {
+				return fmt.Errorf("path %q exists as a file, cannot create subdirectory", cur)
+			}
+		} else if linfo.IsDir() && !clean {
+			return fmt.Errorf("destination %q is an existing directory", cur)
+		}
+	}
+	return nil
+}
+
 func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) error {
 	// 1. Refuse vault root itself or any ancestor of vault root (including /, $HOME, etc.).
 	if isSameOrAncestor(canonOut, canonVault) {
@@ -152,40 +189,61 @@ func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) er
 		return nil
 	}
 
-	// 3. Refuse overlap with any configured collection path.
+	checkProtected := func(targetAbs, label string) error {
+		targetCanon, err := canonicalizeExistingOrNearest(targetAbs)
+		if err != nil {
+			// Fail closed against lexical overlap if target cannot be canonicalized.
+			if pathsOverlap(canonOut, filepath.Clean(targetAbs)) {
+				return fmt.Errorf("output directory %q overlaps protected %s", canonOut, label)
+			}
+			return nil
+		}
+		if pathsOverlap(canonOut, targetCanon) {
+			return fmt.Errorf("output directory %q overlaps %s", canonOut, label)
+		}
+		return nil
+	}
+
+	// 3. Protect active configuration file (e.g. .config/meninx/config.yaml).
+	if cfg.ConfigPath != "" {
+		if err := checkProtected(cfg.ConfigPath, fmt.Sprintf("config file (%q)", cfg.ConfigPath)); err != nil {
+			return err
+		}
+	}
+
+	// 4. Refuse overlap with any configured collection path or template path.
 	for _, colName := range cfg.CollectionOrder {
 		col := cfg.Collections[colName]
 		if col == nil {
 			continue
 		}
-		if col.Path == "." {
-			// For root collections (path: "."), allow output dirs inside vault only when
-			// excluded by scope (e.g., .cache/site under block mode).
-			if isWithinRoot(canonVault, canonOut) {
-				rel, err := filepath.Rel(canonVault, canonOut)
-				if err == nil {
-					relSlash := filepath.ToSlash(rel)
-					if cfg.ScopeAdmits(relSlash + "/_probe.md") {
-						return fmt.Errorf("output directory %q overlaps scoped root collection %q", canonOut, col.Name)
-					}
+		if col.Template != "" {
+			if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(col.Template)), fmt.Sprintf("collection %q template (%q)", col.Name, col.Template)); err != nil {
+				return err
+			}
+		}
+		for _, ov := range col.Overrides {
+			if ov.Template != "" {
+				if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(ov.Template)), fmt.Sprintf("collection %q override template (%q)", col.Name, ov.Template)); err != nil {
+					return err
 				}
+			}
+		}
+		if col.Path == "." {
+			if err := checkRootCollectionOverlap(canonOut, canonVault, cfg, col.Name); err != nil {
+				return err
 			}
 			continue
 		}
-		colCanon, err := canonicalizeExistingOrNearest(filepath.Join(canonVault, filepath.FromSlash(col.Path)))
-		if err != nil {
-			continue
-		}
-		if pathsOverlap(canonOut, colCanon) {
-			return fmt.Errorf("output directory %q overlaps collection %q (%q)", canonOut, col.Name, col.Path)
+		if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(col.Path)), fmt.Sprintf("collection %q (%q)", col.Name, col.Path)); err != nil {
+			return err
 		}
 	}
 
-	// 4. Refuse overlap with static_dir and stylesheets (build and serve).
+	// 5. Refuse overlap with static_dir and stylesheets (including sibling font directories).
 	if cfg.Build != nil && cfg.Build.StaticDir != "" {
-		staticCanon, err := canonicalizeExistingOrNearest(filepath.Join(canonVault, filepath.FromSlash(cfg.Build.StaticDir)))
-		if err == nil && pathsOverlap(canonOut, staticCanon) {
-			return fmt.Errorf("output directory %q overlaps build.static_dir (%q)", canonOut, cfg.Build.StaticDir)
+		if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(cfg.Build.StaticDir)), fmt.Sprintf("build.static_dir (%q)", cfg.Build.StaticDir)); err != nil {
+			return err
 		}
 	}
 	var allCSS []string
@@ -194,19 +252,105 @@ func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) er
 	}
 	allCSS = append(allCSS, cfg.Serve.StylesheetPaths()...)
 	for _, cssRel := range allCSS {
-		cssCanon, err := canonicalizeExistingOrNearest(filepath.Join(canonVault, filepath.FromSlash(cssRel)))
-		if err != nil {
-			continue
+		cssAbs := filepath.Join(canonVault, filepath.FromSlash(cssRel))
+		if err := checkProtected(cssAbs, fmt.Sprintf("stylesheet %q", cssRel)); err != nil {
+			return err
 		}
-		if pathsOverlap(canonOut, cssCanon) || canonOut == filepath.Dir(cssCanon) {
-			return fmt.Errorf("output directory %q overlaps stylesheet %q", canonOut, cssRel)
+		cssCanon, err := canonicalizeExistingOrNearest(cssAbs)
+		if err != nil {
+			cssCanon = filepath.Clean(cssAbs)
+		}
+		cssDir := filepath.Dir(cssCanon)
+		if cssDir != canonVault && pathsOverlap(canonOut, cssDir) {
+			return fmt.Errorf("output directory %q overlaps stylesheet directory for %q", canonOut, cssRel)
 		}
 	}
 
 	return nil
 }
 
-func ensureRealDirUnder(absOut, realOutCanon, targetDir string) error {
+// checkRootCollectionOverlap prevents writing into or cleaning any in-vault directory
+// that could hold scoped Markdown files of a root (path: ".") collection.
+func checkRootCollectionOverlap(canonOut, canonVault string, cfg *config.Config, colName string) error {
+	if !isWithinRoot(canonVault, canonOut) {
+		return nil
+	}
+	rel, err := filepath.Rel(canonVault, canonOut)
+	if err != nil {
+		return err
+	}
+	relSlash := filepath.ToSlash(rel)
+
+	// 1. Neutral non-underscore probes (immune to block patterns like "**/_*.md").
+	if cfg.ScopeAdmits(relSlash+"/meninx-probe.md") || cfg.ScopeAdmits(relSlash+"/sub/meninx-probe.md") {
+		return fmt.Errorf("output directory %q overlaps scoped root collection %q", canonOut, colName)
+	}
+
+	// 2. In allow mode, check static directory prefixes of every allow pattern (catches
+	//    e.g. --out content --clean when scope.patterns contains "content/posts/**").
+	if cfg.Scope.Mode == config.ScopeAllow {
+		for _, pat := range cfg.Scope.Patterns {
+			pref := staticGlobPrefix(pat)
+			if pref == "" {
+				continue
+			}
+			if slashPathsOverlap(relSlash, pref) {
+				return fmt.Errorf("output directory %q overlaps allow-scope pattern %q in root collection %q", canonOut, pat, colName)
+			}
+		}
+	}
+
+	// 3. If canonOut already exists on disk, refuse if it contains any scoped Markdown document.
+	if info, statErr := os.Stat(canonOut); statErr == nil && info.IsDir() {
+		var foundScoped string
+		_ = filepath.WalkDir(canonOut, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || foundScoped != "" {
+				return nil
+			}
+			if d.IsDir() {
+				if d.Name() == ".git" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.EqualFold(path.Ext(d.Name()), ".md") {
+				if relMD, err := filepath.Rel(canonVault, p); err == nil {
+					if cfg.ScopeAdmits(filepath.ToSlash(relMD)) {
+						foundScoped = filepath.ToSlash(relMD)
+						return filepath.SkipAll
+					}
+				}
+			}
+			return nil
+		})
+		if foundScoped != "" {
+			return fmt.Errorf("output directory %q contains scoped markdown file %q", canonOut, foundScoped)
+		}
+	}
+
+	return nil
+}
+
+func staticGlobPrefix(pat string) string {
+	norm := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(pat))), "/")
+	if norm == "" || norm == "." {
+		return ""
+	}
+	var segs []string
+	for _, seg := range strings.Split(norm, "/") {
+		if strings.ContainsAny(seg, "*?[") {
+			break
+		}
+		segs = append(segs, seg)
+	}
+	return strings.Join(segs, "/")
+}
+
+func slashPathsOverlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func ensureRealDirUnder(absOut, realOutCanon, targetDir string, clean bool) error {
 	if targetDir == absOut {
 		return nil
 	}
@@ -226,7 +370,15 @@ func ensureRealDirUnder(absOut, realOutCanon, targetDir string) error {
 				return fmt.Errorf("refusing to traverse symlink directory %q inside output dir", cur)
 			}
 			if !linfo.IsDir() {
-				return fmt.Errorf("path %q exists as a file, cannot create subdirectory", cur)
+				if !clean {
+					return fmt.Errorf("path %q exists as a file, cannot create subdirectory", cur)
+				}
+				if err := os.Remove(cur); err != nil {
+					return err
+				}
+				if err := os.Mkdir(cur, 0o755); err != nil {
+					return err
+				}
 			}
 			continue
 		}

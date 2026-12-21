@@ -156,10 +156,14 @@ func isIgnoredLink(raw vault.RawLink, ignorePrefixes []string) bool {
 // ResolveLink resolves a single RawLink from src against the indexed Vault.
 func (g *Graph) ResolveLink(src *vault.Document, raw vault.RawLink) ResolvedLink {
 	target := strings.TrimSpace(raw.Target)
+	// Strip query string BEFORE PathUnescape so malformed % sequences in query params
+	// cannot abort path unescaping, then strip again in case %3f decoded into a query.
+	if q := strings.IndexByte(target, '?'); q != -1 {
+		target = target[:q]
+	}
 	if unescaped, err := url.PathUnescape(target); err == nil {
 		target = unescaped
 	}
-	// Strip query string if present on internal links.
 	if q := strings.IndexByte(target, '?'); q != -1 {
 		target = target[:q]
 	}
@@ -193,9 +197,18 @@ func (g *Graph) ResolveLink(src *vault.Document, raw vault.RawLink) ResolvedLink
 }
 
 func (g *Graph) resolveVaultRootLink(target string) (*vault.Document, bool) {
+	cleanedRoot := path.Clean(target)
+	if !strings.HasPrefix(cleanedRoot, "/") {
+		cleanedRoot = "/" + cleanedRoot
+	}
+	// Normalize trailing /index.html so /log/slug/index.html resolves identically to /log/slug/.
+	if strings.HasSuffix(strings.ToLower(cleanedRoot), "/index.html") {
+		cleanedRoot = cleanedRoot[:len(cleanedRoot)-len("index.html")]
+	}
+
 	// 1. Check collection url_prefix mappings (e.g., /log/<slug>/ -> posts/<slug>/index.md).
 	for _, pe := range g.urlPrefixes {
-		trimmedTarget := target
+		trimmedTarget := cleanedRoot
 		if !strings.HasSuffix(trimmedTarget, "/") {
 			trimmedTarget += "/"
 		}
@@ -213,7 +226,7 @@ func (g *Graph) resolveVaultRootLink(target string) (*vault.Document, bool) {
 	}
 
 	// 2. Direct vault-relative path lookup.
-	cleaned := strings.TrimPrefix(path.Clean(target), "/")
+	cleaned := strings.TrimPrefix(cleanedRoot, "/")
 	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return nil, false
 	}

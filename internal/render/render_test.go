@@ -174,9 +174,9 @@ Link to [Target](/notes/sample.md#sec) and wikilink [[sample|Sample Alias]] and 
 }
 
 func TestUnicodeGitHubHeadingIDs(t *testing.T) {
-	md := `## Primeiras Certificações
+	md := `## Notas e Certificações
 
-## Appendix A: Program Charter Example
+## Appendix A: Architecture Overview
 
 ## Hi, I'm Example Author
 
@@ -196,8 +196,8 @@ func TestUnicodeGitHubHeadingIDs(t *testing.T) {
 	}
 
 	wantIDs := []string{
-		"primeiras-certificações",
-		"appendix-a-program-charter-example",
+		"notas-e-certificações",
+		"appendix-a-architecture-overview",
 		"hi-im-example-author",
 		"snake_case_heading",
 		"duplicate-title",

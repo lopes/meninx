@@ -752,12 +752,11 @@ func (c *Config) finalizeAndValidate() error {
 			col.Template = normTpl
 		}
 		if col.URLPrefix != "" {
-			if !strings.HasPrefix(col.URLPrefix, "/") {
-				col.URLPrefix = "/" + col.URLPrefix
+			normPref, err := validateCollectionURLPrefix(name, col.URLPrefix)
+			if err != nil {
+				return err
 			}
-			if !strings.HasSuffix(col.URLPrefix, "/") {
-				col.URLPrefix += "/"
-			}
+			col.URLPrefix = normPref
 		}
 		if col.AllowAuxiliaryMDPattern != "" {
 			re, err := regexp.Compile(col.AllowAuxiliaryMDPattern)
@@ -1005,19 +1004,97 @@ func (c *Config) validateBuild() error {
 }
 
 func validateOptionalAssetRef(field string, val *string) error {
-	trimmed := strings.TrimSpace(*val)
-	*val = trimmed
-	if trimmed == "" {
-		return nil
+	norm, err := ValidateAssetRef(field, *val)
+	if err != nil {
+		return err
 	}
-	if strings.ContainsRune(trimmed, 0) || strings.ContainsAny(trimmed, "\r\n") {
-		return fmt.Errorf("%s %q contains invalid control characters", field, trimmed)
-	}
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "vbscript:") {
-		return fmt.Errorf("%s %q uses a disallowed URL scheme", field, trimmed)
-	}
+	*val = norm
 	return nil
+}
+
+// ValidateAssetRef enforces a strict allowlist for optional image/favicon asset references:
+// empty, root-relative (/path), clean relative path without scheme or parent traversal,
+// or an http:// / https:// URL with a non-empty host. Rejects control chars, whitespace,
+// backslashes, protocol-relative // URLs, and non-HTTP schemes (javascript:, data:, file:, etc.).
+func ValidateAssetRef(field, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("%s %q contains disallowed control characters", field, raw)
+		}
+	}
+	if strings.ContainsAny(trimmed, " \t\\") {
+		return "", fmt.Errorf("%s %q contains disallowed whitespace or backslash", field, raw)
+	}
+	if strings.HasPrefix(trimmed, "//") {
+		return "", fmt.Errorf("%s %q must not be a protocol-relative URL", field, raw)
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		for _, seg := range strings.Split(trimmed, "/") {
+			if seg == ".." {
+				return "", fmt.Errorf("%s %q must not contain parent traversal (..)", field, raw)
+			}
+		}
+		return trimmed, nil
+	}
+	// If a colon appears before any slash, treat it as a URL scheme and allow only http/https.
+	colonIdx := strings.IndexByte(trimmed, ':')
+	slashIdx := strings.IndexByte(trimmed, '/')
+	if colonIdx != -1 && (slashIdx == -1 || colonIdx < slashIdx) {
+		u, err := url.Parse(trimmed)
+		if err != nil {
+			return "", fmt.Errorf("%s %q is not a valid URL: %w", field, raw, err)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return "", fmt.Errorf("%s %q uses disallowed URL scheme %q", field, raw, u.Scheme)
+		}
+		if u.Host == "" || u.Hostname() == "" {
+			return "", fmt.Errorf("%s %q must include a valid host", field, raw)
+		}
+		return trimmed, nil
+	}
+	// Clean relative path (no parent traversal).
+	diskPart := trimmed
+	if idx := strings.IndexAny(diskPart, "?#"); idx != -1 {
+		diskPart = diskPart[:idx]
+	}
+	for _, seg := range strings.Split(diskPart, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("%s %q must not contain parent traversal (..)", field, raw)
+		}
+	}
+	return trimmed, nil
+}
+
+func validateCollectionURLPrefix(colName, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("collection %q invalid url_prefix %q: contains control characters", colName, raw)
+		}
+	}
+	if strings.ContainsAny(trimmed, "?#\\ \t") {
+		return "", fmt.Errorf("collection %q invalid url_prefix %q: contains disallowed characters", colName, raw)
+	}
+	if strings.Contains(trimmed, "//") {
+		return "", fmt.Errorf("collection %q invalid url_prefix %q: must not contain //", colName, raw)
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == ".." || seg == "." {
+			return "", fmt.Errorf("collection %q invalid url_prefix %q: must not contain %q segments", colName, raw, seg)
+		}
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	if !strings.HasSuffix(trimmed, "/") {
+		trimmed += "/"
+	}
+	return trimmed, nil
 }
 
 func normalizeBuildPageURL(idx int, raw string) (normURL, outFile string, err error) {
