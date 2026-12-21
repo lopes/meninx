@@ -417,6 +417,24 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 	if strings.Index(expHTML, `class="meninx-explorer-main"`) > strings.Index(expHTML, `class="meninx-sidebar"`) {
 		t.Fatalf("explorer listing must precede right sidebar")
 	}
+	// Sidebar tags widget and hierarchical tag groups start collapsed by default.
+	if !strings.Contains(expHTML, `<details class="meninx-card meninx-tags-widget" aria-label="Tag navigator">`) {
+		t.Fatalf("expected tags widget collapsed by default on /all")
+	}
+	if !strings.Contains(expHTML, `<details class="meninx-tag-group">`) {
+		t.Fatalf("expected hierarchical tag groups collapsed by default on /all")
+	}
+	// Filtering by a subtag auto-opens both the outer Tags widget and the matching domain group.
+	tagRec := httptest.NewRecorder()
+	h.ServeHTTP(tagRec, newLocalRequest(http.MethodGet, "/c/notes?tag=eng:go"))
+	if tagRec.Code != http.StatusOK {
+		t.Fatalf("GET /c/notes?tag=eng:go returned %d", tagRec.Code)
+	}
+	tagHTML := tagRec.Body.String()
+	if !strings.Contains(tagHTML, `<details class="meninx-card meninx-tags-widget" aria-label="Tag navigator" open>`) ||
+		!strings.Contains(tagHTML, `<details class="meninx-tag-group" open>`) {
+		t.Fatalf("expected active tag filter to auto-open tags widget and matching domain group")
+	}
 	for _, q := range []string{"/all?filter=errors", "/all?filter=warnings", "/all?filter=violations", "/all?filter=queue"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, q))

@@ -61,6 +61,7 @@ type tagTreeNode struct {
 	FullTag  string
 	Count    int
 	URL      string
+	Expanded bool
 	Children []tagTreeNode
 }
 
@@ -446,7 +447,7 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		return basePath
 	}
 
-	tagTree := buildHierarchicalTagTree(tagCounts, s.cfg.Tags.Delimiter, func(tag string) string {
+	tagTree := buildHierarchicalTagTree(tagCounts, s.cfg.Tags.Delimiter, selectedTag, func(tag string) string {
 		return buildURL(map[string]string{"tag": tag})
 	})
 
@@ -1287,7 +1288,7 @@ func writeJSONResponse(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
-func buildHierarchicalTagTree(counts map[string]int, delim string, urlFor func(string) string) []tagTreeNode {
+func buildHierarchicalTagTree(counts map[string]int, delim, selectedTag string, urlFor func(string) string) []tagTreeNode {
 	type group struct {
 		domain   string
 		total    int
@@ -1336,11 +1337,13 @@ func buildHierarchicalTagTree(counts map[string]int, delim string, urlFor func(s
 			}
 			return children[i].Label < children[j].Label
 		})
+		expanded := selectedTag == g.domain || (delim != "" && strings.HasPrefix(selectedTag, g.domain+delim))
 		nodes = append(nodes, tagTreeNode{
 			Label:    g.domain,
 			FullTag:  g.domain,
 			Count:    g.total,
 			URL:      urlFor(g.domain),
+			Expanded: expanded,
 			Children: children,
 		})
 	}

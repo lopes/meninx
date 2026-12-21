@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Collapsible Sidebar Tag Navigator (`internal/server`, `web/`):**
+  - Made the Explorer/Collection right-sidebar **Tags** card and nested hierarchical tag groups collapsible via native `<details>`/`<summary>` (all collapsed by default, auto-expanding when a tag filter is active).
 - **CLI ↔ Web UI & AI-Agent Parity (`internal/{config,insights,server}`, `cmd/meninx`, `AGENTS.md`):**
   - Added `meninx inspect <path|slug> [--json]` for surgical single-document inspection (frontmatter, metadata, word bounds, headings, inbound/outbound/unresolved links, markers, entries, bundle assets, and diagnostics) resolving by vault path, bundle dir, `<collection>/<slug>`, or unique bare slug.
   - Added `meninx config [-c <col>] [--json]` to introspect active config source, vault root, scope, serve theme mode, collections, overrides, templates, and rules in one deterministic call.
