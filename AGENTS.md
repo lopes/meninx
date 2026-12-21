@@ -1,6 +1,6 @@
 # AGENTS.md — Meninx Repository Guide
 
-Authoritative product specification: [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md).
+Authoritative product specifications: [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md) and [docs/rfc-002-meninx-build.md](docs/rfc-002-meninx-build.md).
 
 ## 1. Product Invariants
 
@@ -11,9 +11,9 @@ Authoritative product specification: [docs/rfc-001-meninx.md](docs/rfc-001-menin
    - `go.yaml.in/yaml/v3`
    - `github.com/fsnotify/fsnotify`
    Do not add any other external Go module without explicit approval (enforced by [arch_test.go](arch_test.go)).
-3. **Strictly non-extensible:** Closed typed YAML rule catalog only—no plugins, scripting, webhooks, or custom rule DSLs.
-4. **Strictly non-mutating on existing files:** `serve`, `search`, `list`, `stats`, `check`, and `graph` are read-only. `new` uses `O_CREATE|O_EXCL` and never overwrites or appends to existing files.
-5. **Ephemeral, offline HTML workspace (`serve`):** Loopback `127.0.0.1` default, `GET`/`HEAD` + SSE only, strict offline CSP (`default-src 'self'`), `filepath.EvalSymlinks` confinement to vault root, vendored `//go:embed` frontend assets, zero generated HTML on disk.
+3. **Strictly non-extensible:** Closed typed YAML rule catalog and fixed built-in site HTML only—no plugins, user HTML templates, shortcodes, scripting, webhooks, or custom rule DSLs.
+4. **Strictly non-mutating on existing vault files:** `serve`, `search`, `list`, `stats`, `check`, `inspect`, `config`, and `graph` are read-only. `new` uses `O_CREATE|O_EXCL` and never overwrites or appends to existing files. `build` writes exclusively inside its validated `out_dir` target while keeping all vault source files read-only.
+5. **Ephemeral, offline HTML workspace (`serve` & `serve --site`):** Loopback `127.0.0.1` default, `GET`/`HEAD` (+ SSE in workspace mode) only, strict offline CSP (`default-src 'self'`, `script-src 'self'`), `filepath.EvalSymlinks` confinement to vault root, vendored `//go:embed` frontend assets, zero generated HTML on disk.
 6. **Synthetic fixtures only:** All tests, fixtures, and documentation must use synthetic RFC 5737 / `example.com` / dummy slugs. Never copy private vault content or workstation paths into this repository (enforced by [hygiene_test.go](hygiene_test.go)).
 
 ---
@@ -24,35 +24,37 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
 
 | Path | Layer & Responsibility | Allowed Imports |
 | :--- | :--- | :--- |
-| [`web/`](web/) | **Embedded Assets:** HTML templates, default light/dark theme + `.meninx-shell` CSS, vanilla JS, vendored Mermaid/KaTeX (`//go:embed`). | Stdlib (`embed`) only. Zero internal or third-party imports. |
-| [`internal/config/`](internal/config/) | **Configuration & Schema:** 5-tier precedence loader, strict YAML schema, stdlib `**` glob matcher, scope (`allow`/`block`), ownership, overrides, validation, typed `*config.Error`. | Stdlib (no `net/http`, `os/exec`), `go.yaml.in/yaml/v3`. Zero internal imports. |
+| [`web/`](web/) | **Embedded Assets:** Workspace templates (`templates/`), fixed public site templates (`site_templates/`), default workspace & site CSS (`default.css`, `shell.css`, `site-default.css`), vanilla JS (`theme-init.js`, `app.js`, `charts.js`, `site.js`), vendored Mermaid/KaTeX (`//go:embed`). | Stdlib (`embed`) only. Zero internal or third-party imports. |
+| [`internal/config/`](internal/config/) | **Configuration & Schema:** 5-tier precedence loader, strict YAML schema (including opt-in `build:` block & origin-only `ValidateBaseURL`), stdlib `**` glob matcher, scope (`allow`/`block`), ownership, overrides, validation, typed `*config.Error`. | Stdlib (no `net/http`, `os/exec`), `go.yaml.in/yaml/v3`. Zero internal imports. |
 | [`internal/gitmeta/`](internal/gitmeta/) | **Git Metadata:** Read-only `git diff --cached -z` and `git log` inspection. | Stdlib (no `net/http`). Zero internal or third-party imports. |
 | [`internal/vault/`](internal/vault/) | **Vault Scanner & AST:** `EvalSymlinks` confinement, UTF-8 validation, YAML frontmatter, Goldmark AST extraction, dated entries, bundle assets, typed `*vault.Error`. | `internal/config`, stdlib (no `net/http`, `os/exec`), `goldmark`, `go.yaml.in/yaml/v3`. |
 | [`internal/scaffold/`](internal/scaffold/) | **Exclusive Scaffolder:** `O_CREATE\|O_EXCL` template rendering with target-derived vars and symlink confinement, typed `*scaffold.Error`. | `internal/config`, stdlib (no `net/http`, `os/exec`). Zero third-party imports. |
 | [`internal/graph/`](internal/graph/) | **Knowledge Graph:** Cross-collection AST link resolver, `url_prefix`, backlinks, orphans, clusters. | `internal/config`, `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
 | [`internal/search/`](internal/search/) | **Search Engine:** Field-weighted BM25 + `--regex` search over documents and dated entries. | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
-| [`internal/render/`](internal/render/) | **Markdown Renderer:** Goldmark pipeline (GFM, alerts, TOC, direct Chroma CSS-class renderer, Mermaid, KaTeX passthrough, `allow_unsafe_html`). | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`), `goldmark`, `chroma/v2`. |
+| [`internal/render/`](internal/render/) | **Markdown Renderer:** Goldmark pipeline (GFM, Unicode GitHub-style heading IDs, Typographer-aware alerts, TOC, direct Chroma CSS-class renderer, Mermaid, KaTeX passthrough, conditional `HasMath`/`HasMermaid`, `allow_unsafe_html`). | `internal/vault`, pure stdlib (no `os`, `os/exec`, `net/http`), `goldmark`, `chroma/v2`. |
 | [`internal/rules/`](internal/rules/) | **Rule Engine:** Closed declarative rule evaluator, `--staged` / collection filtering, diagnostics. | `internal/config`, `internal/vault`, `internal/graph`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
 | [`internal/insights/`](internal/insights/) | **Vault Insights:** Pure shared analytics (hubs, orphans, weak links, attention docs, word/link histograms, tag domains, collection summaries) consumed identically by CLI and HTTP server. | `internal/config`, `internal/vault`, `internal/graph`, `internal/rules`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
-| [`internal/server/`](internal/server/) | **Offline HTTP Workspace:** Loopback HTTP server, JSON APIs, confined user CSS & local image serving, `fsnotify` + SSE live-reload. | `internal/{config,gitmeta,graph,insights,render,rules,search,vault}`, `web`, stdlib (no `os/exec`), `fsnotify`. **Never imports `internal/scaffold`.** |
-| [`cmd/meninx/`](cmd/meninx/) | **CLI Entrypoint:** Flag parsing, command dispatch, deterministic exit codes, `--json` error envelope (`{"ok": false, ...}`). | `internal/{config,gitmeta,graph,insights,rules,scaffold,search,server,vault}`, stdlib (no `net/http`). Zero third-party imports. |
+| [`internal/site/`](internal/site/) | **Static Site Builder:** Opt-in allowlist assembly, unconditional private/draft link isolation, route/tag collision detection, asset & BYO stylesheet/font copying, conditional self-hosted KaTeX/Mermaid, deterministic RSS 2.0 & sitemap, fixed semantic HTML templates, safe write-then-prune disk writer, typed `*site.Error`. | `internal/{config,graph,render,vault}`, `web`, stdlib (no `net/http`, `os/exec`). Zero third-party imports. |
+| [`internal/server/`](internal/server/) | **Offline HTTP Workspace & Site Preview:** Loopback HTTP workspace (`Server`), lightweight RAM-only static site preview (`SiteServer` for `serve --site`), JSON APIs, confined user CSS & local image serving, `fsnotify` reload. | `internal/{config,gitmeta,graph,insights,render,rules,search,site,vault}`, `web`, stdlib (no `os/exec`), `fsnotify`. **Never imports `internal/scaffold`.** |
+| [`cmd/meninx/`](cmd/meninx/) | **CLI Entrypoint:** Flag parsing, command dispatch, deterministic exit codes, `--json` error envelope (`{"ok": false, ...}`). | `internal/{config,gitmeta,graph,insights,rules,scaffold,search,server,site,vault}`, stdlib (no `net/http`). Zero third-party imports. |
 
 ---
 
 ## 3. Golden Rules
 
 1. **Never Crash on Hostile Input + Strict `--json` Error Contract:**
-   - Malformed/non-mapping YAML, invalid UTF-8 bytes, symlink escapes, and missing paths must return typed domain errors (`*config.Error`, `*vault.Error`, `*scaffold.Error`)—never unhandled panics.
-   - Whenever `--json` (or `graph --format json`) is active, every failure exit path must emit valid JSON on `stdout` (`{"ok": false, "command": "...", "error": "..."}`) before exiting deterministically (`1` for rule/scaffold/runtime failures, `2` for flag/config/usage/load errors).
+   - Malformed/non-mapping YAML, invalid UTF-8 bytes, symlink escapes, private link leaks, route collisions, and missing paths must return typed domain errors (`*config.Error`, `*vault.Error`, `*scaffold.Error`, `*site.Error`)—never unhandled panics.
+   - Whenever `--json` (or `graph --format json`) is active, every failure exit path must emit valid JSON on `stdout` (`{"ok": false, "command": "...", "error": "..."}`) before exiting deterministically (`1` for rule/scaffold/build/runtime failures, `2` for flag/config/usage/load errors).
    - Prove every parser or CLI hardening fix with a table-driven test in [cmd/meninx/adversarial_test.go](cmd/meninx/adversarial_test.go).
 2. **Strict Test-Driven Development (`Red -> Green -> Refactor`):**
    - Write a failing unit or adversarial test first, implement the minimal change to turn it green, then refactor while keeping all verification gates at 0 errors.
 3. **Every Capability Is CLI + `--json` Drivable (Web UI ↔ CLI Parity):**
    - Everything rendered in the browser workspace must have an equivalent deterministic CLI + `--json` path—never leave vault analytics, schema metadata, or backlink views exclusively inside `internal/server`:
-     - `meninx config [-c <col>] --json` — Introspect active config source, scope, serve settings, collections, templates, and rules.
+     - `meninx config [-c <col>] --json` — Introspect active config source, scope, serve/build settings, collections, templates, and rules.
      - `meninx inspect <path|slug> --json` — Deep single-document inspection (frontmatter, bounds, headings, inbound/outbound/unresolved links, diagnostics, markers, bundle assets).
      - `meninx stats [-c <col>] [--tags] [--links] [--insights] --json` — Vault health summary, hubs, orphans, weak links, outliers, histograms, and tag domains (shared via `internal/insights`).
      - `meninx list [-c <col>] [--tag ...] [--min-links N] [--max-links N] [--limit N] [--draft|--orphan|--has-errors|--has-warnings|--has-markers] [--entries] --json` — Filterable, sortable inventory.
+     - `meninx build [--out <dir>] [--clean] [--drafts] [--base-url <url>] --json` — Build configured public collections & standalone pages into a deterministic static site.
      - `meninx search <query> [--entries] [--regex] --json` · `meninx graph --format json` · `meninx check [--staged] --json` · `meninx new <col> [target] [--dry-run] --json`.
 4. **Minimalist Dependency Gate:**
    - Solve problems with the Go standard library first. Never add a module to `go.mod` without explicit maintainer approval; [arch_test.go](arch_test.go) fails `go test` on any unapproved direct dependency or third-party import.

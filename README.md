@@ -26,10 +26,10 @@ In anatomy, a **meninx** *(singular of meninges)* is one of the three thin, prot
 Plain-text Markdown knowledge bases usually break down in one of two directions: brittle piles of ad-hoc shell aliases and static-site-generator hacks, or sprawling Electron/plugin platforms that invite endless tinkering instead of writing. **meninx** takes a strict third path — a thin structural layer around your plain-text files that keeps editors as editors, Git as history, static-site generators as compilers, and vaults as pure data + config:
 
 - **Pure Data + Config Separation:** Install one external `CGO_ENABLED=0` binary; zero scripts, virtualenvs, or tool code live inside your Markdown repository.
-- **Strictly Non-Mutating on Existing Files:** `check`, `list`, `stats`, `search`, `graph`, and `serve` open files read-only. Only `new` writes to disk, exclusively via `O_CREATE|O_EXCL`.
+- **Strictly Non-Mutating on Existing Vault Files:** `check`, `list`, `stats`, `search`, `graph`, `inspect`, `config`, and `serve` open files read-only. `new` uses `O_CREATE|O_EXCL`, and opt-in `build` writes exclusively inside its validated `out_dir` target.
 - **Closed Declarative Catalog:** Collections, layouts (`flat`, `bundle`, `tree`, `single_file`), frontmatter schemas, hierarchical tags, word-count bounds, headings, dated entries, AST-parsed links, and bundle companion assets live in one static YAML file.
-- **100% Offline & Ephemeral Workspace:** `serve` binds `127.0.0.1` only, restricts HTTP to `GET`/`HEAD` + SSE, enforces strict offline CSP (`default-src 'self'`), confines every file via `filepath.EvalSymlinks`, embeds all frontend assets via `//go:embed`, and writes zero HTML to disk.
-- **Zero-Collision Styling Contract:** Ships a crisp embedded light/dark theme used *only* when `serve.stylesheets` is omitted; specifying `serve.stylesheets` disables the default theme completely so your own CSS renders verbatim (or `[]` for bare semantic HTML).
+- **100% Offline Workspace & Optional Static Publishing:** `serve` binds `127.0.0.1` only (`GET`/`HEAD` + SSE, strict offline CSP `default-src 'self'`, `filepath.EvalSymlinks` confinement, zero HTML on disk). Opt-in `build` and `serve --site` publish designated public collections into a deterministic, zero-CDN static site with fixed semantic HTML and hard private-link isolation.
+- **Zero-Collision Styling Contract:** Ships embedded light/dark themes used *only* when `serve.stylesheets` or `build.stylesheets` is omitted; specifying paths disables the default theme completely so your own CSS and sibling fonts render verbatim (or `[]` for bare semantic HTML).
 
 ---
 
@@ -144,13 +144,36 @@ theme: default
 docs: 42
 ```
 
+### 6. Minimalist Static Site Publishing (`build` & `serve --site`)
+
+Declare an opt-in `build:` allowlist in `config.yaml` to compile designated public collections and standalone pages into a self-contained, zero-CDN static site (RSS 2.0 `/index.xml`, `/sitemap.xml`, `/404.html`, tag archives, pagination, conditional self-hosted KaTeX/Mermaid, `?v=<hash8>` cache busting, and BYO CSS + sibling fonts) without learning a template language:
+
+```yaml
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  out_dir: ".cache/site"
+  title: "example.log"
+  description: "Notes and essays on systems and security."
+  static_dir: ".config/meninx/site/static"
+  stylesheets: [".config/meninx/site/styles/site.css"]
+  pages:
+    - { collection: "pages", slug: "about", url: "/about/", nav: "About" }
+```
+
+```bash
+meninx build --clean --json          # deterministic static output (hard-fails on private/draft link leaks)
+meninx serve --site --drafts         # RAM-only preview of exact built bytes on 127.0.0.1 (zero disk writes)
+```
+
 ### CLI Reference
 
 Every query verb supports `--config <path>`, `-c / --collection <name>`, and `--json` (before or after the subcommand):
 
 | Command | Purpose | Key Flags |
 | :--- | :--- | :--- |
-| `meninx serve [file\|dir]` | Start ephemeral offline HTML workspace on `127.0.0.1` | `--host`, `--port 1313`, `--open`, `--dry-run` |
+| `meninx serve [file\|dir]` | Start ephemeral offline HTML workspace (or `--site` RAM-only public site preview) on `127.0.0.1` | `--site`, `--drafts`, `--host`, `--port 1313`, `--open`, `--dry-run` |
+| `meninx build` | Build configured public collections & standalone pages into a deterministic static site | `--out`, `--clean`, `--drafts`, `--base-url`, `--json` |
 | `meninx check` | Validate declarative rules (exit `0` clean, `1` errors, `2` config/usage) | `-c`, `--staged`, `--json` |
 | `meninx list` | Filterable, sortable document or dated-entry inventory | `-c`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-warnings`, `--has-markers`, `--min-links`, `--max-links`, `--limit`, `--sort`, `--json` |
 | `meninx stats` | Quantitative dashboard (counts, drafts, orphans, tags, links, insights) | `-c`, `--tags`, `--links`, `--insights`, `--json` |
@@ -408,16 +431,16 @@ collections:
 >
 > `meninx` is intentionally narrow by contract:
 > - **No in-browser editing or file mutation:** It will never provide a WYSIWYG editor, auto-formatter, or automated link-rewriting `mv`. Existing files are strictly read-only.
-> - **No plugins, scripting, or custom rule DSLs:** All behavior is configured through the closed typed YAML catalog—no Lua/JS runtimes, webhooks, or third-party theme engines.
-> - **No static HTML export (`build`):** The HTML workspace is strictly ephemeral in RAM (`serve`); static site publishing belongs to dedicated compilers like Hugo.
+> - **No plugins, user HTML templates, or custom DSLs:** All behavior is configured through the closed typed YAML catalog and fixed built-in semantic HTML—no user template engine, shortcodes, Lua/JS runtimes, webhooks, or third-party theme packages.
+> - **No zero-config publishing or network deploys:** `build` is strictly opt-in via an explicit `build:` allowlist, never runs on unconfigured vaults, and never calls Cloudflare, GitHub, S3, or external CDN APIs.
 > - **No network calls, telemetry, or binary index databases:** Zero runtime external requests, zero CDN assets, and zero SQLite/cache files written into your vault.
-> - **No image decoding or infrastructure deployment:** Asset rules inspect filenames and byte sizes via stdlib `os.Stat` only.
+> - **No image decoding or asset bundlers:** Asset rules inspect filenames and byte sizes via stdlib `os.Stat` only; `build` copies assets verbatim without Sass/Tailwind/JS bundling or image resizing.
 
 ---
 
 ## Governance
 
-- **Product Specification:** [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md)
+- **Product Specifications:** [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md) · [docs/rfc-002-meninx-build.md](docs/rfc-002-meninx-build.md)
 - **Engineering Guardrails & Architecture Map:** [AGENTS.md](AGENTS.md)
 - **Contributing Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Security Policy:** [SECURITY.md](SECURITY.md)

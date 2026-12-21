@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Minimalist Static Site Publishing (`internal/site`, `web/site_templates/`, `cmd/meninx` — [RFC-002](docs/rfc-002-meninx-build.md)):**
+  - Added opt-in top-level `build:` configuration (`collections`, `base_url`, `out_dir`, `title`, `description`, `author`, `language`, `image`, `favicon`, `footer`, `page_size`, `stylesheets`, `static_dir`, `pages`, `links`) with strict `KnownFields(true)` decoding, origin-only `ValidateBaseURL`, `single_file` rejection in `build.collections`, reserved-route collision checks, and `meninx config --json` visibility.
+  - Added `meninx build [--out <dir>] [--clean] [--drafts] [--base-url <url>] [--json]` generating deterministic static sites (paginated homepage, tag archives, collection `url_prefix` permalinks, standalone pages from existing collections, RSS 2.0 `/index.xml`, `/sitemap.xml`, `/404.html`, `?v=<sha256[:8]>` cache-busted assets, bundle/relative image copying, `static_dir`, tri-state BYO CSS + per-stylesheet isolated sibling fonts, and conditional self-hosted KaTeX/Mermaid).
+  - Added unconditional private-collection and excluded-draft link isolation iterating `doc.Links` directly via `graph.ResolveLink` (immune to `ignore_prefixes`), route and tag-slug collision rejection, `EvalSymlinks` vault confinement, `os.Lstat` symlink `out_dir` rejection, ancestor/`.git`/collection `--clean` guards, and write-then-prune output persistence.
+  - Added fixed semantic HTML templates (`web/site_templates/{base,listing,single,404}.html`), embedded light/dark default stylesheet (`web/static/site-default.css`), strict-CSP external `web/static/site.js` (theme toggle, Copy buttons on `.highlight` and `.article-body pre:not(.mermaid)`, TOC scroll-spy, conditional KaTeX & Mermaid with `--mermaid-*` CSS vars), and parameterized shared `web/static/theme-init.js`.
+  - Added `meninx serve --site [--drafts]` backed by a lightweight RAM-only `internal/server.SiteServer` serving exact untouched build bytes with atomic `fsnotify` reload, zero disk writes, zero SSE/HTML injection, 301 trailing-slash redirects, 404 responses, and strict offline CSP.
+
+### Fixed
+
+- **Unicode GitHub-Style Heading IDs (`internal/render/heading_ids.go`):** Preserved Unicode letters and numbers (e.g., `#primeiras-certificações`) plus `_` and `-` with deterministic `-1`/`-2` deduplication and Typographer-unescaped TOC heading labels across `serve` and `build`.
+- **Alert Custom Titles with Typographer (`internal/render/alerts.go`):** Accepted Typographer-emitted `*ast.String` nodes alongside `*ast.Text` on alert line 1 with strict line-1 boundary preservation and entity unescaping, supporting apostrophes, quotes, dashes, ellipses, and nested code/Mermaid blocks inside alerts.
+- **Conditional Math & Mermaid Asset Loading (`internal/render`, `internal/server`, `internal/site`):** Populated `render.Result.HasMath` and `render.Result.HasMermaid` during AST traversal and wired both `meninx serve` and `meninx build` to load KaTeX and Mermaid strictly on pages that require them.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added
