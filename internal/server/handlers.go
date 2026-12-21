@@ -116,6 +116,10 @@ type explorerPageData struct {
 	BasePath               string
 	SelectedTag            string
 	ClearTagURL            string
+	ShowDateFilter         bool
+	Since                  string
+	Until                  string
+	ClearDateURL           string
 	Stats                  explorerStats
 	StatItems              []statLink
 	ShowCollectionOverview bool
@@ -355,6 +359,11 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	var wordCounts []int
 	var connectedCount, totalWords int
 	hasAnyEntries := false
+	if colFilter != "" {
+		if col := s.cfg.Collections[colFilter]; col != nil && col.Rules.Entries.Enabled() {
+			hasAnyEntries = true
+		}
+	}
 	var queueDocs []*vault.Document
 
 	for _, doc := range snap.vault.Docs {
@@ -574,6 +583,10 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		BasePath:               basePath,
 		SelectedTag:            selectedTag,
 		ClearTagURL:            buildURL(map[string]string{"tag": ""}),
+		ShowDateFilter:         (colFilter != "" && hasAnyEntries) || entriesView,
+		Since:                  since,
+		Until:                  until,
+		ClearDateURL:           buildURL(map[string]string{"since": "", "until": ""}),
 		Stats:                  stats,
 		StatItems:              statItems,
 		ShowCollectionOverview: showCollectionOverview,

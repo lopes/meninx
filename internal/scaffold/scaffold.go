@@ -174,6 +174,12 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	case config.LayoutTree:
 		relToCol = target + ".md"
 		relPath = joinVaultRel(col.Path, relToCol)
+		if col.MaxDepth > 0 {
+			depth := strings.Count(relToCol, "/") + 1
+			if depth > col.MaxDepth {
+				return nil, wrapErr(col.Name, target, fmt.Errorf("%w: target %q exceeds collection %q max_depth %d (depth %d)", ErrInvalidTarget, relToCol, col.Name, col.MaxDepth, depth))
+			}
+		}
 	case config.LayoutSingleFile:
 		relToCol = path.Base(col.Path)
 		relPath = col.Path

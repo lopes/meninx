@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -106,7 +107,7 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 
 	checkedCount := len(v.Docs)
 	if staged {
-		checkedCount = len(stagedVaultPaths)
+		checkedCount = countStagedTargets(stagedVaultPaths, v)
 	} else if collection != "" {
 		checkedCount = len(v.ByCollection[collection])
 	}
@@ -137,6 +138,25 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		return 1
 	}
 	return 0
+}
+
+func countStagedTargets(stagedRelPaths []string, v *vault.Vault) int {
+	seen := make(map[string]bool, len(stagedRelPaths))
+	for _, p := range stagedRelPaths {
+		rel := strings.TrimPrefix(path.Clean(strings.TrimSpace(p)), "/")
+		if rel == "" || rel == "." {
+			continue
+		}
+		mapped := rel
+		for _, doc := range v.Docs {
+			if doc.BundleDir != "" && (rel == doc.BundleDir || strings.HasPrefix(rel, doc.BundleDir+"/")) {
+				mapped = doc.RelPath
+				break
+			}
+		}
+		seen[mapped] = true
+	}
+	return len(seen)
 }
 
 func printDiagnostic(w io.Writer, d rules.Diagnostic) {
@@ -1006,6 +1026,10 @@ func runNew(args []string, globalCfg string, globalJSON bool, stdout, stderr io.
 
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
+		emitCLIError(stdout, stderr, asJSON, "new", err.Error())
+		return 2
+	}
+	if err := validateCollectionFlag(cfg, colName); err != nil {
 		emitCLIError(stdout, stderr, asJSON, "new", err.Error())
 		return 2
 	}

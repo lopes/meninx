@@ -15,11 +15,12 @@ const (
 	bm25K1 = 1.5
 	bm25B  = 0.75
 
-	weightTitle    = 5.0
-	weightTags     = 4.0
-	weightSlug     = 3.0
-	weightHeadings = 2.0
-	weightBody     = 1.0
+	weightTitle       = 5.0
+	weightTags        = 4.0
+	weightSlug        = 3.0
+	weightFrontmatter = 2.5
+	weightHeadings    = 2.0
+	weightBody        = 1.0
 )
 
 // Options controls document and entry search filtering and ranking.
@@ -52,13 +53,15 @@ type fieldIndex struct {
 }
 
 type indexedDoc struct {
-	doc      *vault.Document
-	title    fieldIndex
-	tags     fieldIndex
-	slug     fieldIndex
-	headings fieldIndex
-	body     fieldIndex
-	headText string
+	doc         *vault.Document
+	title       fieldIndex
+	tags        fieldIndex
+	slug        fieldIndex
+	frontmatter fieldIndex
+	headings    fieldIndex
+	body        fieldIndex
+	headText    string
+	fmText      string
 }
 
 type indexedEntry struct {
@@ -78,6 +81,7 @@ type Index struct {
 	avgTitle  float64
 	avgTags   float64
 	avgSlug   float64
+	avgFM     float64
 	avgHead   float64
 	avgBody   float64
 	entryDF   map[string]int
@@ -95,7 +99,7 @@ func Build(v *vault.Vault) *Index {
 		entryDF: make(map[string]int),
 	}
 
-	var sumTitle, sumTags, sumSlug, sumHead, sumBody int
+	var sumTitle, sumTags, sumSlug, sumFM, sumHead, sumBody int
 	var sumETitle, sumETags, sumEBody int
 
 	for _, doc := range v.Docs {
@@ -105,25 +109,29 @@ func Build(v *vault.Vault) *Index {
 			hb.WriteByte(' ')
 		}
 		headText := hb.String()
+		fmText := extractFrontmatterText(doc)
 
 		id := indexedDoc{
-			doc:      doc,
-			title:    indexField(doc.Title),
-			tags:     indexTagsField(doc.Tags),
-			slug:     indexField(doc.Slug + " " + doc.RelSlug),
-			headings: indexField(headText),
-			body:     indexField(doc.Body),
-			headText: headText,
+			doc:         doc,
+			title:       indexField(doc.Title),
+			tags:        indexTagsField(doc.Tags),
+			slug:        indexField(doc.Slug + " " + doc.RelSlug),
+			frontmatter: indexField(fmText),
+			headings:    indexField(headText),
+			body:        indexField(doc.Body),
+			headText:    headText,
+			fmText:      fmText,
 		}
 		idx.docs = append(idx.docs, id)
 		sumTitle += id.title.length
 		sumTags += id.tags.length
 		sumSlug += id.slug.length
+		sumFM += id.frontmatter.length
 		sumHead += id.headings.length
 		sumBody += id.body.length
 
 		seen := make(map[string]bool)
-		for _, f := range []fieldIndex{id.title, id.tags, id.slug, id.headings, id.body} {
+		for _, f := range []fieldIndex{id.title, id.tags, id.slug, id.frontmatter, id.headings, id.body} {
 			for tok := range f.tf {
 				if !seen[tok] {
 					seen[tok] = true
@@ -160,6 +168,7 @@ func Build(v *vault.Vault) *Index {
 		idx.avgTitle = math.Max(1, float64(sumTitle)/n)
 		idx.avgTags = math.Max(1, float64(sumTags)/n)
 		idx.avgSlug = math.Max(1, float64(sumSlug)/n)
+		idx.avgFM = math.Max(1, float64(sumFM)/n)
 		idx.avgHead = math.Max(1, float64(sumHead)/n)
 		idx.avgBody = math.Max(1, float64(sumBody)/n)
 	}
@@ -170,6 +179,39 @@ func Build(v *vault.Vault) *Index {
 	}
 
 	return idx
+}
+
+func extractFrontmatterText(doc *vault.Document) string {
+	if doc == nil {
+		return ""
+	}
+	if len(doc.Frontmatter) == 0 {
+		return strings.TrimSpace(doc.Description)
+	}
+	keys := make([]string, 0, len(doc.Frontmatter))
+	for k := range doc.Frontmatter {
+		if k == "title" || k == "tags" || k == "description" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	if desc := strings.TrimSpace(doc.Description); desc != "" {
+		b.WriteString(desc)
+	}
+	for _, k := range keys {
+		if s, ok := doc.Frontmatter[k].(string); ok {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				if b.Len() > 0 {
+					b.WriteByte(' ')
+				}
+				b.WriteString(trimmed)
+			}
+		}
+	}
+	return b.String()
 }
 
 type parsedQuery struct {
@@ -262,7 +304,7 @@ func (idx *Index) SearchDocs(query string, opts Options) ([]DocHit, error) {
 			hits = append(hits, DocHit{
 				Doc:     doc,
 				Score:   1.0,
-				Snippet: buildSnippet(doc.Body, nil, nil),
+				Snippet: buildDocSnippet(doc.Body, id.fmText, nil, nil),
 			})
 			continue
 		}
@@ -281,6 +323,9 @@ func (idx *Index) SearchDocs(query string, opts Options) ([]DocHit, error) {
 			if re.MatchString(doc.Slug) || re.MatchString(doc.RelPath) {
 				score += weightSlug
 			}
+			if id.fmText != "" && re.MatchString(id.fmText) {
+				score += weightFrontmatter
+			}
 			if re.MatchString(id.headText) {
 				score += weightHeadings
 			}
@@ -291,7 +336,7 @@ func (idx *Index) SearchDocs(query string, opts Options) ([]DocHit, error) {
 				hits = append(hits, DocHit{
 					Doc:     doc,
 					Score:   roundScore(score),
-					Snippet: buildSnippet(doc.Body, nil, re),
+					Snippet: buildDocSnippet(doc.Body, id.fmText, nil, re),
 				})
 			}
 			continue
@@ -307,6 +352,7 @@ func (idx *Index) SearchDocs(query string, opts Options) ([]DocHit, error) {
 			score += idf * (weightTitle*bm25TF(id.title, tok, idx.avgTitle) +
 				weightTags*bm25TF(id.tags, tok, idx.avgTags) +
 				weightSlug*bm25TF(id.slug, tok, idx.avgSlug) +
+				weightFrontmatter*bm25TF(id.frontmatter, tok, idx.avgFM) +
 				weightHeadings*bm25TF(id.headings, tok, idx.avgHead) +
 				weightBody*bm25TF(id.body, tok, idx.avgBody))
 		}
@@ -314,7 +360,7 @@ func (idx *Index) SearchDocs(query string, opts Options) ([]DocHit, error) {
 			hits = append(hits, DocHit{
 				Doc:     doc,
 				Score:   roundScore(score),
-				Snippet: buildSnippet(doc.Body, qTokens, nil),
+				Snippet: buildDocSnippet(doc.Body, id.fmText, qTokens, nil),
 			})
 		}
 	}
@@ -564,6 +610,38 @@ func tokenizeQuery(s string) []string {
 		}
 	}
 	return out
+}
+
+func buildDocSnippet(body, fmText string, terms []string, re *regexp.Regexp) string {
+	if hasSnippetMatch(body, terms, re) {
+		return buildSnippet(body, terms, re)
+	}
+	if fmText != "" && hasSnippetMatch(fmText, terms, re) {
+		return buildSnippet(fmText, terms, re)
+	}
+	if s := buildSnippet(body, terms, re); s != "" {
+		return s
+	}
+	return buildSnippet(fmText, terms, re)
+}
+
+func hasSnippetMatch(text string, terms []string, re *regexp.Regexp) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	if re != nil {
+		return re.MatchString(text)
+	}
+	if len(terms) == 0 {
+		return false
+	}
+	low := strings.ToLower(text)
+	for _, t := range terms {
+		if t != "" && strings.Contains(low, t) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildSnippet(body string, terms []string, re *regexp.Regexp) string {

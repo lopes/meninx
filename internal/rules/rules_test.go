@@ -345,3 +345,71 @@ collections:
 		t.Fatalf("expected frontmatter unknown-rule error on fm-typo.md, got %+v", typoErrs)
 	}
 }
+
+func TestFrontmatterMatchSlugAndGroupsWhenFieldOrFrontmatterMissing(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns: ["logs/**"]
+collections:
+  logs:
+    path: "logs"
+    layout: "flat"
+    rules:
+      slug:
+        pattern: "^(20\\d{2})-(0[1-9]|1[0-2])$"
+      frontmatter:
+        match_slug: "period"
+        match_slug_groups:
+          year: 1
+          month: 2
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+
+	// 1. Frontmatter present, but match_slug field ("period") is absent (and not listed in required).
+	writeRuleFile(t, root, "logs/2026-05.md", "---\ntitle: May Log\nyear: 2026\nmonth: \"05\"\n---\nBody.\n")
+	// 2. No frontmatter block at all (doc.Frontmatter == nil) -> both match_slug and match_slug_groups must fail cleanly.
+	writeRuleFile(t, root, "logs/2026-06.md", "# June Log\n\nNo frontmatter block.\n")
+	// 3. Complete valid document.
+	writeRuleFile(t, root, "logs/2026-07.md", "---\ntitle: July Log\nperiod: \"2026-07\"\nyear: 2026\nmonth: \"07\"\n---\nBody.\n")
+
+	v, err := vault.Load(cfg)
+	if err != nil {
+		t.Fatalf("vault.Load: %v", err)
+	}
+	g := graph.Build(v)
+	rep := Evaluate(v, g)
+
+	if errs := rep.ErrorsForPath("logs/2026-07.md"); len(errs) != 0 {
+		t.Fatalf("expected 0 errors on valid logs/2026-07.md, got %+v", errs)
+	}
+
+	mayErrs := rep.ErrorsForPath("logs/2026-05.md")
+	if len(mayErrs) != 1 || mayErrs[0].Rule != "frontmatter" || !strings.Contains(mayErrs[0].Message, "period") {
+		t.Fatalf("expected missing match_slug 'period' error on logs/2026-05.md, got %+v", mayErrs)
+	}
+
+	juneErrs := rep.ErrorsForPath("logs/2026-06.md")
+	var sawPeriod, sawYear, sawMonth bool
+	for _, d := range juneErrs {
+		if d.Rule != "frontmatter" {
+			continue
+		}
+		if strings.Contains(d.Message, "period") {
+			sawPeriod = true
+		}
+		if strings.Contains(d.Message, "year") {
+			sawYear = true
+		}
+		if strings.Contains(d.Message, "month") {
+			sawMonth = true
+		}
+	}
+	if !sawPeriod || !sawYear || !sawMonth {
+		t.Fatalf("expected match_slug + match_slug_groups errors when Frontmatter==nil on logs/2026-06.md, got %+v", juneErrs)
+	}
+}

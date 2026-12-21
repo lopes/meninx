@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lopes/meninx/internal/config"
@@ -190,7 +191,7 @@ No inline tags here.
 ## 2026-12-16
 Body without title.
 `
-		entries, issues := ParseEntries(body, 5, "2026-12", "journal", "journal/2026-12.md", rules, []string{`\[(NOTE|TODO|VERIFY)(?::[^\]]*)?\]`})
+		entries, issues := ParseEntries(body, 5, "2026-12", "journal", "journal/2026-12.md", rules, []string{`\[(NOTE|TODO|VERIFY)(?::[^\]]*)?\]`}, false, nil)
 		if len(issues) != 0 {
 			t.Fatalf("expected 0 entry issues, got %+v", issues)
 		}
@@ -230,7 +231,7 @@ Wrong month for 2026-12.
 ## Random Non-Entry Heading
 Should fail subheadings_min_level: 3.
 `
-		_, issues := ParseEntries(body, 5, "2026-12", "journal", "journal/2026-12.md", rules, nil)
+		_, issues := ParseEntries(body, 5, "2026-12", "journal", "journal/2026-12.md", rules, nil, false, nil)
 		for _, iss := range issues {
 			if iss.Line < 5 {
 				t.Fatalf("expected file-relative line >= 5 with bodyLineOffset=5, got %+v", iss)
@@ -240,6 +241,128 @@ Should fail subheadings_min_level: 3.
 			t.Fatalf("expected >= 4 entry issues (order, calendar date, period, non-entry H2), got %+v", issues)
 		}
 	})
+
+	t.Run("mixed topic and dated H2 closes open dated entry cleanly when subheadings_min_level omitted", func(t *testing.T) {
+		mixedRules := config.EntryRules{
+			HeadingPattern:       `^## (20\d{2}-\d{2}-\d{2})(?: — (.+))?$`,
+			DateGroup:            &dateGrp,
+			TitleGroup:           &titleGrp,
+			ValidateCalendarDate: &trueVal,
+			RequirePeriodMatch:   &trueVal,
+			Order:                "asc",
+			InlineTagsPrefix:     "tags:",
+		}
+		body := `## Topic Alpha
+Intro notes before any dated entry [NOTE].
+
+### Topic Alpha Sub
+More non-entry content.
+
+## 2026-12-02 — First Dated Entry
+tags: eng:go
+
+Body of first dated entry.
+
+### Sub Under First
+Still belongs to first dated entry.
+
+## Topic Beta
+Must NOT be swallowed into first dated entry [TODO].
+See [ignored](/notes/should-not-leak.md).
+
+` + "```text\n## 2026-12-99 — Fake inside topic code block\n```" + `
+
+## 2026-12-10 — Second Dated Entry
+Body of second dated entry.
+`
+		entries, issues := ParseEntries(body, 4, "2026-12", "journal", "journal/2026-12.md", mixedRules, []string{`\[(NOTE|TODO)\]`}, false, nil)
+		if len(issues) != 0 {
+			t.Fatalf("expected 0 issues in mixed mode, got %+v", issues)
+		}
+		if len(entries) != 2 {
+			t.Fatalf("len(entries) = %d, want 2", len(entries))
+		}
+		if entries[0].Date != "2026-12-02" || entries[0].Title != "First Dated Entry" {
+			t.Fatalf("unexpected entry[0]: %+v", entries[0])
+		}
+		if strings.Contains(entries[0].Body, "Topic Beta") || strings.Contains(entries[0].Body, "Must NOT be swallowed") {
+			t.Fatalf("entry[0].Body swallowed following non-entry H2 section:\n%s", entries[0].Body)
+		}
+		if !strings.Contains(entries[0].Body, "Sub Under First") {
+			t.Fatalf("entry[0].Body missing valid H3 subsection:\n%s", entries[0].Body)
+		}
+		if len(entries[0].Markers) != 0 || len(entries[0].Links) != 0 {
+			t.Fatalf("entry[0] leaked markers/links from following topic section: markers=%v links=%v", entries[0].Markers, entries[0].Links)
+		}
+		if entries[1].Date != "2026-12-10" || entries[1].Body != "Body of second dated entry." {
+			t.Fatalf("unexpected entry[1]: %+v", entries[1])
+		}
+	})
+}
+
+func TestEntriesHonorInlineHashtagsIgnorePrefixesAndPeriodGuard(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns: ["journal/**"]
+tags:
+  delimiter: ":"
+  inline_hashtags: true
+collections:
+  journal:
+    path: "journal"
+    layout: "flat"
+    rules:
+      entries:
+        heading_pattern: "^## ([0-9-]+)(?: — (.+))?$"
+        date_group: 1
+        title_group: 2
+        validate_calendar_date: false
+        require_period_match: true
+        inline_tags_prefix: "tags:"
+      links:
+        ignore_prefixes: ["/decks/", "/static/"]
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+
+	writeVaultFile(t, root, "journal/2026-12.md", `---
+title: "2026-12 Journal"
+period: "2026-12"
+---
+## 2026-12-05 — Hashtags and Links
+tags: eng:go
+
+Investigated #sec:triage and #eng:go behavior.
+Links: [Valid](/notes/a.md), [IgnoredDeck](/decks/slide-1/), [IgnoredStatic](/static/ref.pdf), [Ext](https://example.com).
+
+## 2026 — Too Short For Period
+Should still fail require_period_match even with validate_calendar_date=false.
+`)
+
+	v, err := Load(cfg)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	doc := v.ByRelPath["journal/2026-12.md"]
+	if doc == nil {
+		t.Fatalf("journal/2026-12.md not loaded")
+	}
+	if len(doc.Entries) != 2 {
+		t.Fatalf("len(Entries) = %d, want 2", len(doc.Entries))
+	}
+	if !slices.Equal(doc.Entries[0].Tags, []string{"eng:go", "sec:triage"}) {
+		t.Fatalf("entry[0].Tags = %#v, want [eng:go sec:triage]", doc.Entries[0].Tags)
+	}
+	if !slices.Equal(doc.Entries[0].Links, []string{"/notes/a.md"}) {
+		t.Fatalf("entry[0].Links = %#v, want [/notes/a.md] (ignoring /decks/ and /static/)", doc.Entries[0].Links)
+	}
+	if len(doc.EntryIssues) != 1 || !strings.Contains(doc.EntryIssues[0].Message, "does not match file period") {
+		t.Fatalf("expected 1 period mismatch issue for short date '2026' when validate_calendar_date=false, got %+v", doc.EntryIssues)
+	}
 }
 
 func TestLoadVaultScopeLayoutsAndNestedCollections(t *testing.T) {

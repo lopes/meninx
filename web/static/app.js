@@ -142,7 +142,76 @@
     }
   });
 
-  function renderSearchResults(items) {
+  function buildHighlightMatcher(rawQuery, isRegex) {
+    if (!rawQuery) return null;
+    if (isRegex) {
+      try {
+        return new RegExp(rawQuery, 'g');
+      } catch (_) {
+        return null;
+      }
+    }
+    var seen = Object.create(null);
+    var terms = [];
+    rawQuery.split(/\s+/).forEach(function (tok) {
+      var low = tok.toLowerCase();
+      if (!tok || low.indexOf('in:') === 0 || low.indexOf('collection:') === 0 ||
+          low.indexOf('tag:') === 0 || low.indexOf('since:') === 0 || low.indexOf('until:') === 0) {
+        return;
+      }
+      var matches = tok.match(/[\p{L}\p{N}]+/gu) || [];
+      matches.forEach(function (part) {
+        var key = part.toLowerCase();
+        if (key && !seen[key]) {
+          seen[key] = true;
+          terms.push(part);
+        }
+      });
+    });
+    if (terms.length === 0) return null;
+    terms.sort(function (a, b) { return b.length - a.length; });
+    var escaped = terms.map(function (t) {
+      return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    });
+    try {
+      return new RegExp(escaped.join('|'), 'gi');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function appendHighlightedText(parent, text, matcher) {
+    if (!text) return;
+    if (!matcher) {
+      parent.textContent = text;
+      return;
+    }
+    matcher.lastIndex = 0;
+    var lastIdx = 0;
+    var match;
+    var safety = 0;
+    while ((match = matcher.exec(text)) !== null && safety++ < 200) {
+      var hit = match[0];
+      if (!hit) {
+        if (matcher.lastIndex >= text.length) break;
+        matcher.lastIndex++;
+        continue;
+      }
+      if (match.index > lastIdx) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      }
+      var mark = document.createElement('mark');
+      mark.className = 'meninx-search-mark';
+      mark.textContent = hit;
+      parent.appendChild(mark);
+      lastIdx = match.index + hit.length;
+    }
+    if (lastIdx < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+  }
+
+  function renderSearchResults(items, rawQuery, isRegex) {
     if (!resultsEl) return;
     resultsEl.textContent = '';
     selectedIdx = -1;
@@ -153,6 +222,7 @@
       resultsEl.appendChild(empty);
       return;
     }
+    var matcher = buildHighlightMatcher(rawQuery, isRegex);
     items.forEach(function (item) {
       var a = document.createElement('a');
       a.className = 'meninx-search-item';
@@ -173,8 +243,8 @@
 
       if (item.snippet) {
         var snip = document.createElement('div');
-        snip.className = 'meninx-doc-meta';
-        snip.textContent = item.snippet;
+        snip.className = 'meninx-search-snippet';
+        appendHighlightedText(snip, item.snippet, matcher);
         a.appendChild(snip);
       }
       resultsEl.appendChild(a);
@@ -188,12 +258,13 @@
       resultsEl.textContent = '';
       return;
     }
+    var isRegex = !!(regexChk && regexChk.checked);
     var params = new URLSearchParams();
     params.set('q', q);
     params.set('limit', '30');
     if (scopeChk && scopeChk.checked && scopeChk.value) params.set('c', scopeChk.value);
     if (entriesChk && entriesChk.checked) params.set('entries', '1');
-    if (regexChk && regexChk.checked) params.set('regex', '1');
+    if (isRegex) params.set('regex', '1');
 
     fetch('/api/search?' + params.toString())
       .then(function (r) { return r.json(); })
@@ -202,7 +273,7 @@
           resultsEl.textContent = data.error;
           return;
         }
-        renderSearchResults(data.results || []);
+        renderSearchResults(data.results || [], q, isRegex);
       })
       .catch(function () {});
   }
@@ -284,18 +355,21 @@
   }
 
   // 6. Client-side KaTeX math rendering (strictly $$, \[...\], \(...\) — single $ disabled).
-  var articleEl = document.getElementById('meninx-article-body');
-  if (articleEl && typeof window.renderMathInElement === 'function') {
-    try {
-      window.renderMathInElement(articleEl, {
-        delimiters: [
-          { left: '$$', right: '$$', display: true },
-          { left: '\\[', right: '\\]', display: true },
-          { left: '\\(', right: '\\)', display: false }
-        ],
-        throwOnError: false
-      });
-    } catch (_) {}
+  var articleEls = document.querySelectorAll('.article-body');
+  if (articleEls.length > 0 && typeof window.renderMathInElement === 'function') {
+    var katexOpts = {
+      delimiters: [
+        { left: '$$', right: '$$', display: true },
+        { left: '\\[', right: '\\]', display: true },
+        { left: '\\(', right: '\\)', display: false }
+      ],
+      throwOnError: false
+    };
+    articleEls.forEach(function (el) {
+      try {
+        window.renderMathInElement(el, katexOpts);
+      } catch (_) {}
+    });
   }
 
   // 7. Client-side Mermaid rendering from vendored offline bundle.
@@ -327,4 +401,33 @@
     } catch (_) {}
   }
   renderMermaidDiagrams();
+
+  // 8. Explorer date-range filter inputs (navigates via GET query params under strict CSP).
+  var dateFilterEl = document.querySelector('.meninx-date-filter');
+  if (dateFilterEl) {
+    var sinceInput = document.getElementById('meninx-filter-since');
+    var untilInput = document.getElementById('meninx-filter-until');
+    var applyDateFilter = function () {
+      var url = new URL(window.location.href);
+      var sinceVal = sinceInput ? sinceInput.value.trim() : '';
+      var untilVal = untilInput ? untilInput.value.trim() : '';
+      if (sinceVal) {
+        url.searchParams.set('since', sinceVal);
+      } else {
+        url.searchParams.delete('since');
+      }
+      if (untilVal) {
+        url.searchParams.set('until', untilVal);
+      } else {
+        url.searchParams.delete('until');
+      }
+      if ((sinceVal || untilVal) && !url.searchParams.get('view')) {
+        url.searchParams.set('view', 'entries');
+      }
+      var qs = url.searchParams.toString();
+      window.location.assign(url.pathname + (qs ? '?' + qs : ''));
+    };
+    if (sinceInput) sinceInput.addEventListener('change', applyDateFilter);
+    if (untilInput) untilInput.addEventListener('change', applyDateFilter);
+  }
 })();
