@@ -1,5 +1,5 @@
 name: Proposal / Feature Request
-description: Propose a generic, declarative enhancement aligned with RFC-001.
+description: Propose a generic, declarative enhancement aligned with MANIFESTO.md.
 labels: ["enhancement"]
 body:
   - type: markdown
@@ -10,7 +10,7 @@ body:
     id: problem
     attributes:
       label: Problem statement
-      description: What workflow or validation gap does this solve for generic Markdown vaults?
+      description: What workflow or validation gap does this solve for generic Markdown cortexes?
     validations:
       required: true
   - type: textarea

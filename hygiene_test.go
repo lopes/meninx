@@ -154,6 +154,7 @@ func TestMarkdownRelativeLinksResolve(t *testing.T) {
 func TestGovernanceFilesComplete(t *testing.T) {
 	required := []string{
 		"README.md",
+		"MANIFESTO.md",
 		"LICENSE",
 		"CONTRIBUTING.md",
 		"SECURITY.md",
