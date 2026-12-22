@@ -1196,7 +1196,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 	})
 
 	t.Run("shell.css exposes generic --mx-font-ui, --mx-font-mono, and --mx-measure hooks", func(t *testing.T) {
-		cfg, _ := makeSyntheticServerVault(t, "")
+		cfg, root := makeSyntheticServerVault(t, "")
 		srv, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -1219,13 +1219,44 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		if !strings.Contains(homeHTML, `class="meninx-brand-icon"`) || !strings.Contains(homeHTML, `stroke="currentColor"`) {
 			t.Fatalf("expected inline currentColor brand logo SVG inside .meninx-brand")
 		}
+		wantBrand := filepath.Base(root)
+		if !strings.Contains(homeHTML, `<span>`+wantBrand+`</span>`) || !strings.Contains(homeHTML, `— `+wantBrand+`</title>`) {
+			t.Fatalf("expected default vault basename %q in brand and title, got:\n%s", wantBrand, homeHTML)
+		}
+		if !strings.Contains(homeHTML, `id="meninx-theme-toggle" class="meninx-btn theme-toggle"`) {
+			t.Fatalf("expected shared theme-toggle class on #meninx-theme-toggle")
+		}
+		if !strings.Contains(homeHTML, `id="meninx-follow-toggle" class="meninx-btn" type="button" aria-pressed="false" title="Auto-follow saved files (Off)">Follow</button>`) {
+			t.Fatalf("expected compact Follow button without ': Off' jitter")
+		}
+
+		// Explicit serve.title overrides vault basename.
+		cfg.Serve.Title = "Custom Vault"
+		srvCustom, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		customRec := httptest.NewRecorder()
+		srvCustom.Handler().ServeHTTP(customRec, newLocalRequest(http.MethodGet, "/"))
+		if !strings.Contains(customRec.Body.String(), `<span>Custom Vault</span>`) ||
+			!strings.Contains(customRec.Body.String(), `— Custom Vault</title>`) {
+			t.Fatalf("expected explicit serve.title in brand and title")
+		}
+
+		// Document page with headings emits collapsible mobile TOC drawer.
+		docRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(docRec, newLocalRequest(http.MethodGet, "/doc/notes/alpha-note"))
+		docHTML := docRec.Body.String()
+		if !strings.Contains(docHTML, `<details class="toc-mobile meninx-toc-mobile">`) {
+			t.Fatalf("expected collapsible mobile TOC drawer in doc reader")
+		}
 
 		appRec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(appRec, newLocalRequest(http.MethodGet, "/static/app.js"))
 		appJS := appRec.Body.String()
-		for _, tok := range []string{"--mermaid-primary-color", "--mermaid-line-color", "themeVariables"} {
+		for _, tok := range []string{"--mermaid-primary-color", "--mermaid-line-color", "themeVariables", "code-copy-btn", "code-block-wrap"} {
 			if !strings.Contains(appJS, tok) {
-				t.Fatalf("app.js missing generic Mermaid CSS hook %q", tok)
+				t.Fatalf("app.js missing expected hook %q", tok)
 			}
 		}
 	})

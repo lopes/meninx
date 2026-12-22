@@ -392,6 +392,7 @@ func resolveInspectTarget(cfg *config.Config, v *vault.Vault, rawTarget, workDir
 }
 
 type configServeJSON struct {
+	Title           string   `json:"title,omitempty"`
 	Port            int      `json:"port"`
 	ThemeMode       string   `json:"theme_mode"`
 	Stylesheets     []string `json:"stylesheets,omitempty"`
@@ -498,6 +499,7 @@ func runConfig(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 		Scope:      cfg.Scope,
 		Tags:       cfg.Tags,
 		Serve: configServeJSON{
+			Title:           cfg.EffectiveServeTitle(),
 			Port:            cfg.Serve.Port,
 			ThemeMode:       themeMode,
 			Stylesheets:     sheets,

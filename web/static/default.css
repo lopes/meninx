@@ -77,6 +77,28 @@ pre { background: var(--mx-code-bg); border: 1px solid var(--mx-border); padding
 pre code { background: none; padding: 0; }
 pre.mermaid { background: transparent; border: none; text-align: center; }
 
+.code-block-wrap { position: relative; margin: 1.1rem 0; }
+.code-block-wrap .highlight, .code-block-wrap > pre { margin: 0; }
+.code-copy-btn {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  font: inherit;
+  font-size: 0.74rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--mx-border);
+  border-radius: 4px;
+  background: var(--mx-bg);
+  color: var(--mx-muted);
+  cursor: pointer;
+  opacity: 0.85;
+}
+.code-copy-btn:hover, .code-copy-btn.is-copied {
+  opacity: 1;
+  color: var(--mx-accent);
+  border-color: var(--mx-accent);
+}
+
 table { width: 100%; border-collapse: collapse; margin: 1.2rem 0; font-size: 0.94rem; }
 th, td { border-bottom: 1px solid var(--mx-border); padding: 0.5rem 0.65rem; text-align: left; vertical-align: top; }
 th { font-weight: 600; border-bottom-width: 2px; }

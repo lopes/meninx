@@ -109,11 +109,26 @@ html.meninx-bare body {
 }
 
 .meninx-tab[aria-current="page"],
-.meninx-btn[aria-pressed="true"],
+.meninx-btn:not(.theme-toggle)[aria-pressed="true"],
 .meninx-chip[aria-current="true"] {
   font-weight: 600;
   border-color: currentColor;
   background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+#meninx-follow-toggle::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: 0.55;
+  flex: 0 0 auto;
+}
+
+#meninx-follow-toggle[aria-pressed="true"]::before {
+  background-color: currentColor;
+  opacity: 1;
 }
 
 .meninx-main {
@@ -1015,14 +1030,66 @@ html[data-theme="dark"] .meninx-dialog::backdrop {
   opacity: 0.68;
 }
 
+.meninx-toc-mobile {
+  display: none;
+  margin: 0 0 1.5rem;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 4px;
+  font-family: var(--mx-font-ui, inherit);
+}
+
+.meninx-toc-mobile summary {
+  cursor: pointer;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.meninx-toc-mobile .toc-nav {
+  padding: 0.35rem 0.9rem 0.85rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.meninx-toc-mobile .toc-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.meninx-toc-mobile .toc-nav ul ul {
+  padding-left: 0.85rem;
+}
+
+.meninx-toc-mobile .toc-nav li {
+  margin: 0.25rem 0;
+}
+
+.meninx-toc-mobile .toc-nav a {
+  font-size: 0.84rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+@media (max-width: 1023.98px) {
+  .meninx-reader-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .meninx-toc {
+    display: none;
+  }
+  .meninx-toc-mobile {
+    display: block;
+  }
+}
+
 @media (max-width: 960px) {
   .meninx-explorer-grid,
-  .meninx-reader-grid,
   .meninx-collection-overview-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .meninx-sidebar,
-  .meninx-toc {
+  .meninx-sidebar {
     position: static;
     max-height: none;
     border-left: none;

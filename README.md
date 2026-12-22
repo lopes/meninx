@@ -252,6 +252,7 @@ tags:
   inline_hashtags: false
 
 serve:
+  title: "my-vault"                       # optional topbar & tab title (defaults to vault folder name)
   port: 1313
   home_collections: ["inbox"]             # renders inbox inline on / and omits it from top nav
 

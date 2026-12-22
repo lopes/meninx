@@ -32,6 +32,7 @@ type navCollection struct {
 
 type layoutData struct {
 	PageTitle        string
+	BrandTitle       string
 	ActiveNav        string
 	ActiveCollection string
 	TotalDocs        int
@@ -197,6 +198,7 @@ func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layout
 	useDefault := s.cfg.Serve.UsesDefaultTheme()
 	return layoutData{
 		PageTitle:       title,
+		BrandTitle:      s.cfg.EffectiveServeTitle(),
 		ActiveNav:       activeNav,
 		TotalDocs:       len(snap.vault.Docs),
 		UseDefaultTheme: useDefault,

@@ -1079,3 +1079,37 @@ collections:
 		}
 	})
 }
+
+func TestEffectiveServeTitle(t *testing.T) {
+	vaultDir := filepath.Join(t.TempDir(), "my-vault")
+	cfg, err := Parse([]byte(`
+version: 1
+scope: { mode: block, patterns: [] }
+collections: { notes: { path: "notes", layout: "flat" } }
+`), vaultDir)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if got := cfg.EffectiveServeTitle(); got != "my-vault" {
+		t.Fatalf("default EffectiveServeTitle() = %q, want %q", got, "my-vault")
+	}
+
+	cfgExplicit, err := Parse([]byte(`
+version: 1
+scope: { mode: block, patterns: [] }
+serve:
+  title: "  Knowledge Base  "
+collections: { notes: { path: "notes", layout: "flat" } }
+`), vaultDir)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if got := cfgExplicit.EffectiveServeTitle(); got != "Knowledge Base" {
+		t.Fatalf("explicit EffectiveServeTitle() = %q, want %q", got, "Knowledge Base")
+	}
+
+	emptyRoot := &Config{}
+	if got := emptyRoot.EffectiveServeTitle(); got != "meninx" {
+		t.Fatalf("fallback EffectiveServeTitle() = %q, want %q", got, "meninx")
+	}
+}

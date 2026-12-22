@@ -132,6 +132,7 @@ type TagsConfig struct {
 }
 
 type ServeConfig struct {
+	Title           string    `yaml:"title"`
 	Port            int       `yaml:"port"`
 	Stylesheets     *[]string `yaml:"stylesheets"`
 	AllowUnsafeHTML bool      `yaml:"allow_unsafe_html"`
@@ -655,6 +656,7 @@ func (c *Config) finalizeAndValidate() error {
 	if c.Tags.Delimiter == "" {
 		c.Tags.Delimiter = DefaultTagDelimiter
 	}
+	c.Serve.Title = strings.TrimSpace(c.Serve.Title)
 	if c.Serve.Port == 0 {
 		c.Serve.Port = DefaultPort
 	}
@@ -1328,6 +1330,21 @@ func (c *Config) ChildCollections(colName string) []*CollectionConfig {
 // IsHomeCollection reports whether colName is pinned to the workspace homepage via serve.home_collections.
 func (c *Config) IsHomeCollection(colName string) bool {
 	return slices.Contains(c.Serve.HomeCollections, colName)
+}
+
+// EffectiveServeTitle returns serve.title if configured, else the vault directory basename,
+// falling back to "meninx" when VaultRoot has no usable name.
+func (c *Config) EffectiveServeTitle() string {
+	if t := strings.TrimSpace(c.Serve.Title); t != "" {
+		return t
+	}
+	if c.VaultRoot != "" {
+		base := filepath.Base(filepath.Clean(c.VaultRoot))
+		if base != "" && base != "." && base != string(filepath.Separator) {
+			return base
+		}
+	}
+	return "meninx"
 }
 
 // EffectiveAllowUnsafeHTML resolves allow_unsafe_html for a collection (falling back to serve).
