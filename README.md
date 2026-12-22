@@ -149,7 +149,7 @@ Meninx makes deliberate trade-offs instead of trying to replace every tool in th
 | :--- | :--- | :--- |
 | **Obsidian** | A rich desktop/mobile GUI editor with a large plugin marketplace | Your own terminal editor, zero plugins, strict schema validation, and AI-native `--json` CLI |
 | **SilverBullet** | A self-hosted browser workspace with Space Lua live scripting | A strictly read-only, non-mutating membrane with zero in-browser editing or scripting |
-| **Hugo** | A general-purpose SSG with Go templates, shortcodes, and asset pipelines | One unified cortex for private notes + a 90/9/1 static site styled purely via CSS |
+| **Hugo** | A general-purpose SSG with Go templates, shortcodes, and asset pipelines | One unified cortex for private notes + a minimal static site styled purely via CSS |
 | **Quarto** | Multi-format scientific/academic publishing with executable code cells | One fast offline binary for plain-text notes and lightweight technical writing |
 
 See **[docs/comparisons.md](docs/comparisons.md)** for the full trade-off breakdown.
@@ -160,7 +160,7 @@ See **[docs/comparisons.md](docs/comparisons.md)** for the full trade-off breakd
 
 | Document | What It Covers |
 | :--- | :--- |
-| [MANIFESTO.md](MANIFESTO.md) | Philosophy, origin story, the 90/9/1 publishing rule, seven tenets, and explicit non-goals |
+| [MANIFESTO.md](MANIFESTO.md) | Philosophy, origin story, seven opinionated tenets, and explicit non-goals |
 | [docs/getting-started.md](docs/getting-started.md) | Progressive 4-stage tutorial: zero-config → collections & rules → AI workflows → static publishing |
 | [docs/configuration.md](docs/configuration.md) | Complete reference for `config.yaml`, 5-tier precedence, layouts, closed rule catalog, scaffolding vars, and starter recipes |
 | [docs/ai-workflows.md](docs/ai-workflows.md) | AI-first workflows, deterministic JSON contracts, and a drop-in `AGENTS.md` snippet for your cortex |
