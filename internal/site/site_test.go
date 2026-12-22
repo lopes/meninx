@@ -209,6 +209,12 @@ build:
 	if !strings.Contains(page2, `/log/alpha/`) || !strings.Contains(page2, `/essays/undated/`) || !strings.Contains(page2, `href="/"`) {
 		t.Fatalf("page 2 missing remaining posts or prev link to '/':\n%s", page2)
 	}
+	if !strings.Contains(page1, `<header class="feed-header">`) {
+		t.Fatalf("page 1 missing feed-header")
+	}
+	if strings.Contains(page2, `<header class="feed-header">`) {
+		t.Fatalf("page 2 must omit homepage feed-header")
+	}
 
 	// Prev/Next on beta: Next (newer) = gamma, Prev (older) = alpha.
 	betaHTML := string(art.Files["log/beta/index.html"])
@@ -1012,19 +1018,37 @@ build:
 			`<a class="site-brand" href="/">example.log</a>`,
 			`<nav class="site-nav"`,
 			`href="/about/"`,
-			`href="https://github.com/example"`,
+			`href="https://github.com/example" data-link="github" title="GitHub"`,
+			`href="/index.xml" data-link="rss" title="RSS"`,
 			`<button class="theme-toggle"`,
+			`title="Toggle light/dark mode"`,
 			`<header class="feed-header">`,
-			`<p class="feed-meta">Site tagline</p>`,
+			`<h1 class="feed-title">Site tagline</h1>`,
 			`<div class="feed-layout">`,
 			`<section class="post-list"`,
 			`<article class="post-card">`,
 			`<aside class="tag-sidebar"`,
+			`<a class="tag-link is-active" href="/" aria-current="page">`,
+			`<span>All</span>`,
+			`<span class="tag-count">5</span>`,
 			`<footer class="site-footer">`,
 			`© 2026 Example Author`,
 		} {
 			if !strings.Contains(home, want) {
 				t.Errorf("home HTML missing %q", want)
+			}
+		}
+
+		// Tag archive includes reset link and un-highlights All row.
+		tagPage := string(art.Files["tags/security/index.html"])
+		for _, want := range []string{
+			`<h1 class="feed-title">#security</h1>`,
+			`<a class="feed-reset" href="/">← All posts</a>`,
+			`<a class="tag-link" href="/">`,
+			`<a class="tag-link is-active" href="/tags/security/" aria-current="page">`,
+		} {
+			if !strings.Contains(tagPage, want) {
+				t.Errorf("tag HTML missing %q", want)
 			}
 		}
 

@@ -108,9 +108,11 @@ img { max-width: 100%; height: auto; display: block; }
   color: var(--site-text);
 }
 
+.site-links .nav-link,
 .theme-toggle {
   font: inherit;
   font-size: 0.84rem;
+  line-height: 1.2;
   padding: 0.25rem 0.6rem;
   border: 1px solid var(--site-border);
   border-radius: 5px;
@@ -118,7 +120,12 @@ img { max-width: 100%; height: auto; display: block; }
   color: var(--site-text);
   cursor: pointer;
 }
-.theme-toggle:hover { border-color: var(--site-accent); }
+.site-links .nav-link:hover,
+.theme-toggle:hover {
+  border-color: var(--site-accent);
+  color: var(--site-accent);
+  text-decoration: none;
+}
 
 .site-main {
   flex: 1 0 auto;
@@ -150,7 +157,16 @@ img { max-width: 100%; height: auto; display: block; }
 /* Listing (Home & Tag Archive) */
 .feed-header { margin-bottom: 1.75rem; }
 .feed-title { margin: 0 0 0.35rem; font-size: 1.85rem; line-height: 1.2; letter-spacing: -0.02em; }
-.feed-meta { margin: 0; color: var(--site-muted); font-size: 1rem; }
+.feed-meta {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.feed-reset { font-size: 0.9rem; font-weight: 500; }
 
 .feed-layout {
   display: grid;

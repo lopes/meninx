@@ -50,6 +50,7 @@ func loadSiteTemplates() (siteTemplates, error) {
 type navItem struct {
 	Label string
 	URL   string
+	Slug  string
 }
 
 type baseTemplateData struct {
@@ -110,6 +111,7 @@ type listingTemplateData struct {
 	FeedTitle     string
 	FeedMeta      string
 	Posts         []cardView
+	TotalPosts    int
 	TotalPages    int
 	PrevURL       string
 	NextURL       string
@@ -165,7 +167,11 @@ func renderAllHTML(cfg *config.Config, plan *sitePlan, addFile func(relOut strin
 	var navLinks []navItem
 	if cfg != nil && cfg.Build != nil {
 		for _, l := range cfg.Build.Links {
-			navLinks = append(navLinks, navItem{Label: l.Label, URL: l.URL})
+			navLinks = append(navLinks, navItem{
+				Label: l.Label,
+				URL:   l.URL,
+				Slug:  normalizeTagSlug(l.Label),
+			})
 		}
 	}
 
@@ -229,10 +235,13 @@ func renderAllHTML(cfg *config.Config, plan *sitePlan, addFile func(relOut strin
 	homeChunks := paginatePosts("/", plan.Posts, plan.PageSize)
 	for _, chunk := range homeChunks {
 		pageTitle := plan.Title
-		feedMeta := plan.Description
+		feedTitle := plan.Description
+		if feedTitle == "" {
+			feedTitle = plan.Title
+		}
 		if chunk.PageNum > 1 {
 			pageTitle = fmt.Sprintf("Page %d — %s", chunk.PageNum, plan.Title)
-			feedMeta = "" // Hide site description on /page/2+.
+			feedTitle = "" // Hide homepage intro header on /page/2+.
 		}
 		data := listingTemplateData{
 			baseTemplateData: newBase(
@@ -250,9 +259,9 @@ func renderAllHTML(cfg *config.Config, plan *sitePlan, addFile func(relOut strin
 				false,
 				false,
 			),
-			FeedTitle:  plan.Title,
-			FeedMeta:   feedMeta,
+			FeedTitle:  feedTitle,
 			Posts:      toCardViews(chunk.Posts),
+			TotalPosts: len(plan.Posts),
 			TotalPages: chunk.TotalPages,
 			PrevURL:    chunk.PrevURL,
 			NextURL:    chunk.NextURL,
@@ -296,6 +305,7 @@ func renderAllHTML(cfg *config.Config, plan *sitePlan, addFile func(relOut strin
 				FeedTitle:     "#" + tag.Label,
 				FeedMeta:      fmt.Sprintf("%d %s", len(tag.Posts), postWord),
 				Posts:         toCardViews(chunk.Posts),
+				TotalPosts:    len(plan.Posts),
 				TotalPages:    chunk.TotalPages,
 				PrevURL:       chunk.PrevURL,
 				NextURL:       chunk.NextURL,

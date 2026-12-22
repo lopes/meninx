@@ -61,10 +61,10 @@
     </nav>
     <div class="site-links">
       {{- range .NavLinks}}
-      <a class="nav-link" href="{{.URL}}" rel="noopener noreferrer">{{.Label}}</a>
+      <a class="nav-link" href="{{.URL}}"{{if .Slug}} data-link="{{.Slug}}"{{end}} title="{{.Label}}" rel="noopener noreferrer">{{.Label}}</a>
       {{- end}}
-      <a class="nav-link" href="/index.xml">RSS</a>
-      <button class="theme-toggle" type="button" aria-label="Toggle color theme" aria-pressed="false">Theme</button>
+      <a class="nav-link" href="/index.xml" data-link="rss" title="RSS">RSS</a>
+      <button class="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode" aria-pressed="false">Theme</button>
     </div>
   </header>
 

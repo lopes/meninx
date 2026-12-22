@@ -5,7 +5,7 @@
   <h1 class="feed-title">{{.FeedTitle}}</h1>
   {{- end}}
   {{- if .FeedMeta}}
-  <p class="feed-meta">{{.FeedMeta}}</p>
+  <p class="feed-meta"><span>{{.FeedMeta}}</span>{{- if .ActiveTagSlug}} <a class="feed-reset" href="/">← All posts</a>{{- end}}</p>
   {{- end}}
 </header>
 {{- end}}
@@ -67,8 +67,12 @@
   <aside class="tag-sidebar" aria-label="Topics">
     <h2>Topics</h2>
     <nav class="tag-nav">
+      <a class="tag-link{{if not .ActiveTagSlug}} is-active{{end}}" href="/"{{if eq .CurrentURL "/"}} aria-current="page"{{end}}>
+        <span>All</span>
+        <span class="tag-count">{{.TotalPosts}}</span>
+      </a>
       {{- range .AllTags}}
-      <a class="tag-link{{if eq $.ActiveTagSlug .Slug}} is-active{{end}}" href="{{.URL}}"{{if eq $.ActiveTagSlug .Slug}} aria-current="page"{{end}}>
+      <a class="tag-link{{if eq $.ActiveTagSlug .Slug}} is-active{{end}}" href="{{.URL}}"{{if eq $.CurrentURL .URL}} aria-current="page"{{end}}>
         <span>{{.Label}}</span>
         <span class="tag-count">{{.Count}}</span>
       </a>
