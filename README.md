@@ -204,7 +204,7 @@ Every query verb supports `--config <path>`, `-c / --collection <name>`, and `--
 **Pre-built static binary (Linux & macOS):**
 
 ```bash
-VERSION="0.1.0"
+VERSION="0.2.0"
 curl -fsSL "https://github.com/lopes/meninx/releases/download/v${VERSION}/meninx_${VERSION}_linux_amd64.tar.gz" \
   | tar -xz -C ~/.local/bin meninx
 meninx --version
@@ -443,7 +443,7 @@ collections:
 
 ## Governance
 
-- **Product Specifications:** [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md) · [docs/rfc-002-meninx-build.md](docs/rfc-002-meninx-build.md)
+- **Product Specification:** [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md)
 - **Engineering Guardrails & Architecture Map:** [AGENTS.md](AGENTS.md)
 - **Contributing Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Security Policy:** [SECURITY.md](SECURITY.md)

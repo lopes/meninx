@@ -1,6 +1,6 @@
 # AGENTS.md — Meninx Repository Guide
 
-Authoritative product specifications: [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md) and [docs/rfc-002-meninx-build.md](docs/rfc-002-meninx-build.md).
+Authoritative product specification: [docs/rfc-001-meninx.md](docs/rfc-001-meninx.md).
 
 ## 1. Product Invariants
 
