@@ -92,10 +92,6 @@ html.meninx-bare body {
   flex: 0 0 auto;
 }
 
-.meninx-brand[aria-current="page"] {
-  background: color-mix(in srgb, currentColor 10%, transparent);
-}
-
 .meninx-tab,
 .meninx-btn {
   display: inline-flex;
