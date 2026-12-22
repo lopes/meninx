@@ -8,7 +8,7 @@ Meninx is deliberately opinionated and small. It does not try to beat full-featu
 
 | Dimension | **Meninx** | **Obsidian** | **SilverBullet** | **Hugo** | **Quarto** |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Primary Role** | Plain-text cortex manager + optional 90/9/1 static publisher | Desktop/mobile Markdown PKM app | Self-hosted browser PKM workspace | General-purpose static site generator | Scientific & multi-format publishing system |
+| **Primary Role** | Plain-text cortex manager + optional minimal static publisher | Desktop/mobile Markdown PKM app | Self-hosted browser PKM workspace | General-purpose static site generator | Scientific & multi-format publishing system |
 | **Editing Model** | External editor (`hx`, `nvim`, etc.); strictly read-only on existing files | Built-in Electron editor | Built-in browser editor | External editor | External editor / notebooks |
 | **Extensibility** | **Closed by design** (typed YAML rules, fixed HTML, BYO CSS, `text/template` scaffolds) | Thousands of JS community plugins | Space Lua scripting & plugs | Go HTML templates, shortcodes, modules, asset pipes | Pandoc filters, Lua extensions, Jupyter/Knitr engines |
 | **Schema & Rule Linting** | First-class closed YAML rule catalog + `check --staged` Git hook | Via community plugins | Via Space Lua scripts | None built-in | Project config / render validation |
@@ -64,7 +64,7 @@ Hugo is remarkably fast and battle-tested. If you are building a rich multi-sect
 
 **Choose Meninx when you want:**
 - Private notes, journals, and public posts living in **one unified cortex** with hard mechanical isolation so private links can never leak into public builds.
-- The **90 / 9 / 1** trade-off: fixed semantic HTML, RSS 2.0, sitemap, tag archives, pagination, syntax highlighting, KaTeX, and Mermaid — styled purely with CSS and zero template language.
+- Minimal, zero-template publishing: fixed semantic HTML, RSS 2.0, sitemap, tag archives, pagination, syntax highlighting, KaTeX, and Mermaid — styled purely with CSS.
 - Integrated note management (backlink graph, BM25 search, rule linting, dated entries, AI-ready `--json` CLI) in the same single binary.
 
 *Migration note:* Existing Hugo sites using YAML (`---`) frontmatter and page bundles (`posts/<slug>/index.md` + sibling images) map cleanly onto Meninx `layout: "bundle"` collections. See [docs/publishing.md](publishing.md#migrating-existing-hugo-yaml-bundles--deploying).

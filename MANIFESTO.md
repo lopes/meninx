@@ -27,13 +27,9 @@ So I merged them into one plain-text Git repository — a **cortex** — writing
 
 At first, Meninx was strictly ephemeral: render Markdown in RAM on `127.0.0.1`, never write HTML to disk, and never let rendered output drift behind edited Markdown. Then something unexpected happened. The browser output Meninx produced for local reading turned out cleaner than the Hugo site living right next to it.
 
-Looking honestly at what remained to publish directly from Meninx, the math was simple:
+Looking honestly at what remained to publish directly from Meninx, the trade-off was clear: almost everything a clean technical site needed was already built, the remaining essentials (RSS, sitemap, tag archives, pagination, deterministic cache busting, hard private-link isolation) were straightforward wins, and the small sliver of hard, optional static-site-generator complexity (custom template engines, shortcodes, image pipelines, theme marketplaces) wasn't worth dragging in.
 
-- **90%** of what a clean technical site needed was already built.
-- **9%** were straightforward, clean wins (RSS, sitemap, tag archives, pagination, deterministic cache busting, hard private-link isolation).
-- **1%** was hard, optional static-site-generator complexity (custom template engines, shortcodes, image pipelines, theme marketplaces).
-
-I dropped the optional 1%, built the 9%, and retired Hugo. Not because Hugo is bad — it is an impressive piece of software — but because simpler environments age better.
+I dropped that optional complexity, built the essentials, and retired Hugo. Not because Hugo is bad — it is an impressive piece of software — but because simpler environments age better.
 
 Meninx is the result of trial and error: an opinionated tool designed to fit quietly into an existing workflow instead of replacing it.
 

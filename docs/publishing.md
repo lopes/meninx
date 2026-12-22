@@ -1,6 +1,6 @@
 # Static Site Publishing & Bring-Your-Own Styling
 
-Meninx follows the **90 / 9 / 1 rule** for static publishing: it ships clean, deterministic HTML, RSS 2.0, sitemap, tag archives, pagination, offline KaTeX/Mermaid, and hard private-link isolation — without a template language, shortcodes, theme marketplace, or asset bundler.
+Meninx takes an intentionally minimal approach to static publishing: it ships clean, deterministic HTML, RSS 2.0, sitemap, tag archives, pagination, offline KaTeX/Mermaid, and hard private-link isolation — without a template language, shortcodes, theme marketplace, or asset bundler.
 
 You write Markdown in your cortex, customize appearance purely through CSS (or use the built-in light/dark theme), and deploy the generated static folder however you prefer.
 

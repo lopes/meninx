@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- **Manifesto & Progressive Documentation Suite (`MANIFESTO.md`, `docs/`):** Added top-level `MANIFESTO.md` articulating Meninx's origin, opinionated tenets, and 90/9/1 publishing philosophy, alongside five focused adoption and reference guides (`docs/getting-started.md`, `docs/configuration.md`, `docs/ai-workflows.md`, `docs/publishing.md`, `docs/comparisons.md`).
+- **Manifesto & Progressive Documentation Suite (`MANIFESTO.md`, `docs/`):** Added top-level `MANIFESTO.md` articulating Meninx's origin, opinionated tenets, and minimal publishing philosophy, alongside five focused adoption and reference guides (`docs/getting-started.md`, `docs/configuration.md`, `docs/ai-workflows.md`, `docs/publishing.md`, `docs/comparisons.md`).
 
 ### Changed
 
