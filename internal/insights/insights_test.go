@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/rules"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 func writeTestDoc(t *testing.T, root, rel, content string) {
@@ -22,7 +22,7 @@ func writeTestDoc(t *testing.T, root, rel, content string) {
 	}
 }
 
-func TestComputeVaultAndScopedInsights(t *testing.T) {
+func TestComputeCortexAndScopedInsights(t *testing.T) {
 	root := t.TempDir()
 	cfgYAML := `version: 1
 scope:
@@ -56,9 +56,9 @@ collections:
 	writeTestDoc(t, root, "notes/orphan-note.md", "---\ntitle: Orphan Note\ntags: [sec:triage]\n---\nIsolated note with enough words to distinguish longest from shortest document easily here.\n")
 	writeTestDoc(t, root, "posts/demo-post/index.md", "---\ntitle: Demo Post\ntags: [eng]\n---\nBack to [Hub](/notes/hub-note.md).\n")
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
-		t.Fatalf("vault.Load: %v", err)
+		t.Fatalf("cortex.Load: %v", err)
 	}
 	g := graph.Build(v)
 	rep := rules.Evaluate(v, g)

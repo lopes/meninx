@@ -13,7 +13,7 @@ import (
 	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 
-	"github.com/lopes/meninx/internal/vault"
+	"github.com/lopes/meninx/internal/cortex"
 )
 
 // TOCItem represents a heading entry extracted from the Goldmark AST.
@@ -60,7 +60,7 @@ func newGoldmark(allowUnsafe bool) goldmark.Markdown {
 			extension.GFM,
 			extension.Footnote,
 			extension.Typographer,
-			vault.WikilinkExtension{},
+			cortex.WikilinkExtension{},
 			mathExtension{},
 			mermaidExtension{},
 			alertExtension{},
@@ -85,7 +85,7 @@ func Render(body string, opts Options) (Result, error) {
 	doc := md.Parser().Parse(text.NewReader(src), parser.WithContext(pc))
 
 	var toc []TOCItem
-	var wikilinks []*vault.WikilinkNode
+	var wikilinks []*cortex.WikilinkNode
 	var hasMath, hasMermaid bool
 
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -121,7 +121,7 @@ func Render(body string, opts Options) (Result, error) {
 					node.Destination = []byte(resolved)
 				}
 			}
-		case *vault.WikilinkNode:
+		case *cortex.WikilinkNode:
 			wikilinks = append(wikilinks, node)
 		case *MathBlock, *MathInline:
 			hasMath = true
@@ -179,7 +179,7 @@ func extractHeadingText(h *ast.Heading, src []byte) string {
 			} else {
 				b.Write(t.Value)
 			}
-		case *vault.WikilinkNode:
+		case *cortex.WikilinkNode:
 			b.WriteString(t.Label)
 			return ast.WalkSkipChildren, nil
 		}

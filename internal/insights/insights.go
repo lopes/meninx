@@ -5,12 +5,12 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/rules"
-	"github.com/lopes/meninx/internal/vault"
 )
 
-// Summary aggregates vault-wide or collection-scoped operational metrics.
+// Summary aggregates cortex-wide or collection-scoped operational metrics.
 type Summary struct {
 	Docs         int     `json:"docs"`
 	Entries      int     `json:"entries"`
@@ -80,7 +80,7 @@ type ActivityRow struct {
 	Count  int    `json:"count"`
 }
 
-// Report holds deterministic vault insights shared by both the CLI and the HTTP workspace.
+// Report holds deterministic cortex insights shared by both the CLI and the HTTP workspace.
 type Report struct {
 	Collection     string              `json:"collection,omitempty"`
 	Summary        Summary             `json:"summary"`
@@ -102,9 +102,9 @@ type Report struct {
 	QueueAnchor    string              `json:"-"`
 }
 
-// Compute builds deterministic vault-wide or collection-scoped insights from the loaded
-// vault, graph, and rule evaluation report.
-func Compute(v *vault.Vault, g *graph.Graph, rep *rules.Report, colFilter string) Report {
+// Compute builds deterministic cortex-wide or collection-scoped insights from the loaded
+// cortex, graph, and rule evaluation report.
+func Compute(v *cortex.Cortex, g *graph.Graph, rep *rules.Report, colFilter string) Report {
 	inScope := func(c string) bool {
 		return colFilter == "" || c == colFilter
 	}

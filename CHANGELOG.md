@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Manifesto & Progressive Documentation Suite (`MANIFESTO.md`, `docs/`):** Added top-level `MANIFESTO.md` articulating Meninx's origin, opinionated tenets, and 90/9/1 publishing philosophy, alongside five focused adoption and reference guides (`docs/getting-started.md`, `docs/configuration.md`, `docs/ai-workflows.md`, `docs/publishing.md`, `docs/comparisons.md`).
+
+### Changed
+
+- **Terminology Alignment (`vault` → `cortex`) [Breaking Pre-1.0 CLI/JSON]:** Adopted **cortex** as Meninx's canonical name for a user's plain-text Markdown repository across Go internals (`internal/vault` → `internal/cortex`, `Config.VaultRoot` → `Config.CortexRoot`), CLI output (`Vault:` / `vault:` → `Cortex:` / `cortex:`), `meninx config --json` (`vault_root` → `cortex_root`), web workspace ARIA labels, error messages, and governance docs.
+- **README, CLI Help & Architecture Diagram (`README.md`, `cmd/meninx/main.go`, `assets/architecture-overview.svg`):** Reframed the front door around the new slogan (*"A thin membrane for plain-text notes."*), refreshed the CLI `--help` tagline, and updated `assets/architecture-overview.svg` to depict the cortex boundary alongside all three output surfaces (CLI & AI agents, Ephemeral Workspace, and Opt-In Static Site).
+
+### Removed
+
+- **Obsolete Personal RFC (`docs/rfc-001-meninx.md`):** Removed the historical pre-`v0.2.0` RFC in favor of `MANIFESTO.md` and `docs/configuration.md`.
+
 ## [0.2.1] - 2026-12-22
 
 ### Added

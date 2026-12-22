@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/lopes/meninx/internal/config"
-	"github.com/lopes/meninx/internal/vault"
+	"github.com/lopes/meninx/internal/cortex"
 )
 
 func writeSearchFile(t *testing.T, root, rel, content string) {
@@ -21,7 +21,7 @@ func writeSearchFile(t *testing.T, root, rel, content string) {
 	}
 }
 
-func loadSyntheticSearchVault(t *testing.T) *vault.Vault {
+func loadSyntheticSearchCortex(t *testing.T) *cortex.Cortex {
 	t.Helper()
 	root := t.TempDir()
 	cfgYAML := `
@@ -90,7 +90,7 @@ tags: networking:dns
 Checked example.com resolver TTL behavior.
 `)
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ Checked example.com resolver TTL behavior.
 }
 
 func TestSearchFieldWeightedBM25Ranking(t *testing.T) {
-	v := loadSyntheticSearchVault(t)
+	v := loadSyntheticSearchCortex(t)
 	idx := Build(v)
 
 	hits, err := idx.SearchDocs("backpressure", Options{})
@@ -118,7 +118,7 @@ func TestSearchFieldWeightedBM25Ranking(t *testing.T) {
 }
 
 func TestSearchInlineOperatorsFiltersAndRegex(t *testing.T) {
-	v := loadSyntheticSearchVault(t)
+	v := loadSyntheticSearchCortex(t)
 	idx := Build(v)
 
 	// Inline operator: in:notes tag:engineering:queues since:2026-11-01
@@ -146,7 +146,7 @@ func TestSearchInlineOperatorsFiltersAndRegex(t *testing.T) {
 }
 
 func TestSearchEntriesWithDateAndTagFilters(t *testing.T) {
-	v := loadSyntheticSearchVault(t)
+	v := loadSyntheticSearchCortex(t)
 	idx := Build(v)
 
 	hits, err := idx.SearchEntries("backpressure", Options{
@@ -196,7 +196,7 @@ draft: false
 Plain body text.
 `)
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

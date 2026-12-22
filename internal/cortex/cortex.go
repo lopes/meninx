@@ -1,4 +1,4 @@
-package vault
+package cortex
 
 import (
 	"errors"
@@ -20,15 +20,15 @@ import (
 )
 
 var (
-	// ErrRead indicates a vault file could not be read from disk.
-	ErrRead = errors.New("vault read error")
-	// ErrInvalidUTF8 indicates a vault document contains invalid UTF-8 bytes.
+	// ErrRead indicates a cortex file could not be read from disk.
+	ErrRead = errors.New("cortex read error")
+	// ErrInvalidUTF8 indicates a cortex document contains invalid UTF-8 bytes.
 	ErrInvalidUTF8 = errors.New("invalid UTF-8")
 	// ErrInvalidFrontmatter indicates malformed or non-mapping YAML frontmatter.
 	ErrInvalidFrontmatter = errors.New("invalid YAML frontmatter")
 )
 
-// Error is a typed vault loading or parsing error.
+// Error is a typed cortex loading or parsing error.
 type Error struct {
 	Path string
 	Err  error
@@ -61,14 +61,14 @@ type LayoutIssue struct {
 	Message    string
 }
 
-// Document represents an indexed Markdown file in the vault.
+// Document represents an indexed Markdown file in the cortex.
 type Document struct {
 	Collection          string
-	RelPath             string // Vault-relative POSIX path
+	RelPath             string // Cortex-relative POSIX path
 	RelToCollection     string // Collection-relative POSIX path
 	RelSlug             string // URL-friendly path slug within collection
 	Slug                string // Filename stem or bundle directory name
-	BundleDir           string // Vault-relative POSIX bundle dir (empty unless bundle)
+	BundleDir           string // Cortex-relative POSIX bundle dir (empty unless bundle)
 	BundleFiles         []BundleFile
 	ModTime             time.Time
 	Size                int64
@@ -133,8 +133,8 @@ func (d *Document) IsOrphanExempt() bool {
 	return false
 }
 
-// Vault holds the complete in-memory index of all scoped documents and layout issues.
-type Vault struct {
+// Cortex holds the complete in-memory index of all scoped documents and layout issues.
+type Cortex struct {
 	Config       *config.Config
 	Docs         []*Document
 	ByRelPath    map[string]*Document
@@ -157,11 +157,11 @@ type docTask struct {
 	confined    bool
 }
 
-// Load scans the vault read-only according to cfg and builds the in-memory Vault index.
-func Load(cfg *config.Config) (*Vault, error) {
-	absRoot, err := filepath.Abs(cfg.VaultRoot)
+// Load scans the cortex read-only according to cfg and builds the in-memory Cortex index.
+func Load(cfg *config.Config) (*Cortex, error) {
+	absRoot, err := filepath.Abs(cfg.CortexRoot)
 	if err != nil {
-		return nil, fmt.Errorf("resolve vault root: %w", err)
+		return nil, fmt.Errorf("resolve cortex root: %w", err)
 	}
 	canonRoot, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
@@ -169,10 +169,10 @@ func Load(cfg *config.Config) (*Vault, error) {
 	}
 	canonRoot, err = filepath.Abs(canonRoot)
 	if err != nil {
-		return nil, fmt.Errorf("canonicalize vault root: %w", err)
+		return nil, fmt.Errorf("canonicalize cortex root: %w", err)
 	}
 
-	v := &Vault{
+	v := &Cortex{
 		Config:       cfg,
 		ByRelPath:    make(map[string]*Document),
 		ByCollection: make(map[string][]*Document),
@@ -211,7 +211,7 @@ func Load(cfg *config.Config) (*Vault, error) {
 	return v, nil
 }
 
-func (v *Vault) loadTasksConcurrently() error {
+func (v *Cortex) loadTasksConcurrently() error {
 	n := len(v.tasks)
 	if n == 0 {
 		return nil
@@ -265,12 +265,12 @@ func (v *Vault) loadTasksConcurrently() error {
 	return nil
 }
 
-func (v *Vault) isConfined(absPath string) (string, bool) {
+func (v *Cortex) isConfined(absPath string) (string, bool) {
 	canon, _, ok := v.confineRel(absPath)
 	return canon, ok
 }
 
-func (v *Vault) isConfinedInScope(absPath string) (string, bool) {
+func (v *Cortex) isConfinedInScope(absPath string) (string, bool) {
 	canon, relSlash, ok := v.confineRel(absPath)
 	if !ok {
 		return "", false
@@ -281,7 +281,7 @@ func (v *Vault) isConfinedInScope(absPath string) (string, bool) {
 	return canon, true
 }
 
-func (v *Vault) confineRel(absPath string) (string, string, bool) {
+func (v *Cortex) confineRel(absPath string) (string, string, bool) {
 	canon, err := filepath.EvalSymlinks(absPath)
 	if err != nil {
 		return "", "", false
@@ -304,15 +304,15 @@ func (v *Vault) confineRel(absPath string) (string, string, bool) {
 	return canon, relSlash, true
 }
 
-func (v *Vault) enqueueTask(t docTask) {
+func (v *Cortex) enqueueTask(t docTask) {
 	v.tasks = append(v.tasks, t)
 }
 
-func (v *Vault) scanCollection(col *config.CollectionConfig) error {
+func (v *Cortex) scanCollection(col *config.CollectionConfig) error {
 	// Always verify required_files if configured.
 	for _, req := range col.RequiredFiles {
 		reqRel := joinRel(col.Path, req)
-		full := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(reqRel))
+		full := filepath.Join(v.Config.CortexRoot, filepath.FromSlash(reqRel))
 		canon, ok := v.isConfined(full)
 		info, err := os.Stat(canon)
 		if !ok || err != nil || info.IsDir() {
@@ -339,19 +339,19 @@ func (v *Vault) scanCollection(col *config.CollectionConfig) error {
 	}
 }
 
-func (v *Vault) scanSingleFile(col *config.CollectionConfig) error {
+func (v *Cortex) scanSingleFile(col *config.CollectionConfig) error {
 	relPath := col.Path
 	if !v.Config.ScopeAdmits(relPath) {
 		return nil
 	}
-	full := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(relPath))
+	full := filepath.Join(v.Config.CortexRoot, filepath.FromSlash(relPath))
 	canon, ok := v.isConfinedInScope(full)
 	if !ok {
 		v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
 			Collection: col.Name,
 			Path:       relPath,
 			Rule:       "layout",
-			Message:    fmt.Sprintf("single_file target %q does not exist or escapes vault root", relPath),
+			Message:    fmt.Sprintf("single_file target %q does not exist or escapes cortex root", relPath),
 		})
 		return nil
 	}
@@ -379,8 +379,8 @@ func (v *Vault) scanSingleFile(col *config.CollectionConfig) error {
 	return nil
 }
 
-func (v *Vault) scanFlat(col *config.CollectionConfig) error {
-	colRoot := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(col.Path))
+func (v *Cortex) scanFlat(col *config.CollectionConfig) error {
+	colRoot := filepath.Join(v.Config.CortexRoot, filepath.FromSlash(col.Path))
 	colCanon, ok := v.isConfined(colRoot)
 	if !ok {
 		return nil
@@ -436,7 +436,7 @@ func (v *Vault) scanFlat(col *config.CollectionConfig) error {
 			continue
 		}
 		if ext != ".md" {
-			// Flat collections ignore non-.md files per RFC-001.
+			// Flat collections ignore non-.md files by design.
 			continue
 		}
 		slug := strings.TrimSuffix(name, path.Ext(name))
@@ -453,8 +453,8 @@ func (v *Vault) scanFlat(col *config.CollectionConfig) error {
 	return nil
 }
 
-func (v *Vault) scanBundle(col *config.CollectionConfig) error {
-	colRoot := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(col.Path))
+func (v *Cortex) scanBundle(col *config.CollectionConfig) error {
+	colRoot := filepath.Join(v.Config.CortexRoot, filepath.FromSlash(col.Path))
 	if _, ok := v.isConfined(colRoot); !ok {
 		return nil
 	}
@@ -535,19 +535,19 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 					if d.IsDir() {
 						return nil
 					}
-					relFromVault, err := filepath.Rel(v.Config.VaultRoot, p)
+					relFromCortex, err := filepath.Rel(v.Config.CortexRoot, p)
 					if err != nil {
 						return err
 					}
-					relFromVault = filepath.ToSlash(relFromVault)
-					if !v.Config.ScopeAdmits(relFromVault) {
+					relFromCortex = filepath.ToSlash(relFromCortex)
+					if !v.Config.ScopeAdmits(relFromCortex) {
 						return nil
 					}
 					ext := strings.ToLower(path.Ext(d.Name()))
 					if slices.Contains(col.ForbiddenExtensions, ext) {
 						v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
 							Collection: col.Name,
-							Path:       relFromVault,
+							Path:       relFromCortex,
 							Rule:       "forbidden_extensions",
 							Message:    fmt.Sprintf("file %q uses forbidden extension %q", d.Name(), ext),
 						})
@@ -557,7 +557,7 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 						if col.AuxMDRe == nil || !col.AuxMDRe.MatchString(d.Name()) {
 							v.LayoutIssues = append(v.LayoutIssues, LayoutIssue{
 								Collection: col.Name,
-								Path:       relFromVault,
+								Path:       relFromCortex,
 								Rule:       "layout",
 								Message:    fmt.Sprintf("unexpected markdown file %q inside bundle %q", d.Name(), name),
 							})
@@ -574,7 +574,7 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 					}
 					bundleFiles = append(bundleFiles, BundleFile{
 						Name:    d.Name(),
-						RelPath: relFromVault,
+						RelPath: relFromCortex,
 						Ext:     ext,
 						Size:    fi.Size(),
 					})
@@ -658,8 +658,8 @@ func (v *Vault) scanBundle(col *config.CollectionConfig) error {
 	return nil
 }
 
-func (v *Vault) scanTree(col *config.CollectionConfig) error {
-	colRoot := filepath.Join(v.Config.VaultRoot, filepath.FromSlash(col.Path))
+func (v *Cortex) scanTree(col *config.CollectionConfig) error {
+	colRoot := filepath.Join(v.Config.CortexRoot, filepath.FromSlash(col.Path))
 	if _, ok := v.isConfined(colRoot); !ok {
 		return nil
 	}
@@ -679,11 +679,11 @@ func (v *Vault) scanTree(col *config.CollectionConfig) error {
 		if p == colRoot {
 			return nil
 		}
-		relFromVault, err := filepath.Rel(v.Config.VaultRoot, p)
+		relFromCortex, err := filepath.Rel(v.Config.CortexRoot, p)
 		if err != nil {
 			return err
 		}
-		relPath := filepath.ToSlash(relFromVault)
+		relPath := filepath.ToSlash(relFromCortex)
 
 		if d.IsDir() {
 			if d.Name() == ".git" {
@@ -785,7 +785,7 @@ func readFileWithStat(absPath string) ([]byte, fs.FileInfo, error) {
 	return buf[:n], info, nil
 }
 
-func (v *Vault) loadDocument(t docTask) (*Document, error) {
+func (v *Cortex) loadDocument(t docTask) (*Document, error) {
 	openPath := t.absPath
 	if !t.confined {
 		canon, ok := v.isConfinedInScope(t.absPath)
@@ -947,7 +947,7 @@ func (v *Vault) loadDocument(t docTask) (*Document, error) {
 	return doc, nil
 }
 
-func (v *Vault) addDoc(doc *Document) {
+func (v *Cortex) addDoc(doc *Document) {
 	v.Docs = append(v.Docs, doc)
 	v.ByRelPath[doc.RelPath] = doc
 	v.ByCollection[doc.Collection] = append(v.ByCollection[doc.Collection], doc)

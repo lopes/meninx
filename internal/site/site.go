@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/render"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 // Error is a typed static site build, isolation, collision, or write error.
@@ -50,7 +50,7 @@ type BuildStats struct {
 }
 
 // Artifact holds the complete deterministic in-memory output of a static site build.
-// Keys in Files are clean vault/output-relative POSIX paths (e.g. "index.html", "log/foo/index.html").
+// Keys in Files are clean cortex/output-relative POSIX paths (e.g. "index.html", "log/foo/index.html").
 type Artifact struct {
 	Files map[string][]byte
 	Stats BuildStats
@@ -63,7 +63,7 @@ type builtTagRef struct {
 }
 
 type builtPost struct {
-	Doc        *vault.Document
+	Doc        *cortex.Document
 	URL        string // Root-relative public URL ending with "/" (e.g. "/log/slug/")
 	OutFile    string // Output-relative path (e.g. "log/slug/index.html")
 	OutDir     string // Output-relative directory (e.g. "log/slug")
@@ -79,7 +79,7 @@ type builtPost struct {
 }
 
 type builtPage struct {
-	Doc        *vault.Document
+	Doc        *cortex.Document
 	URL        string // Normalized public URL (trailing "/" or ".html")
 	OutFile    string // Output-relative path (e.g. "about/index.html" or "about.html")
 	OutDir     string // Output-relative dir (e.g. "about" or ".")

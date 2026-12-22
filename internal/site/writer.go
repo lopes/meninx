@@ -15,7 +15,7 @@ import (
 // Write persists Artifact.Files to outDir with strict symlink, ancestor, .git, and
 // source-overlap safety checks. When clean is true, stale files inside outDir are
 // pruned only after all fresh artifact files have been written successfully.
-func Write(outDir, vaultRoot string, cfg *config.Config, art *Artifact, clean bool) error {
+func Write(outDir, cortexRoot string, cfg *config.Config, art *Artifact, clean bool) error {
 	if art == nil {
 		return fmt.Errorf("site artifact is nil")
 	}
@@ -24,18 +24,18 @@ func Write(outDir, vaultRoot string, cfg *config.Config, art *Artifact, clean bo
 		return &Error{Path: outDir, Err: fmt.Errorf("invalid output directory")}
 	}
 
-	absVault, err := filepath.Abs(vaultRoot)
+	absCortex, err := filepath.Abs(cortexRoot)
 	if err != nil {
-		return fmt.Errorf("resolve vault root: %w", err)
+		return fmt.Errorf("resolve cortex root: %w", err)
 	}
-	canonVault, err := canonicalizeExistingOrNearest(absVault)
+	canonCortex, err := canonicalizeExistingOrNearest(absCortex)
 	if err != nil {
-		return fmt.Errorf("canonicalize vault root: %w", err)
+		return fmt.Errorf("canonicalize cortex root: %w", err)
 	}
 
 	absOut := rawOut
 	if !filepath.IsAbs(absOut) {
-		absOut = filepath.Join(absVault, absOut)
+		absOut = filepath.Join(absCortex, absOut)
 	}
 	absOut = filepath.Clean(absOut)
 
@@ -56,7 +56,7 @@ func Write(outDir, vaultRoot string, cfg *config.Config, art *Artifact, clean bo
 		return &Error{Path: outDir, Err: fmt.Errorf("canonicalize output directory: %w", err)}
 	}
 
-	if err := validateOutputDirSafety(canonOut, canonVault, cfg); err != nil {
+	if err := validateOutputDirSafety(canonOut, canonCortex, cfg); err != nil {
 		return &Error{Path: outDir, Err: err}
 	}
 
@@ -168,14 +168,14 @@ func precheckTargetPath(absOut, rel string, clean bool) error {
 	return nil
 }
 
-func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) error {
-	// 1. Refuse vault root itself or any ancestor of vault root (including /, $HOME, etc.).
-	if isSameOrAncestor(canonOut, canonVault) {
-		return fmt.Errorf("refusing to write to vault root or ancestor directory %q", canonOut)
+func validateOutputDirSafety(canonOut, canonCortex string, cfg *config.Config) error {
+	// 1. Refuse cortex root itself or any ancestor of cortex root (including /, $HOME, etc.).
+	if isSameOrAncestor(canonOut, canonCortex) {
+		return fmt.Errorf("refusing to write to cortex root or ancestor directory %q", canonOut)
 	}
 
 	// 2. Refuse .git anywhere in or overlapping out_dir.
-	gitDir := filepath.Join(canonVault, ".git")
+	gitDir := filepath.Join(canonCortex, ".git")
 	if pathsOverlap(canonOut, gitDir) {
 		return fmt.Errorf("refusing to write inside or overlapping .git (%q)", canonOut)
 	}
@@ -218,31 +218,31 @@ func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) er
 			continue
 		}
 		if col.Template != "" {
-			if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(col.Template)), fmt.Sprintf("collection %q template (%q)", col.Name, col.Template)); err != nil {
+			if err := checkProtected(filepath.Join(canonCortex, filepath.FromSlash(col.Template)), fmt.Sprintf("collection %q template (%q)", col.Name, col.Template)); err != nil {
 				return err
 			}
 		}
 		for _, ov := range col.Overrides {
 			if ov.Template != "" {
-				if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(ov.Template)), fmt.Sprintf("collection %q override template (%q)", col.Name, ov.Template)); err != nil {
+				if err := checkProtected(filepath.Join(canonCortex, filepath.FromSlash(ov.Template)), fmt.Sprintf("collection %q override template (%q)", col.Name, ov.Template)); err != nil {
 					return err
 				}
 			}
 		}
 		if col.Path == "." {
-			if err := checkRootCollectionOverlap(canonOut, canonVault, cfg, col.Name); err != nil {
+			if err := checkRootCollectionOverlap(canonOut, canonCortex, cfg, col.Name); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(col.Path)), fmt.Sprintf("collection %q (%q)", col.Name, col.Path)); err != nil {
+		if err := checkProtected(filepath.Join(canonCortex, filepath.FromSlash(col.Path)), fmt.Sprintf("collection %q (%q)", col.Name, col.Path)); err != nil {
 			return err
 		}
 	}
 
 	// 5. Refuse overlap with static_dir and stylesheets (including sibling font directories).
 	if cfg.Build != nil && cfg.Build.StaticDir != "" {
-		if err := checkProtected(filepath.Join(canonVault, filepath.FromSlash(cfg.Build.StaticDir)), fmt.Sprintf("build.static_dir (%q)", cfg.Build.StaticDir)); err != nil {
+		if err := checkProtected(filepath.Join(canonCortex, filepath.FromSlash(cfg.Build.StaticDir)), fmt.Sprintf("build.static_dir (%q)", cfg.Build.StaticDir)); err != nil {
 			return err
 		}
 	}
@@ -252,7 +252,7 @@ func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) er
 	}
 	allCSS = append(allCSS, cfg.Serve.StylesheetPaths()...)
 	for _, cssRel := range allCSS {
-		cssAbs := filepath.Join(canonVault, filepath.FromSlash(cssRel))
+		cssAbs := filepath.Join(canonCortex, filepath.FromSlash(cssRel))
 		if err := checkProtected(cssAbs, fmt.Sprintf("stylesheet %q", cssRel)); err != nil {
 			return err
 		}
@@ -261,7 +261,7 @@ func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) er
 			cssCanon = filepath.Clean(cssAbs)
 		}
 		cssDir := filepath.Dir(cssCanon)
-		if cssDir != canonVault && pathsOverlap(canonOut, cssDir) {
+		if cssDir != canonCortex && pathsOverlap(canonOut, cssDir) {
 			return fmt.Errorf("output directory %q overlaps stylesheet directory for %q", canonOut, cssRel)
 		}
 	}
@@ -269,13 +269,13 @@ func validateOutputDirSafety(canonOut, canonVault string, cfg *config.Config) er
 	return nil
 }
 
-// checkRootCollectionOverlap prevents writing into or cleaning any in-vault directory
+// checkRootCollectionOverlap prevents writing into or cleaning any in-cortex directory
 // that could hold scoped Markdown files of a root (path: ".") collection.
-func checkRootCollectionOverlap(canonOut, canonVault string, cfg *config.Config, colName string) error {
-	if !isWithinRoot(canonVault, canonOut) {
+func checkRootCollectionOverlap(canonOut, canonCortex string, cfg *config.Config, colName string) error {
+	if !isWithinRoot(canonCortex, canonOut) {
 		return nil
 	}
-	rel, err := filepath.Rel(canonVault, canonOut)
+	rel, err := filepath.Rel(canonCortex, canonOut)
 	if err != nil {
 		return err
 	}
@@ -314,7 +314,7 @@ func checkRootCollectionOverlap(canonOut, canonVault string, cfg *config.Config,
 				return nil
 			}
 			if strings.EqualFold(path.Ext(d.Name()), ".md") {
-				if relMD, err := filepath.Rel(canonVault, p); err == nil {
+				if relMD, err := filepath.Rel(canonCortex, p); err == nil {
 					if cfg.ScopeAdmits(filepath.ToSlash(relMD)) {
 						foundScoped = filepath.ToSlash(relMD)
 						return filepath.SkipAll

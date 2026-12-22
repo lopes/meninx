@@ -1,4 +1,4 @@
-package vault
+package cortex
 
 import (
 	"os"
@@ -10,7 +10,7 @@ import (
 	"github.com/lopes/meninx/internal/config"
 )
 
-func writeVaultFile(t *testing.T, root, rel, content string) {
+func writeCortexFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	full := filepath.Join(root, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -329,7 +329,7 @@ collections:
 		t.Fatalf("config.Parse: %v", err)
 	}
 
-	writeVaultFile(t, root, "journal/2026-12.md", `---
+	writeCortexFile(t, root, "journal/2026-12.md", `---
 title: "2026-12 Journal"
 period: "2026-12"
 ---
@@ -365,7 +365,7 @@ Should still fail require_period_match even with validate_calendar_date=false.
 	}
 }
 
-func TestLoadVaultScopeLayoutsAndNestedCollections(t *testing.T) {
+func TestLoadCortexScopeLayoutsAndNestedCollections(t *testing.T) {
 	root := t.TempDir()
 	cfgYAML := `
 version: 1
@@ -404,34 +404,34 @@ collections:
 	}
 
 	// Out-of-scope file must be ignored completely.
-	writeVaultFile(t, root, "README.md", "# Ignored readme\n")
-	writeVaultFile(t, root, ".git/HEAD", "ref: refs/heads/main\n")
+	writeCortexFile(t, root, "README.md", "# Ignored readme\n")
+	writeCortexFile(t, root, ".git/HEAD", "ref: refs/heads/main\n")
 
 	// Flat collection with valid file + non-md file (ignored) + undeclared subdir (layout issue).
-	writeVaultFile(t, root, "notes/sample-note.md", "---\ntitle: Sample Note\ntags: [eng:go]\n---\nHello.\n")
-	writeVaultFile(t, root, "notes/scratch.txt", "ignored non-md")
-	writeVaultFile(t, root, "notes/stray-dir/bad.md", "---\ntitle: Bad\n---\n")
+	writeCortexFile(t, root, "notes/sample-note.md", "---\ntitle: Sample Note\ntags: [eng:go]\n---\nHello.\n")
+	writeCortexFile(t, root, "notes/scratch.txt", "ignored non-md")
+	writeCortexFile(t, root, "notes/stray-dir/bad.md", "---\ntitle: Bad\n---\n")
 
 	// Bundle collection with valid bundle + auxiliary _notes.md + companion asset + invalid extra md + forbidden .qmd + loose root md + missing index dir.
-	writeVaultFile(t, root, "posts/hello-world/index.md", "---\ntitle: Hello\ndraft: true\n---\nBody.\n")
-	writeVaultFile(t, root, "posts/hello-world/_notes.md", "auxiliary draft notes")
-	writeVaultFile(t, root, "posts/hello-world/og.webp", "SYNTHETIC_WEBP_BYTES")
-	writeVaultFile(t, root, "posts/hello-world/extra.md", "disallowed extra md")
-	writeVaultFile(t, root, "posts/hello-world/legacy.qmd", "forbidden qmd")
-	writeVaultFile(t, root, "posts/loose.md", "disallowed loose root md")
-	writeVaultFile(t, root, "posts/empty-bundle/photo.webp", "missing index.md")
+	writeCortexFile(t, root, "posts/hello-world/index.md", "---\ntitle: Hello\ndraft: true\n---\nBody.\n")
+	writeCortexFile(t, root, "posts/hello-world/_notes.md", "auxiliary draft notes")
+	writeCortexFile(t, root, "posts/hello-world/og.webp", "SYNTHETIC_WEBP_BYTES")
+	writeCortexFile(t, root, "posts/hello-world/extra.md", "disallowed extra md")
+	writeCortexFile(t, root, "posts/hello-world/legacy.qmd", "forbidden qmd")
+	writeCortexFile(t, root, "posts/loose.md", "disallowed loose root md")
+	writeCortexFile(t, root, "posts/empty-bundle/photo.webp", "missing index.md")
 
 	// Nested flat collection: career/checkpoints is allowed under career; career/stray is rejected.
-	writeVaultFile(t, root, "career/plan.md", "---\ntitle: Plan\n---\nPlan body.\n")
-	writeVaultFile(t, root, "career/checkpoints/2026-Q1.md", "---\ntitle: 2026 Q1\nperiod: 2026-Q1\n---\nCheckpoint.\n")
-	writeVaultFile(t, root, "career/stray/nope.md", "bad subdir")
+	writeCortexFile(t, root, "career/plan.md", "---\ntitle: Plan\n---\nPlan body.\n")
+	writeCortexFile(t, root, "career/checkpoints/2026-Q1.md", "---\ntitle: 2026 Q1\nperiod: 2026-Q1\n---\nCheckpoint.\n")
+	writeCortexFile(t, root, "career/stray/nope.md", "bad subdir")
 
 	// Single file collection.
-	writeVaultFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n## Queue\n- Item one\n- Item two\n")
+	writeCortexFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n## Queue\n- Item one\n- Item two\n")
 
 	v, err := Load(cfg)
 	if err != nil {
-		t.Fatalf("vault.Load: %v", err)
+		t.Fatalf("cortex.Load: %v", err)
 	}
 
 	// Verify ownership & loaded docs.
@@ -478,14 +478,14 @@ collections:
 	}
 }
 
-func TestVaultLoadConfinesSymlinksInsideRoot(t *testing.T) {
+func TestCortexLoadConfinesSymlinksInsideRoot(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	secretPath := filepath.Join(outside, "outside.md")
 	if err := os.WriteFile(secretPath, []byte("---\ntitle: Outside Secret\n---\nDO_NOT_READ\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writeVaultFile(t, root, "notes/legit.md", "---\ntitle: Legit\n---\nOK.\n")
+	writeCortexFile(t, root, "notes/legit.md", "---\ntitle: Legit\n---\nOK.\n")
 	if err := os.Symlink(secretPath, filepath.Join(root, "notes", "escaped.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +504,7 @@ collections:
 		t.Fatal(err)
 	}
 	if _, ok := v.ByRelPath["notes/escaped.md"]; ok {
-		t.Fatalf("symlink escaping vault root must not be indexed")
+		t.Fatalf("symlink escaping cortex root must not be indexed")
 	}
 	if _, ok := v.ByRelPath["notes/legit.md"]; !ok {
 		t.Fatalf("legit document should still be indexed")

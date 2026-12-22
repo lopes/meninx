@@ -18,12 +18,12 @@ import (
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/insights"
 	"github.com/lopes/meninx/internal/render"
 	"github.com/lopes/meninx/internal/rules"
 	"github.com/lopes/meninx/internal/search"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 type navCollection struct {
@@ -152,7 +152,7 @@ type tocSection struct {
 
 type docPageData struct {
 	layoutData
-	Doc            *vault.Document
+	Doc            *cortex.Document
 	HeroImageURL   string
 	RenderedHTML   template.HTML
 	TOC            []tocSection
@@ -187,7 +187,7 @@ func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layout
 		}
 		cols = append(cols, navCollection{
 			Name:  name,
-			Count: len(snap.vault.ByCollection[name]),
+			Count: len(snap.cortex.ByCollection[name]),
 		})
 	}
 	var userCSS []string
@@ -207,7 +207,7 @@ func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layout
 		BrandTitle:      s.cfg.EffectiveServeTitle(),
 		BrandLogoURL:    brandLogoURL,
 		ActiveNav:       activeNav,
-		TotalDocs:       len(snap.vault.Docs),
+		TotalDocs:       len(snap.cortex.Docs),
 		UseDefaultTheme: useDefault,
 		BareMode:        !useDefault && len(userCSS) == 0,
 		UserStylesheets: userCSS,
@@ -215,13 +215,13 @@ func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layout
 	}
 }
 
-func (s *Server) renderDocMarkdown(snap *snapshot, col *config.CollectionConfig, doc *vault.Document) (render.Result, error) {
+func (s *Server) renderDocMarkdown(snap *snapshot, col *config.CollectionConfig, doc *cortex.Document) (render.Result, error) {
 	allowUnsafe := s.cfg.EffectiveAllowUnsafeHTML(col)
 	return render.Render(doc.Body, render.Options{
 		AllowUnsafeHTML: allowUnsafe,
 		ResolveLink: func(rawTarget string, isWiki bool) (string, bool) {
 			target, frag := splitFragment(rawTarget)
-			rl := snap.graph.ResolveLink(doc, vault.RawLink{
+			rl := snap.graph.ResolveLink(doc, cortex.RawLink{
 				RawTarget:  rawTarget,
 				Target:     target,
 				Fragment:   frag,
@@ -273,7 +273,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		if col == nil {
 			continue
 		}
-		for _, doc := range snap.vault.ByCollection[colName] {
+		for _, doc := range snap.cortex.ByCollection[colName] {
 			rendered, err := s.renderDocMarkdown(snap, col, doc)
 			if err != nil {
 				continue
@@ -378,9 +378,9 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 			hasAnyEntries = true
 		}
 	}
-	var queueDocs []*vault.Document
+	var queueDocs []*cortex.Document
 
-	for _, doc := range snap.vault.Docs {
+	for _, doc := range snap.cortex.Docs {
 		if !inScopeCol(doc.Collection) {
 			continue
 		}
@@ -614,7 +614,7 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 	}
 
 	if entriesView {
-		for _, doc := range snap.vault.Docs {
+		for _, doc := range snap.cortex.Docs {
 			if !inScopeCol(doc.Collection) {
 				continue
 			}
@@ -650,7 +650,7 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 			return data.Entries[i].line < data.Entries[j].line
 		})
 	} else {
-		for _, doc := range snap.vault.Docs {
+		for _, doc := range snap.cortex.Docs {
 			if !inScopeCol(doc.Collection) {
 				continue
 			}
@@ -766,8 +766,8 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var doc *vault.Document
-	for _, cand := range snap.vault.ByCollection[colName] {
+	var doc *cortex.Document
+	for _, cand := range snap.cortex.ByCollection[colName] {
 		if cand.RelSlug == relSlug {
 			doc = cand
 			break
@@ -786,7 +786,7 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 
 	var inbound, outbound []linkRef
 	for _, srcPath := range snap.graph.Inbound[doc.RelPath] {
-		if srcDoc := snap.vault.ByRelPath[srcPath]; srcDoc != nil {
+		if srcDoc := snap.cortex.ByRelPath[srcPath]; srcDoc != nil {
 			inbound = append(inbound, linkRef{
 				Title:      srcDoc.Title,
 				Collection: srcDoc.Collection,
@@ -795,7 +795,7 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, dstPath := range snap.graph.Outbound[doc.RelPath] {
-		if dstDoc := snap.vault.ByRelPath[dstPath]; dstDoc != nil {
+		if dstDoc := snap.cortex.ByRelPath[dstPath]; dstDoc != nil {
 			outbound = append(outbound, linkRef{
 				Title:      dstDoc.Title,
 				Collection: dstDoc.Collection,
@@ -904,7 +904,7 @@ func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 		res := make([]apiResult, 0, len(hits))
 		for _, h := range hits {
 			u := "/"
-			if doc := snap.vault.ByRelPath[h.Entry.File]; doc != nil {
+			if doc := snap.cortex.ByRelPath[h.Entry.File]; doc != nil {
 				u = docURL(doc)
 			}
 			res = append(res, apiResult{
@@ -957,12 +957,12 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	rep := insights.Compute(snap.vault, snap.graph, snap.report, colFilter)
+	rep := insights.Compute(snap.cortex, snap.graph, snap.report, colFilter)
 
 	attachURLs := func(rows []insights.DocRow) []insights.DocRow {
 		out := make([]insights.DocRow, len(rows))
 		for i, row := range rows {
-			if doc := snap.vault.ByRelPath[row.File]; doc != nil {
+			if doc := snap.cortex.ByRelPath[row.File]; doc != nil {
 				row.URL = docURL(doc)
 			}
 			out[i] = row
@@ -1041,11 +1041,11 @@ func (s *Server) handleAPIGraph(w http.ResponseWriter, r *http.Request) {
 		Isolated   bool     `json:"isolated"`
 	}
 
-	nodes := make([]nodeJSON, 0, len(snap.vault.Docs))
-	included := make(map[string]bool, len(snap.vault.Docs))
-	nodeIDs := make([]string, 0, len(snap.vault.Docs))
+	nodes := make([]nodeJSON, 0, len(snap.cortex.Docs))
+	included := make(map[string]bool, len(snap.cortex.Docs))
+	nodeIDs := make([]string, 0, len(snap.cortex.Docs))
 
-	for _, doc := range snap.vault.Docs {
+	for _, doc := range snap.cortex.Docs {
 		if colFilter != "" && doc.Collection != colFilter {
 			continue
 		}
@@ -1179,7 +1179,7 @@ func (s *Server) handleUserCSS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cand := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(relCSS))
+	cand := filepath.Join(s.cfg.CortexRoot, filepath.FromSlash(relCSS))
 	canon, info, err := s.confinePath(s.canonRoot, cand)
 	if err != nil {
 		if os.IsPermission(err) {
@@ -1230,7 +1230,7 @@ func (s *Server) handleBrandLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cand := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(relLogo))
+	cand := filepath.Join(s.cfg.CortexRoot, filepath.FromSlash(relLogo))
 	canon, info, err := s.confinePath(s.canonRoot, cand)
 	if err != nil {
 		if os.IsPermission(err) {
@@ -1299,7 +1299,7 @@ func (s *Server) handleUserCSSFont(w http.ResponseWriter, r *http.Request, rawRe
 		if relCSS == ".git" || strings.HasPrefix(relCSS, ".git/") || !strings.EqualFold(path.Ext(relCSS), ".css") {
 			continue
 		}
-		cssAbs := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(relCSS))
+		cssAbs := filepath.Join(s.cfg.CortexRoot, filepath.FromSlash(relCSS))
 		canonCSS, _, err := s.confinePath(s.canonRoot, cssAbs)
 		if err != nil {
 			continue
@@ -1370,29 +1370,29 @@ func (s *Server) handleDocAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Confine strictly to vault scope, collection ownership, and EvalSymlinks bounds.
+	// Confine strictly to cortex scope, collection ownership, and EvalSymlinks bounds.
 	colBase := col.Path
 	if col.Layout == config.LayoutSingleFile {
 		colBase = path.Dir(col.Path)
 	}
-	var relFromVault string
+	var relFromCortex string
 	if colBase == "." || colBase == "" {
-		relFromVault = rel
+		relFromCortex = rel
 	} else {
-		relFromVault = colBase + "/" + rel
+		relFromCortex = colBase + "/" + rel
 	}
-	if !s.cfg.ScopeAdmits(relFromVault) {
+	if !s.cfg.ScopeAdmits(relFromCortex) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	if col.Layout != config.LayoutSingleFile {
-		if owner := s.cfg.OwnerCollection(relFromVault); owner == nil || owner.Name != col.Name {
+		if owner := s.cfg.OwnerCollection(relFromCortex); owner == nil || owner.Name != col.Name {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 	}
 
-	colAbs := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(colBase))
+	colAbs := filepath.Join(s.cfg.CortexRoot, filepath.FromSlash(colBase))
 	colCanon, err := filepath.EvalSymlinks(colAbs)
 	if err != nil {
 		http.NotFound(w, r)
@@ -1528,7 +1528,7 @@ func buildHierarchicalTagTree(counts map[string]int, delim, selectedTag string, 
 	return nodes
 }
 
-func (s *Server) resolveDocImageURL(doc *vault.Document) string {
+func (s *Server) resolveDocImageURL(doc *cortex.Document) string {
 	if doc == nil {
 		return ""
 	}
@@ -1565,15 +1565,15 @@ func (s *Server) resolveDocImageURL(doc *vault.Document) string {
 	if col.Layout == config.LayoutSingleFile {
 		colBase = path.Dir(col.Path)
 	}
-	relFromVault := joined
+	relFromCortex := joined
 	if colBase != "." && colBase != "" {
-		relFromVault = colBase + "/" + joined
+		relFromCortex = colBase + "/" + joined
 	}
-	if !s.cfg.ScopeAdmits(relFromVault) {
+	if !s.cfg.ScopeAdmits(relFromCortex) {
 		return ""
 	}
 	if col.Layout != config.LayoutSingleFile {
-		if owner := s.cfg.OwnerCollection(relFromVault); owner == nil || owner.Name != col.Name {
+		if owner := s.cfg.OwnerCollection(relFromCortex); owner == nil || owner.Name != col.Name {
 			return ""
 		}
 	}
@@ -1581,15 +1581,15 @@ func (s *Server) resolveDocImageURL(doc *vault.Document) string {
 	// Fast path for bundle collections: BundleFiles already checked disk existence & confinement.
 	if doc.BundleDir != "" {
 		for _, bf := range doc.BundleFiles {
-			if bf.RelPath == relFromVault {
+			if bf.RelPath == relFromCortex {
 				return "/assets/doc/" + doc.Collection + "/" + joined
 			}
 		}
 		return ""
 	}
 
-	// Non-bundle collections: verify file exists and stays strictly confined within vault & collection.
-	colAbs := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(colBase))
+	// Non-bundle collections: verify file exists and stays strictly confined within cortex & collection.
+	colAbs := filepath.Join(s.cfg.CortexRoot, filepath.FromSlash(colBase))
 	colCanon, err := filepath.EvalSymlinks(colAbs)
 	if err != nil {
 		return ""

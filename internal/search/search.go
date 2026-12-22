@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/lopes/meninx/internal/vault"
+	"github.com/lopes/meninx/internal/cortex"
 )
 
 const (
@@ -35,14 +35,14 @@ type Options struct {
 
 // DocHit represents a single ranked document search result.
 type DocHit struct {
-	Doc     *vault.Document
+	Doc     *cortex.Document
 	Score   float64
 	Snippet string
 }
 
 // EntryHit represents a single ranked entry search result.
 type EntryHit struct {
-	Entry   vault.Entry
+	Entry   cortex.Entry
 	Score   float64
 	Snippet string
 }
@@ -53,7 +53,7 @@ type fieldIndex struct {
 }
 
 type indexedDoc struct {
-	doc         *vault.Document
+	doc         *cortex.Document
 	title       fieldIndex
 	tags        fieldIndex
 	slug        fieldIndex
@@ -65,15 +65,15 @@ type indexedDoc struct {
 }
 
 type indexedEntry struct {
-	entry vault.Entry
+	entry cortex.Entry
 	title fieldIndex
 	tags  fieldIndex
 	body  fieldIndex
 }
 
-// Index is an in-memory field-weighted BM25 index over all vault documents and entries.
+// Index is an in-memory field-weighted BM25 index over all cortex documents and entries.
 type Index struct {
-	vault   *vault.Vault
+	cortex  *cortex.Cortex
 	docs    []indexedDoc
 	entries []indexedEntry
 
@@ -91,9 +91,9 @@ type Index struct {
 }
 
 // Build constructs an in-memory search index from v.
-func Build(v *vault.Vault) *Index {
+func Build(v *cortex.Cortex) *Index {
 	idx := &Index{
-		vault:   v,
+		cortex:  v,
 		docs:    make([]indexedDoc, 0, len(v.Docs)),
 		docDF:   make(map[string]int),
 		entryDF: make(map[string]int),
@@ -181,7 +181,7 @@ func Build(v *vault.Vault) *Index {
 	return idx
 }
 
-func extractFrontmatterText(doc *vault.Document) string {
+func extractFrontmatterText(doc *cortex.Document) string {
 	if doc == nil {
 		return ""
 	}
@@ -269,7 +269,7 @@ func parseQuery(raw string, opts Options) parsedQuery {
 // SearchDocs queries documents using field-weighted BM25 (or Go regexp when opts.Regex is true).
 func (idx *Index) SearchDocs(query string, opts Options) ([]DocHit, error) {
 	pq := parseQuery(query, opts)
-	delim := idx.vault.Config.Tags.Delimiter
+	delim := idx.cortex.Config.Tags.Delimiter
 
 	var re *regexp.Regexp
 	var qTokens []string
@@ -381,7 +381,7 @@ func (idx *Index) SearchDocs(query string, opts Options) ([]DocHit, error) {
 // SearchEntries queries dated entries using field-weighted BM25 or Go regexp.
 func (idx *Index) SearchEntries(query string, opts Options) ([]EntryHit, error) {
 	pq := parseQuery(query, opts)
-	delim := idx.vault.Config.Tags.Delimiter
+	delim := idx.cortex.Config.Tags.Delimiter
 
 	var re *regexp.Regexp
 	var qTokens []string

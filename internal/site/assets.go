@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/lopes/meninx/internal/config"
-	"github.com/lopes/meninx/internal/vault"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/web"
 )
 
@@ -44,10 +44,10 @@ func sha256Hex8(data []byte) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-func canonicalizeRoot(vaultRoot string) (string, error) {
-	absRoot, err := filepath.Abs(vaultRoot)
+func canonicalizeRoot(cortexRoot string) (string, error) {
+	absRoot, err := filepath.Abs(cortexRoot)
 	if err != nil {
-		return "", fmt.Errorf("resolve vault root: %w", err)
+		return "", fmt.Errorf("resolve cortex root: %w", err)
 	}
 	canon, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
@@ -55,7 +55,7 @@ func canonicalizeRoot(vaultRoot string) (string, error) {
 	}
 	canon, err = filepath.Abs(canon)
 	if err != nil {
-		return "", fmt.Errorf("canonicalize vault root: %w", err)
+		return "", fmt.Errorf("canonicalize cortex root: %w", err)
 	}
 	return canon, nil
 }
@@ -91,13 +91,13 @@ func readConfinedFile(canonRoot, extraRoot, candidate, contextLabel string) ([]b
 		return nil, "", &Error{Path: contextLabel, Err: fmt.Errorf("canonicalize path: %w", err)}
 	}
 	if !isWithinRoot(canonRoot, canon) {
-		return nil, "", &Error{Path: contextLabel, Err: fmt.Errorf("path escapes vault root")}
+		return nil, "", &Error{Path: contextLabel, Err: fmt.Errorf("path escapes cortex root")}
 	}
-	relVault, err := filepath.Rel(canonRoot, canon)
+	relCortex, err := filepath.Rel(canonRoot, canon)
 	if err != nil {
 		return nil, "", &Error{Path: contextLabel, Err: err}
 	}
-	relSlash := filepath.ToSlash(relVault)
+	relSlash := filepath.ToSlash(relCortex)
 	if hasDotGitSegment(relSlash) {
 		return nil, "", &Error{Path: contextLabel, Err: fmt.Errorf("cannot read inside .git")}
 	}
@@ -130,12 +130,12 @@ func isWithinRoot(rootCanon, targetCanon string) bool {
 }
 
 // collectBundleAssets reads all non-Markdown companion files in a published bundle directory
-// with strict EvalSymlinks vault, scope, and bundle confinement.
-func collectBundleAssets(canonRoot string, cfg *config.Config, col *config.CollectionConfig, doc *vault.Document, outDir string, addAsset func(relOut string, data []byte) error) (int, error) {
+// with strict EvalSymlinks cortex, scope, and bundle confinement.
+func collectBundleAssets(canonRoot string, cfg *config.Config, col *config.CollectionConfig, doc *cortex.Document, outDir string, addAsset func(relOut string, data []byte) error) (int, error) {
 	if doc.BundleDir == "" {
 		return 0, nil
 	}
-	bundleAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(doc.BundleDir))
+	bundleAbs := filepath.Join(cfg.CortexRoot, filepath.FromSlash(doc.BundleDir))
 	bundleCanon, err := filepath.EvalSymlinks(bundleAbs)
 	if err != nil {
 		return 0, &Error{Path: doc.BundleDir, Err: fmt.Errorf("resolve bundle directory: %w", err)}
@@ -145,7 +145,7 @@ func collectBundleAssets(canonRoot string, cfg *config.Config, col *config.Colle
 		return 0, &Error{Path: doc.BundleDir, Err: err}
 	}
 	if !isWithinRoot(canonRoot, bundleCanon) {
-		return 0, &Error{Path: doc.BundleDir, Err: fmt.Errorf("bundle directory escapes vault root")}
+		return 0, &Error{Path: doc.BundleDir, Err: fmt.Errorf("bundle directory escapes cortex root")}
 	}
 	if relBundle, err := filepath.Rel(canonRoot, bundleCanon); err != nil || hasDotGitSegment(filepath.ToSlash(relBundle)) {
 		return 0, &Error{Path: doc.BundleDir, Err: fmt.Errorf("bundle directory cannot reference .git")}
@@ -190,7 +190,7 @@ func collectBundleAssets(canonRoot string, cfg *config.Config, col *config.Colle
 				return &Error{Path: doc.BundleDir + "/" + relSlash, Err: err}
 			}
 			if !isWithinRoot(canonRoot, targetCanon) || !isWithinRoot(bundleCanon, targetCanon) {
-				return &Error{Path: doc.BundleDir + "/" + relSlash, Err: fmt.Errorf("bundle symlink escapes bundle or vault root")}
+				return &Error{Path: doc.BundleDir + "/" + relSlash, Err: fmt.Errorf("bundle symlink escapes bundle or cortex root")}
 			}
 			info, err := os.Stat(targetCanon)
 			if err != nil {
@@ -210,8 +210,8 @@ func collectBundleAssets(canonRoot string, cfg *config.Config, col *config.Colle
 		if relSlash == indexFile || strings.EqualFold(path.Ext(d.Name()), ".md") {
 			return nil
 		}
-		relFromVault := doc.BundleDir + "/" + relSlash
-		if !cfg.ScopeAdmits(relFromVault) {
+		relFromCortex := doc.BundleDir + "/" + relSlash
+		if !cfg.ScopeAdmits(relFromCortex) {
 			return nil
 		}
 		entries = append(entries, assetEntry{
@@ -239,7 +239,7 @@ func collectBundleAssets(canonRoot string, cfg *config.Config, col *config.Colle
 		}
 		canonRel, err := filepath.Rel(canonRoot, canon)
 		if err != nil || !cfg.ScopeAdmits(filepath.ToSlash(canonRel)) {
-			return count, &Error{Path: doc.BundleDir + "/" + ent.relInBundle, Err: fmt.Errorf("resolved bundle asset falls outside vault scope")}
+			return count, &Error{Path: doc.BundleDir + "/" + ent.relInBundle, Err: fmt.Errorf("resolved bundle asset falls outside cortex scope")}
 		}
 		outPath := joinOutPath(outDir, ent.relInBundle)
 		if err := addAsset(outPath, data); err != nil {
@@ -251,13 +251,13 @@ func collectBundleAssets(canonRoot string, cfg *config.Config, col *config.Colle
 }
 
 // resolveAndCollectDocImage resolves a relative local image for flat/tree/single_file docs,
-// enforcing allowed image extensions, non-dot segments, EvalSymlinks vault & collection
+// enforcing allowed image extensions, non-dot segments, EvalSymlinks cortex & collection
 // confinement, scope admission, and collection ownership isolation.
 func resolveAndCollectDocImage(
 	canonRoot string,
 	cfg *config.Config,
 	col *config.CollectionConfig,
-	doc *vault.Document,
+	doc *cortex.Document,
 	outDir string,
 	rawTarget string,
 	collected map[string][]byte,
@@ -304,7 +304,7 @@ func resolveAndCollectDocImage(
 	if col.Layout == config.LayoutSingleFile {
 		colBase = path.Dir(col.Path)
 	}
-	colAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(colBase))
+	colAbs := filepath.Join(cfg.CortexRoot, filepath.FromSlash(colBase))
 	colCanon, err := filepath.EvalSymlinks(colAbs)
 	if err != nil {
 		return "", &Error{Path: doc.RelPath, Err: fmt.Errorf("resolve collection dir for image %q: %w", rawTarget, err)}
@@ -321,7 +321,7 @@ func resolveAndCollectDocImage(
 	} else {
 		srcRel = path.Clean(docDir + "/" + cleanRel)
 	}
-	srcAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(srcRel))
+	srcAbs := filepath.Join(cfg.CortexRoot, filepath.FromSlash(srcRel))
 	data, canon, err := readConfinedFile(canonRoot, colCanon, srcAbs, doc.RelPath+" -> "+rawTarget)
 	if err != nil {
 		return "", err
@@ -341,11 +341,11 @@ func resolveAndCollectDocImage(
 		return "", &Error{Path: doc.RelPath, Err: fmt.Errorf("resolved image %q references hidden path %q", rawTarget, canonRel)}
 	}
 	if !cfg.ScopeAdmits(canonRel) {
-		return "", &Error{Path: doc.RelPath, Err: fmt.Errorf("resolved image %q (%q) falls outside vault scope", rawTarget, canonRel)}
+		return "", &Error{Path: doc.RelPath, Err: fmt.Errorf("resolved image %q (%q) falls outside cortex scope", rawTarget, canonRel)}
 	}
 	owner := cfg.OwnerCollection(canonRel)
 	if col.Layout == config.LayoutSingleFile {
-		// A vault-root single_file page must never pull assets out of another collection's directory.
+		// A cortex-root single_file page must never pull assets out of another collection's directory.
 		if owner != nil && owner.Name != col.Name {
 			return "", &Error{Path: doc.RelPath, Err: fmt.Errorf("resolved image %q belongs to collection %q, not %q", rawTarget, owner.Name, col.Name)}
 		}
@@ -371,7 +371,7 @@ func collectStaticDir(canonRoot string, cfg *config.Config, addAsset func(relOut
 	if cfg.Build == nil || cfg.Build.StaticDir == "" {
 		return 0, nil
 	}
-	staticAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(cfg.Build.StaticDir))
+	staticAbs := filepath.Join(cfg.CortexRoot, filepath.FromSlash(cfg.Build.StaticDir))
 	staticCanon, err := filepath.EvalSymlinks(staticAbs)
 	if err != nil {
 		return 0, &Error{Path: cfg.Build.StaticDir, Err: fmt.Errorf("resolve static_dir: %w", err)}
@@ -381,7 +381,7 @@ func collectStaticDir(canonRoot string, cfg *config.Config, addAsset func(relOut
 		return 0, &Error{Path: cfg.Build.StaticDir, Err: err}
 	}
 	if !isWithinRoot(canonRoot, staticCanon) {
-		return 0, &Error{Path: cfg.Build.StaticDir, Err: fmt.Errorf("static_dir escapes vault root")}
+		return 0, &Error{Path: cfg.Build.StaticDir, Err: fmt.Errorf("static_dir escapes cortex root")}
 	}
 	if relStatic, err := filepath.Rel(canonRoot, staticCanon); err != nil || hasDotGitSegment(filepath.ToSlash(relStatic)) {
 		return 0, &Error{Path: cfg.Build.StaticDir, Err: fmt.Errorf("static_dir cannot reference .git")}
@@ -428,7 +428,7 @@ func collectStaticDir(canonRoot string, cfg *config.Config, addAsset func(relOut
 				return &Error{Path: cfg.Build.StaticDir + "/" + relSlash, Err: err}
 			}
 			if !isWithinRoot(canonRoot, targetCanon) || !isWithinRoot(staticCanon, targetCanon) {
-				return &Error{Path: cfg.Build.StaticDir + "/" + relSlash, Err: fmt.Errorf("static_dir symlink escapes static_dir or vault root")}
+				return &Error{Path: cfg.Build.StaticDir + "/" + relSlash, Err: fmt.Errorf("static_dir symlink escapes static_dir or cortex root")}
 			}
 			st, err := os.Stat(targetCanon)
 			if err != nil {
@@ -488,7 +488,7 @@ func collectStylesheets(canonRoot string, cfg *config.Config, addAsset func(relO
 
 	multi := len(paths) > 1
 	for i, relCSS := range paths {
-		cssAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(relCSS))
+		cssAbs := filepath.Join(cfg.CortexRoot, filepath.FromSlash(relCSS))
 		data, canonCSS, err := readConfinedFile(canonRoot, "", cssAbs, relCSS)
 		if err != nil {
 			return nil, false, count, err
@@ -521,7 +521,7 @@ func collectStylesheets(canonRoot string, cfg *config.Config, addAsset func(relO
 }
 
 func collectSiblingFonts(canonRoot string, cfg *config.Config, cssDirCanon, relCSS, outPrefix string, addAsset func(relOut string, data []byte) error) (int, error) {
-	// If the stylesheet sits directly at the vault root, avoid descending into collection
+	// If the stylesheet sits directly at the cortex root, avoid descending into collection
 	// directories so fonts from private collections or draft bundles cannot be leaked.
 	skipDirs := make(map[string]bool)
 	if cssDirCanon == canonRoot && cfg != nil {
@@ -595,7 +595,7 @@ func collectSiblingFonts(canonRoot string, cfg *config.Config, cssDirCanon, relC
 			}
 			if !info.IsDir() && (allowedFontExtensions[ext] || allowedFontExtensions[strings.ToLower(filepath.Ext(targetCanon))]) {
 				if !isWithinRoot(canonRoot, targetCanon) || !isWithinRoot(cssDirCanon, targetCanon) {
-					return &Error{Path: relCSS + " font " + relSlash, Err: fmt.Errorf("font symlink escapes stylesheet directory or vault root")}
+					return &Error{Path: relCSS + " font " + relSlash, Err: fmt.Errorf("font symlink escapes stylesheet directory or cortex root")}
 				}
 				fonts = append(fonts, fontEntry{relPath: relSlash, absPath: p})
 			} else if info.IsDir() && (!isWithinRoot(canonRoot, targetCanon) || !isWithinRoot(cssDirCanon, targetCanon)) {

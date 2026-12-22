@@ -17,18 +17,18 @@ import (
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/gitmeta"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/rules"
 	"github.com/lopes/meninx/internal/search"
-	"github.com/lopes/meninx/internal/vault"
 	"github.com/lopes/meninx/web"
 )
 
 const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self';"
 
 type snapshot struct {
-	vault       *vault.Vault
+	cortex      *cortex.Cortex
 	graph       *graph.Graph
 	report      *rules.Report
 	searchIdx   *search.Index
@@ -56,11 +56,11 @@ type Server struct {
 	sseClients map[chan []byte]struct{}
 }
 
-// New initializes a Server, indexes the vault into RAM, and prepares embedded templates.
+// New initializes a Server, indexes the cortex into RAM, and prepares embedded templates.
 func New(cfg *config.Config) (*Server, error) {
-	absRoot, err := filepath.Abs(cfg.VaultRoot)
+	absRoot, err := filepath.Abs(cfg.CortexRoot)
 	if err != nil {
-		return nil, fmt.Errorf("resolve vault root: %w", err)
+		return nil, fmt.Errorf("resolve cortex root: %w", err)
 	}
 	canonRoot, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
@@ -104,19 +104,19 @@ func New(cfg *config.Config) (*Server, error) {
 	return s, nil
 }
 
-// Reload re-indexes the vault in memory and atomically swaps the live snapshot.
+// Reload re-indexes the cortex in memory and atomically swaps the live snapshot.
 func (s *Server) Reload() error {
-	v, err := vault.Load(s.cfg)
+	v, err := cortex.Load(s.cfg)
 	if err != nil {
 		return err
 	}
 	g := graph.Build(v)
 	rep := rules.Evaluate(v, g)
 	idx := search.Build(v)
-	act, _ := gitmeta.Activity(s.cfg.VaultRoot, 90)
+	act, _ := gitmeta.Activity(s.cfg.CortexRoot, 90)
 
 	next := &snapshot{
-		vault:       v,
+		cortex:      v,
 		graph:       g,
 		report:      rep,
 		searchIdx:   idx,
@@ -137,7 +137,7 @@ func (s *Server) current() *snapshot {
 
 // DocCount returns the current number of indexed documents.
 func (s *Server) DocCount() int {
-	return len(s.current().vault.Docs)
+	return len(s.current().cortex.Docs)
 }
 
 // ResolveTargetURL resolves an optional `serve [file|dir]` argument into a workspace URL.
@@ -148,11 +148,11 @@ func (s *Server) ResolveTargetURL(targetArg string) (string, error) {
 
 	absTarget := targetArg
 	if !filepath.IsAbs(absTarget) {
-		absTarget = filepath.Join(s.cfg.VaultRoot, absTarget)
+		absTarget = filepath.Join(s.cfg.CortexRoot, absTarget)
 	}
 	absTarget = filepath.Clean(absTarget)
 
-	rel, err := filepath.Rel(s.cfg.VaultRoot, absTarget)
+	rel, err := filepath.Rel(s.cfg.CortexRoot, absTarget)
 	if err != nil {
 		return "", fmt.Errorf("resolve target %q: %w", targetArg, err)
 	}
@@ -161,18 +161,18 @@ func (s *Server) ResolveTargetURL(targetArg string) (string, error) {
 		return "/", nil
 	}
 	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("target %q is outside vault root %q", targetArg, s.cfg.VaultRoot)
+		return "", fmt.Errorf("target %q is outside cortex root %q", targetArg, s.cfg.CortexRoot)
 	}
 
 	snap := s.current()
 
 	// 1. Exact document path match.
-	if doc := snap.vault.ByRelPath[rel]; doc != nil {
+	if doc := snap.cortex.ByRelPath[rel]; doc != nil {
 		return docURL(doc), nil
 	}
 
 	// 2. Exact bundle directory match.
-	for _, doc := range snap.vault.Docs {
+	for _, doc := range snap.cortex.Docs {
 		if doc.BundleDir != "" && doc.BundleDir == rel {
 			return docURL(doc), nil
 		}
@@ -183,7 +183,7 @@ func (s *Server) ResolveTargetURL(targetArg string) (string, error) {
 		col := s.cfg.Collections[colName]
 		if col.Path == rel {
 			if col.Layout == config.LayoutSingleFile {
-				if doc := snap.vault.ByRelPath[col.Path]; doc != nil {
+				if doc := snap.cortex.ByRelPath[col.Path]; doc != nil {
 					return docURL(doc), nil
 				}
 			}
@@ -354,7 +354,7 @@ func (s *Server) removeSSEClient(ch chan []byte) {
 	s.sseMu.Unlock()
 }
 
-func docURL(doc *vault.Document) string {
+func docURL(doc *cortex.Document) string {
 	return "/doc/" + doc.Collection + "/" + doc.RelSlug
 }
 

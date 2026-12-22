@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/gitmeta"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/insights"
@@ -27,7 +28,6 @@ import (
 	"github.com/lopes/meninx/internal/search"
 	"github.com/lopes/meninx/internal/server"
 	"github.com/lopes/meninx/internal/site"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
@@ -38,7 +38,7 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	var staged bool
 	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, &collection)
-	fs.BoolVar(&staged, "staged", false, "validate only staged vault files against full graph")
+	fs.BoolVar(&staged, "staged", false, "validate only staged cortex files against full graph")
 	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output")
 
 	if _, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "check"); !ok {
@@ -55,9 +55,9 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		return 2
 	}
 
-	var stagedVaultPaths []string
+	var stagedCortexPaths []string
 	if staged {
-		rawStaged, err := gitmeta.StagedFiles(cfg.VaultRoot)
+		rawStaged, err := gitmeta.StagedFiles(cfg.CortexRoot)
 		if err != nil {
 			emitCLIError(stdout, stderr, asJSON, "check", fmt.Sprintf("--staged: %v", err))
 			return 2
@@ -73,9 +73,9 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 			if collection != "" && owner.Name != collection {
 				continue
 			}
-			stagedVaultPaths = append(stagedVaultPaths, p)
+			stagedCortexPaths = append(stagedCortexPaths, p)
 		}
-		if len(stagedVaultPaths) == 0 {
+		if len(stagedCortexPaths) == 0 {
 			if asJSON {
 				_ = writeJSON(stdout, map[string]any{
 					"ok":            true,
@@ -85,13 +85,13 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 					"warnings":      []rules.Diagnostic{},
 				})
 			} else {
-				fmt.Fprintln(stdout, "OK (0 staged vault files)")
+				fmt.Fprintln(stdout, "OK (0 staged cortex files)")
 			}
 			return 0
 		}
 	}
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		emitCLIError(stdout, stderr, asJSON, "check", err.Error())
 		return 2
@@ -100,7 +100,7 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	rep := rules.Evaluate(v, g)
 
 	if staged {
-		rep = rep.FilterStaged(stagedVaultPaths, v)
+		rep = rep.FilterStaged(stagedCortexPaths, v)
 	}
 	if collection != "" {
 		rep = rep.FilterCollection(collection)
@@ -108,7 +108,7 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 
 	checkedCount := len(v.Docs)
 	if staged {
-		checkedCount = countStagedTargets(stagedVaultPaths, v)
+		checkedCount = countStagedTargets(stagedCortexPaths, v)
 	} else if collection != "" {
 		checkedCount = len(v.ByCollection[collection])
 	}
@@ -141,7 +141,7 @@ func runCheck(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	return 0
 }
 
-func countStagedTargets(stagedRelPaths []string, v *vault.Vault) int {
+func countStagedTargets(stagedRelPaths []string, v *cortex.Cortex) int {
 	seen := make(map[string]bool, len(stagedRelPaths))
 	for _, p := range stagedRelPaths {
 		rel := strings.TrimPrefix(path.Clean(strings.TrimSpace(p)), "/")
@@ -249,14 +249,14 @@ func runList(args []string, globalCfg string, globalJSON bool, stdout, stderr io
 		return 2
 	}
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		emitCLIError(stdout, stderr, asJSON, "list", err.Error())
 		return 2
 	}
 
 	if entriesMode {
-		entries := make([]vault.Entry, 0)
+		entries := make([]cortex.Entry, 0)
 		for _, doc := range v.Docs {
 			if collection != "" && doc.Collection != collection {
 				continue
@@ -537,7 +537,7 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		return 2
 	}
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		emitCLIError(stdout, stderr, asJSON, "stats", err.Error())
 		return 2
@@ -548,7 +548,7 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 
 	// Keep edges/avg_links backward-compatible: when scoped to a collection, edges counts
 	// outgoing edges from that collection (matching prior stats CLI semantics), while
-	// avg_links matches insights.AvgDegree for full-vault and edge-based avg when scoped.
+	// avg_links matches insights.AvgDegree for full-cortex and edge-based avg when scoped.
 	includedPaths := make(map[string]bool)
 	var linkStats []linkStat
 	for _, colName := range cfg.CollectionOrder {
@@ -637,7 +637,7 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		return 0
 	}
 
-	fmt.Fprintf(stdout, "Vault: %d docs (%d connected, %.1f%%), %d entries, %d queue items, %d drafts, %d orphans, %d words (med %dw / avg %dw), %d edges (avg %.2f links/doc), %d errors, %d warnings, %d markers\n\n",
+	fmt.Fprintf(stdout, "Cortex: %d docs (%d connected, %.1f%%), %d entries, %d queue items, %d drafts, %d orphans, %d words (med %dw / avg %dw), %d edges (avg %.2f links/doc), %d errors, %d warnings, %d markers\n\n",
 		out.Summary.Docs, out.Summary.Connected, out.Summary.ConnectedPct,
 		out.Summary.Entries, out.Summary.QueueItems, out.Summary.Drafts,
 		out.Summary.Orphans, out.Summary.Words, out.Summary.MedianWords, out.Summary.AvgWords,
@@ -725,7 +725,7 @@ type searchDocJSON struct {
 }
 
 type searchEntryJSON struct {
-	vault.Entry
+	cortex.Entry
 	Score   float64 `json:"score"`
 	Snippet string  `json:"snippet"`
 }
@@ -767,7 +767,7 @@ func runSearch(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 		return 2
 	}
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		emitCLIError(stdout, stderr, asJSON, "search", err.Error())
 		return 2
@@ -898,14 +898,14 @@ func runGraph(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		return 2
 	}
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		emitCLIError(stdout, stderr, jsonMode, "graph", err.Error())
 		return 2
 	}
 	g := graph.Build(v)
 
-	var nodes []*vault.Document
+	var nodes []*cortex.Document
 	included := make(map[string]bool)
 	for _, doc := range v.Docs {
 		if collection != "" && doc.Collection != collection {
@@ -1119,7 +1119,7 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	}
 
 	displayOut := cfg.Build.OutDir
-	absOut := filepath.Join(cfg.VaultRoot, filepath.FromSlash(cfg.Build.OutDir))
+	absOut := filepath.Join(cfg.CortexRoot, filepath.FromSlash(cfg.Build.OutDir))
 	if strings.TrimSpace(outFlag) != "" {
 		displayOut = outFlag
 		if filepath.IsAbs(outFlag) {
@@ -1129,7 +1129,7 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		}
 	}
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		emitCLIError(stdout, stderr, asJSON, "build", err.Error())
 		return 2
@@ -1146,7 +1146,7 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		return 1
 	}
 
-	if err := site.Write(absOut, cfg.VaultRoot, cfg, art, clean); err != nil {
+	if err := site.Write(absOut, cfg.CortexRoot, cfg, art, clean); err != nil {
 		emitCLIError(stdout, stderr, asJSON, "build", err.Error())
 		return 1
 	}
@@ -1190,7 +1190,7 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 	fs.StringVar(&host, "host", "127.0.0.1", "bind host (loopback 127.0.0.1 by default)")
 	fs.IntVar(&port, "port", 0, "HTTP listen port (defaults to config serve.port or 1313)")
 	fs.BoolVar(&openBrowser, "open", false, "open workspace URL in local browser")
-	fs.BoolVar(&dryRun, "dry-run", false, "resolve config, target URL, and index vault without binding socket")
+	fs.BoolVar(&dryRun, "dry-run", false, "resolve config, target URL, and index cortex without binding socket")
 	fs.BoolVar(&siteMode, "site", false, "serve exact static site output from RAM (zero disk writes)")
 	fs.BoolVar(&drafts, "drafts", false, "include draft documents (only valid with --site)")
 
@@ -1245,8 +1245,8 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
 		return 2
 	}
-	// If target was inside workDir (e.g. `meninx serve notes/foo.md` in a non-git vault),
-	// check workDir for a vault config before falling back to zero-config on the subdirectory.
+	// If target was inside workDir (e.g. `meninx serve notes/foo.md` in a non-git cortex),
+	// check workDir for a cortex config before falling back to zero-config on the subdirectory.
 	if cfgPath == "" && targetInsideWorkDir && cfg.Source == config.SourceDefaults && startDir != workDir {
 		if wdCfg, wdErr := loadConfig("", workDir); wdErr == nil && wdCfg.Source != config.SourceDefaults {
 			cfg = wdCfg
@@ -1284,8 +1284,8 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 	}
 
 	if dryRun {
-		fmt.Fprintf(stdout, "url: %s\nvault: %s\nconfig: %s\ntheme: %s\ndocs: %d\n",
-			url, cfg.VaultRoot, cfg.Source, themeDesc, srv.DocCount())
+		fmt.Fprintf(stdout, "url: %s\ncortex: %s\nconfig: %s\ntheme: %s\ndocs: %d\n",
+			url, cfg.CortexRoot, cfg.Source, themeDesc, srv.DocCount())
 		return 0
 	}
 
@@ -1355,8 +1355,8 @@ func runServeSite(cfgPath, host string, port int, openBrowser, dryRun, drafts bo
 	st := siteSrv.Stats()
 
 	if dryRun {
-		fmt.Fprintf(stdout, "mode: site\nurl: %s\nvault: %s\nconfig: %s\ntheme: %s\nposts: %d\npages: %d\nfiles: %d\ndrafts: %v\n",
-			baseURL, cfg.VaultRoot, cfg.Source, themeDesc, st.Posts, st.Pages, st.FilesWritten, drafts)
+		fmt.Fprintf(stdout, "mode: site\nurl: %s\ncortex: %s\nconfig: %s\ntheme: %s\nposts: %d\npages: %d\nfiles: %d\ndrafts: %v\n",
+			baseURL, cfg.CortexRoot, cfg.Source, themeDesc, st.Posts, st.Pages, st.FilesWritten, drafts)
 		return 0
 	}
 

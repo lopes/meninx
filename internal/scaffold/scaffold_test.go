@@ -175,7 +175,7 @@ collections:
 		}
 	})
 
-	t.Run("rejects symlinked template and symlinked target directory escaping vault root", func(t *testing.T) {
+	t.Run("rejects symlinked template and symlinked target directory escaping cortex root", func(t *testing.T) {
 		outside := t.TempDir()
 		outsideTpl := filepath.Join(outside, "leak.md")
 		if err := os.WriteFile(outsideTpl, []byte("OUTSIDE_SECRET"), 0o644); err != nil {
@@ -208,7 +208,7 @@ collections:
 			t.Fatalf("expected symlinked template escape to fail")
 		}
 
-		// Now use a valid local template, but collection dir itself is a symlink outside vault root.
+		// Now use a valid local template, but collection dir itself is a symlink outside cortex root.
 		writeTemplate(t, symRoot, "templates/ok.md", "---\ntitle: {{.Title}}\n---\n")
 		symCfg2, err := config.Parse([]byte(`
 version: 1
@@ -226,7 +226,7 @@ collections:
 			t.Fatalf("expected writing through symlinked collection dir outside root to fail")
 		}
 		if _, err := os.Stat(filepath.Join(outside, "escape-write.md")); !os.IsNotExist(err) {
-			t.Fatalf("file must not be created outside vault root")
+			t.Fatalf("file must not be created outside cortex root")
 		}
 	})
 

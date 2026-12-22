@@ -20,9 +20,9 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/site"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 // SiteOptions configures the RAM-only public site preview server (`meninx serve --site`).
@@ -50,9 +50,9 @@ func NewSite(cfg *config.Config, opts SiteOptions) (*SiteServer, error) {
 	if cfg == nil || cfg.Build == nil || len(cfg.Build.Collections) == 0 {
 		return nil, fmt.Errorf("build configuration is required for serve --site")
 	}
-	absRoot, err := filepath.Abs(cfg.VaultRoot)
+	absRoot, err := filepath.Abs(cfg.CortexRoot)
 	if err != nil {
-		return nil, fmt.Errorf("resolve vault root: %w", err)
+		return nil, fmt.Errorf("resolve cortex root: %w", err)
 	}
 	canonRoot, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
@@ -60,7 +60,7 @@ func NewSite(cfg *config.Config, opts SiteOptions) (*SiteServer, error) {
 	}
 	canonRoot, err = filepath.Abs(canonRoot)
 	if err != nil {
-		return nil, fmt.Errorf("canonicalize vault root: %w", err)
+		return nil, fmt.Errorf("canonicalize cortex root: %w", err)
 	}
 
 	s := &SiteServer{
@@ -82,7 +82,7 @@ func NewSite(cfg *config.Config, opts SiteOptions) (*SiteServer, error) {
 // Reload rebuilds the site Artifact in RAM (skipping gitmeta, search, and rules overhead)
 // and atomically swaps it into place on success.
 func (s *SiteServer) Reload() error {
-	v, err := vault.Load(s.cfg)
+	v, err := cortex.Load(s.cfg)
 	if err != nil {
 		return err
 	}
@@ -412,7 +412,7 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 	isRelevant := func(absPath string) bool {
 		rel, err := filepath.Rel(s.canonRoot, absPath)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			rel, err = filepath.Rel(s.cfg.VaultRoot, absPath)
+			rel, err = filepath.Rel(s.cfg.CortexRoot, absPath)
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return false
 			}

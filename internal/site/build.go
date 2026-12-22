@@ -12,19 +12,19 @@ import (
 	"unicode"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/render"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 // Build compiles the configured public subset of v into an in-memory Artifact.
-// Build is 100% read-only on vault source files and deterministic across runs.
-func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*Artifact, error) {
+// Build is 100% read-only on cortex source files and deterministic across runs.
+func Build(cfg *config.Config, v *cortex.Cortex, g *graph.Graph, opts Options) (*Artifact, error) {
 	if cfg == nil || cfg.Build == nil || len(cfg.Build.Collections) == 0 {
 		return nil, &Error{Err: fmt.Errorf("build configuration is required: declare build.collections and build.base_url in config.yaml")}
 	}
 	if v == nil || g == nil {
-		return nil, &Error{Err: fmt.Errorf("vault and graph are required")}
+		return nil, &Error{Err: fmt.Errorf("cortex and graph are required")}
 	}
 
 	baseURL := cfg.Build.BaseURL
@@ -36,7 +36,7 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 		baseURL = norm
 	}
 
-	canonRoot, err := canonicalizeRoot(cfg.VaultRoot)
+	canonRoot, err := canonicalizeRoot(cfg.CortexRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 
 	// 5. Render Markdown for all published posts & pages, rewriting links and collecting relative images.
 	relativeDocImages := make(map[string][]byte)
-	renderOne := func(doc *vault.Document, pubURL, outDir string) (render.Result, string, string, error) {
+	renderOne := func(doc *cortex.Document, pubURL, outDir string) (render.Result, string, string, error) {
 		col := cfg.Collections[doc.Collection]
 		var linkErr error
 		var imgErr error
@@ -389,7 +389,7 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 	}, nil
 }
 
-func computeFeedDocPaths(col *config.CollectionConfig, doc *vault.Document) (pubURL, outFile, outDir string) {
+func computeFeedDocPaths(col *config.CollectionConfig, doc *cortex.Document) (pubURL, outFile, outDir string) {
 	prefix := col.URLPrefix
 	if prefix == "" {
 		prefix = "/" + col.Name + "/"
@@ -412,7 +412,7 @@ func computePageOutPaths(normURL string) (outFile, outDir string) {
 	return outFile, outDir
 }
 
-func findStandalonePageDoc(v *vault.Vault, col *config.CollectionConfig, pgCfg config.BuildPageConfig) (*vault.Document, error) {
+func findStandalonePageDoc(v *cortex.Cortex, col *config.CollectionConfig, pgCfg config.BuildPageConfig) (*cortex.Document, error) {
 	docs := v.ByCollection[col.Name]
 	if col.Layout == config.LayoutSingleFile {
 		if len(docs) == 0 {

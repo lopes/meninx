@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/rules"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 func writeSrvFile(t *testing.T, root, rel, content string) string {
@@ -31,7 +31,7 @@ func writeSrvFile(t *testing.T, root, rel, content string) string {
 	return full
 }
 
-func makeSyntheticServerVault(t *testing.T, stylesheetsYAML string) (*config.Config, string) {
+func makeSyntheticServerCortex(t *testing.T, stylesheetsYAML string) (*config.Config, string) {
 	t.Helper()
 	root := t.TempDir()
 	cfgYAML := fmt.Sprintf(`
@@ -151,7 +151,7 @@ func newLocalRequest(method, target string) *http.Request {
 }
 
 func TestServerSecurityReadOnlyCSPAndPathConfinement(t *testing.T) {
-	cfg, root := makeSyntheticServerVault(t, `  stylesheets: ["styles/custom.css"]`)
+	cfg, root := makeSyntheticServerCortex(t, `  stylesheets: ["styles/custom.css"]`)
 	writeSrvFile(t, root, "posts/demo-post/diagram.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
 	writeSrvFile(t, root, "posts/demo-post/page.html", `<script>alert(1)</script>`)
 	writeSrvFile(t, root, ".git/config", "[core]\n")
@@ -245,8 +245,8 @@ func TestServerSecurityReadOnlyCSPAndPathConfinement(t *testing.T) {
 	}
 
 	// Configured user stylesheet symlink escape MUST also be rejected.
-	evilCfg, _ := makeSyntheticServerVault(t, `  stylesheets: ["styles/evil.css"]`)
-	if err := os.Symlink(secretFile, filepath.Join(evilCfg.VaultRoot, "styles", "evil.css")); err != nil {
+	evilCfg, _ := makeSyntheticServerCortex(t, `  stylesheets: ["styles/evil.css"]`)
+	if err := os.Symlink(secretFile, filepath.Join(evilCfg.CortexRoot, "styles", "evil.css")); err != nil {
 		t.Fatal(err)
 	}
 	evilSrv, err := New(evilCfg)
@@ -262,7 +262,7 @@ func TestServerSecurityReadOnlyCSPAndPathConfinement(t *testing.T) {
 
 func TestServerStylingTriStateContract(t *testing.T) {
 	t.Run("omitted serve.stylesheets loads default.css and no user CSS", func(t *testing.T) {
-		cfg, _ := makeSyntheticServerVault(t, "")
+		cfg, _ := makeSyntheticServerCortex(t, "")
 		srv, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -279,7 +279,7 @@ func TestServerStylingTriStateContract(t *testing.T) {
 	})
 
 	t.Run("configured serve.stylesheets disables default.css completely and serves user CSS", func(t *testing.T) {
-		cfg, _ := makeSyntheticServerVault(t, `  stylesheets: ["styles/custom.css"]`)
+		cfg, _ := makeSyntheticServerCortex(t, `  stylesheets: ["styles/custom.css"]`)
 		srv, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -312,7 +312,7 @@ func TestServerStylingTriStateContract(t *testing.T) {
 	})
 
 	t.Run("empty serve.stylesheets: [] renders bare HTML without default.css or user CSS", func(t *testing.T) {
-		cfg, _ := makeSyntheticServerVault(t, `  stylesheets: []`)
+		cfg, _ := makeSyntheticServerCortex(t, `  stylesheets: []`)
 		srv, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -330,7 +330,7 @@ func TestServerStylingTriStateContract(t *testing.T) {
 }
 
 func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
-	cfg, root := makeSyntheticServerVault(t, "")
+	cfg, root := makeSyntheticServerCortex(t, "")
 	srv, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		}
 	}
 
-	// Home (/) renders dashboard & knowledge graph with status line below canvas; /all renders full-vault Explorer.
+	// Home (/) renders dashboard & knowledge graph with status line below canvas; /all renders full-cortex Explorer.
 	homeRec := httptest.NewRecorder()
 	h.ServeHTTP(homeRec, newLocalRequest(http.MethodGet, "/"))
 	if homeRec.Code != http.StatusOK {
@@ -387,7 +387,7 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		t.Fatalf("GET /charts?c=does-not-exist = %d, want 404", badChartsRec.Code)
 	}
 
-	// Full-vault Explorer (/all) Summary widget renders clickable links for triage and navigation.
+	// Full-cortex Explorer (/all) Summary widget renders clickable links for triage and navigation.
 	expRec := httptest.NewRecorder()
 	h.ServeHTTP(expRec, newLocalRequest(http.MethodGet, "/all"))
 	if expRec.Code != http.StatusOK {
@@ -651,19 +651,19 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 	}
 }
 
-// TestWatcherSymlinkedVaultRoot reproduces macOS (/var -> /private/var) where VaultRoot
+// TestWatcherSymlinkedCortexRoot reproduces macOS (/var -> /private/var) where CortexRoot
 // passes through a symlinked parent directory while fsnotify watches canonical paths.
-func TestWatcherSymlinkedVaultRoot(t *testing.T) {
+func TestWatcherSymlinkedCortexRoot(t *testing.T) {
 	realBase := t.TempDir()
-	realVault := filepath.Join(realBase, "real-vault")
-	if err := os.MkdirAll(filepath.Join(realVault, "notes"), 0o755); err != nil {
+	realCortex := filepath.Join(realBase, "real-cortex")
+	if err := os.MkdirAll(filepath.Join(realCortex, "notes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeSrvFile(t, realVault, "notes/sample-note.md", "---\ntitle: Initial\n---\nHello.\n")
+	writeSrvFile(t, realCortex, "notes/sample-note.md", "---\ntitle: Initial\n---\nHello.\n")
 
 	linkBase := t.TempDir()
-	symVault := filepath.Join(linkBase, "sym-vault")
-	if err := os.Symlink(realVault, symVault); err != nil {
+	symCortex := filepath.Join(linkBase, "sym-cortex")
+	if err := os.Symlink(realCortex, symCortex); err != nil {
 		t.Fatal(err)
 	}
 
@@ -672,7 +672,7 @@ version: 1
 scope: { mode: allow, patterns: ["notes/**"] }
 collections:
   notes: { path: "notes", layout: "flat" }
-`), symVault)
+`), symCortex)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -711,7 +711,7 @@ collections:
 	}()
 
 	time.Sleep(80 * time.Millisecond)
-	writeSrvFile(t, realVault, "notes/sample-note.md", "---\ntitle: Updated\n---\nUpdated.\n")
+	writeSrvFile(t, realCortex, "notes/sample-note.md", "---\ntitle: Updated\n---\nUpdated.\n")
 
 	select {
 	case ev := <-eventCh:
@@ -719,7 +719,7 @@ collections:
 			t.Fatalf("unexpected SSE event: %q", ev)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for SSE reload on symlinked vault root")
+		t.Fatalf("timed out waiting for SSE reload on symlinked cortex root")
 	}
 }
 
@@ -758,7 +758,7 @@ collections:
 	}
 
 	t0 := time.Now()
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -970,7 +970,7 @@ collections:
 }
 
 func TestServerHomeKaTeXSafeHighlightingAndTimelineDateFilters(t *testing.T) {
-	cfg, root := makeSyntheticServerVault(t, "  home_collections: [\"inbox\"]")
+	cfg, root := makeSyntheticServerCortex(t, "  home_collections: [\"inbox\"]")
 	// Put KaTeX math and currency into inbox.md (rendered inline on / via home_collections).
 	writeSrvFile(t, root, "inbox.md", `---
 title: Inbox
@@ -1097,7 +1097,7 @@ Late synthetic entry.
 
 func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 	t.Run("serves confined sibling font files alongside configured stylesheet including dot-prefixed theme dirs", func(t *testing.T) {
-		cfg, root := makeSyntheticServerVault(t, `  stylesheets: [".config/theme/custom.css"]`)
+		cfg, root := makeSyntheticServerCortex(t, `  stylesheets: [".config/theme/custom.css"]`)
 		themeDir := filepath.Join(root, ".config", "theme")
 		fontsDir := filepath.Join(themeDir, "fonts")
 		if err := os.MkdirAll(fontsDir, 0o755); err != nil {
@@ -1120,7 +1120,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// File outside stylesheet directory inside vault + symlink escape attempt.
+		// File outside stylesheet directory inside cortex + symlink escape attempt.
 		outsideFont := filepath.Join(t.TempDir(), "escape.woff2")
 		if err := os.WriteFile(outsideFont, []byte("wOF2_OUTSIDE"), 0o644); err != nil {
 			t.Fatal(err)
@@ -1129,7 +1129,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 			t.Fatal(err)
 		}
 		siblingOutside := filepath.Join(root, "notes", "sibling.woff2")
-		if err := os.WriteFile(siblingOutside, []byte("wOF2_VAULT_OTHER"), 0o644); err != nil {
+		if err := os.WriteFile(siblingOutside, []byte("wOF2_CORTEX_OTHER"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(siblingOutside, filepath.Join(fontsDir, "sibling-escape.woff2")); err != nil {
@@ -1182,7 +1182,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 
 	t.Run("font asset route returns 404 when using default theme or bare mode", func(t *testing.T) {
 		for _, yamlVal := range []string{"", "  stylesheets: []"} {
-			cfg, _ := makeSyntheticServerVault(t, yamlVal)
+			cfg, _ := makeSyntheticServerCortex(t, yamlVal)
 			srv, err := New(cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -1196,7 +1196,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 	})
 
 	t.Run("shell.css exposes generic --mx-font-ui, --mx-font-mono, and --mx-measure hooks", func(t *testing.T) {
-		cfg, root := makeSyntheticServerVault(t, "")
+		cfg, root := makeSyntheticServerCortex(t, "")
 		srv, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -1221,7 +1221,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		}
 		wantBrand := filepath.Base(root)
 		if !strings.Contains(homeHTML, `<span>`+wantBrand+`</span>`) || !strings.Contains(homeHTML, `— `+wantBrand+`</title>`) {
-			t.Fatalf("expected default vault basename %q in brand and title, got:\n%s", wantBrand, homeHTML)
+			t.Fatalf("expected default cortex basename %q in brand and title, got:\n%s", wantBrand, homeHTML)
 		}
 		if !strings.Contains(homeHTML, `id="meninx-theme-toggle" class="meninx-btn theme-toggle"`) {
 			t.Fatalf("expected shared theme-toggle class on #meninx-theme-toggle")
@@ -1230,16 +1230,16 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 			t.Fatalf("expected compact Follow button without ': Off' jitter")
 		}
 
-		// Explicit serve.title overrides vault basename.
-		cfg.Serve.Title = "Custom Vault"
+		// Explicit serve.title overrides cortex basename.
+		cfg.Serve.Title = "Custom Cortex"
 		srvCustom, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
 		customRec := httptest.NewRecorder()
 		srvCustom.Handler().ServeHTTP(customRec, newLocalRequest(http.MethodGet, "/"))
-		if !strings.Contains(customRec.Body.String(), `<span>Custom Vault</span>`) ||
-			!strings.Contains(customRec.Body.String(), `— Custom Vault</title>`) {
+		if !strings.Contains(customRec.Body.String(), `<span>Custom Cortex</span>`) ||
+			!strings.Contains(customRec.Body.String(), `— Custom Cortex</title>`) {
 			t.Fatalf("expected explicit serve.title in brand and title")
 		}
 
@@ -1272,7 +1272,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 
 	t.Run("serve.logo renders safe img tag and confines /assets/logo", func(t *testing.T) {
 		// Unset serve.logo -> /assets/logo returns 404.
-		cfgUnset, _ := makeSyntheticServerVault(t, "")
+		cfgUnset, _ := makeSyntheticServerCortex(t, "")
 		srvUnset, err := New(cfgUnset)
 		if err != nil {
 			t.Fatal(err)
@@ -1284,7 +1284,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		}
 
 		// Valid .svg logo -> <img> in HTML, image/svg+xml MIME, sandbox CSP header.
-		cfgSVG, rootSVG := makeSyntheticServerVault(t, "  logo: \".config/brand.svg\"")
+		cfgSVG, rootSVG := makeSyntheticServerCortex(t, "  logo: \".config/brand.svg\"")
 		svgDir := filepath.Join(rootSVG, ".config")
 		if err := os.MkdirAll(svgDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -1320,7 +1320,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		}
 
 		// Valid .png logo -> image/png MIME, no SVG sandbox CSP required.
-		cfgPNG, rootPNG := makeSyntheticServerVault(t, "  logo: \".config/brand.png\"")
+		cfgPNG, rootPNG := makeSyntheticServerCortex(t, "  logo: \".config/brand.png\"")
 		if err := os.MkdirAll(filepath.Join(rootPNG, ".config"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1352,7 +1352,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		if missRec.Code != http.StatusNotFound {
 			t.Fatalf("missing logo = %d, want 404", missRec.Code)
 		}
-		// 2. Symlink escaping vault -> 403.
+		// 2. Symlink escaping cortex -> 403.
 		if err := os.Symlink(outsideFile, filepath.Join(svgDir, "brand.svg")); err != nil {
 			t.Fatal(err)
 		}
@@ -1363,7 +1363,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		}
 		_ = os.Remove(filepath.Join(svgDir, "brand.svg"))
 
-		// 3. Symlink to non-image inside vault -> 403.
+		// 3. Symlink to non-image inside cortex -> 403.
 		secretTxt := filepath.Join(rootSVG, "secret.txt")
 		if err := os.WriteFile(secretTxt, []byte("secret"), 0o644); err != nil {
 			t.Fatal(err)
