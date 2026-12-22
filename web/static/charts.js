@@ -85,9 +85,34 @@
     return isDarkTheme() ? darkPalette : lightPalette;
   }
 
+  function isUsableBgColor(c) {
+    if (!c) return false;
+    var low = c.toLowerCase();
+    return low !== 'transparent' &&
+      low !== 'rgba(0, 0, 0, 0)' &&
+      low !== 'inherit' &&
+      low !== 'initial' &&
+      low !== 'unset' &&
+      low !== 'revert' &&
+      low !== 'currentcolor';
+  }
+
+  function colorMatchesTheme(c, dark) {
+    var m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(c);
+    if (!m) return true;
+    var lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+    return dark ? lum < 0.5 : lum >= 0.5;
+  }
+
   function pageBgColor(dark) {
-    var bg = getComputedStyle(document.body).backgroundColor;
-    if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') return bg;
+    // Prefer --mx-bg custom property: it updates synchronously on data-theme switch
+    // even when a BYO stylesheet sets a CSS transition on body background-color.
+    var mxBg = getComputedStyle(document.documentElement).getPropertyValue('--mx-bg').trim();
+    if (isUsableBgColor(mxBg)) return mxBg;
+    var canvasBg = getComputedStyle(canvas).backgroundColor;
+    if (isUsableBgColor(canvasBg) && colorMatchesTheme(canvasBg, dark)) return canvasBg;
+    var bodyBg = getComputedStyle(document.body).backgroundColor;
+    if (isUsableBgColor(bodyBg) && colorMatchesTheme(bodyBg, dark)) return bodyBg;
     return dark ? '#111418' : '#ffffff';
   }
 
@@ -1493,6 +1518,15 @@
     });
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   }
+
+  // If a BYO stylesheet animates body/canvas background-color on theme switch,
+  // repaint once the transition completes so sampled colors match the settled theme.
+  var onBgTransitionEnd = function (e) {
+    if (overviewHidden || e.propertyName !== 'background-color') return;
+    if (e.target === document.body || e.target === canvas) draw();
+  };
+  document.body.addEventListener('transitionend', onBgTransitionEnd);
+  canvas.addEventListener('transitionend', onBgTransitionEnd);
 
   loadScope();
 })();

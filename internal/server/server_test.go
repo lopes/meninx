@@ -1259,6 +1259,15 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 				t.Fatalf("app.js missing expected hook %q", tok)
 			}
 		}
+
+		chartsRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(chartsRec, newLocalRequest(http.MethodGet, "/static/charts.js"))
+		chartsJS := chartsRec.Body.String()
+		for _, tok := range []string{"--mx-bg", "colorMatchesTheme", "transitionend"} {
+			if !strings.Contains(chartsJS, tok) {
+				t.Fatalf("charts.js missing expected theme-sync hook %q", tok)
+			}
+		}
 	})
 
 	t.Run("serve.logo renders safe img tag and confines /assets/logo", func(t *testing.T) {
