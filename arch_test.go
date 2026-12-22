@@ -16,7 +16,7 @@ import (
 const modulePath = "github.com/lopes/meninx"
 
 // allowedDirectModules locks the minimalist dependency budget documented in
-// AGENTS.md and docs/rfc-001-meninx.md. Any addition requires explicit approval.
+// AGENTS.md and MANIFESTO.md. Any addition requires explicit approval.
 var allowedDirectModules = map[string]bool{
 	"github.com/yuin/goldmark":        true,
 	"github.com/alecthomas/chroma/v2": true,
@@ -48,7 +48,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http"},
 	},
-	"internal/vault": {
+	"internal/cortex": {
 		allowedInternal:   []string{"internal/config"},
 		allowedThirdParty: []string{"github.com/yuin/goldmark", "go.yaml.in/yaml/v3"},
 		forbiddenStdlib:   []string{"net/http", "os/exec"},
@@ -59,17 +59,17 @@ var packageLayerPolicies = map[string]layerPolicy{
 		forbiddenStdlib:   []string{"net/http", "os/exec"},
 	},
 	"internal/graph": {
-		allowedInternal:   []string{"internal/config", "internal/vault"},
+		allowedInternal:   []string{"internal/config", "internal/cortex"},
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
 	},
 	"internal/search": {
-		allowedInternal:   []string{"internal/vault"},
+		allowedInternal:   []string{"internal/cortex"},
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
 	},
 	"internal/render": {
-		allowedInternal: []string{"internal/vault"},
+		allowedInternal: []string{"internal/cortex"},
 		allowedThirdParty: []string{
 			"github.com/yuin/goldmark",
 			"github.com/alecthomas/chroma/v2",
@@ -77,12 +77,12 @@ var packageLayerPolicies = map[string]layerPolicy{
 		forbiddenStdlib: []string{"net/http", "os", "os/exec"},
 	},
 	"internal/rules": {
-		allowedInternal:   []string{"internal/config", "internal/vault", "internal/graph"},
+		allowedInternal:   []string{"internal/config", "internal/cortex", "internal/graph"},
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
 	},
 	"internal/insights": {
-		allowedInternal:   []string{"internal/config", "internal/vault", "internal/graph", "internal/rules"},
+		allowedInternal:   []string{"internal/config", "internal/cortex", "internal/graph", "internal/rules"},
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
 	},
@@ -91,7 +91,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 			"internal/config",
 			"internal/graph",
 			"internal/render",
-			"internal/vault",
+			"internal/cortex",
 			"web",
 		},
 		allowedThirdParty: nil,
@@ -108,7 +108,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 			"internal/rules",
 			"internal/search",
 			"internal/site",
-			"internal/vault",
+			"internal/cortex",
 			"web",
 		},
 		allowedThirdParty: []string{"github.com/fsnotify/fsnotify"},
@@ -125,7 +125,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 			"internal/search",
 			"internal/server",
 			"internal/site",
-			"internal/vault",
+			"internal/cortex",
 		},
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http"},

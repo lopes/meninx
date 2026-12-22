@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 var externalLinkSchemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
@@ -22,7 +22,7 @@ type linkContext struct {
 
 // validateDocLinks enforces unconditional private-collection and unpublished-draft isolation
 // by iterating doc.Links directly via g.ResolveLink (never g.ResolvedLinks, which drops ignore_prefixes).
-func (lc *linkContext) validateDocLinks(doc *vault.Document, docPubURL string) error {
+func (lc *linkContext) validateDocLinks(doc *cortex.Document, docPubURL string) error {
 	for _, raw := range doc.Links {
 		if _, _, err := lc.resolveAndCheck(doc, docPubURL, raw); err != nil {
 			return err
@@ -34,10 +34,10 @@ func (lc *linkContext) validateDocLinks(doc *vault.Document, docPubURL string) e
 // makeRenderResolver builds a render.Options.ResolveLink callback that both rewrites
 // published internal links to public permalinks and enforces the same isolation rules
 // across the complete rendered Goldmark AST (including footnotes and nested blocks).
-func (lc *linkContext) makeRenderResolver(doc *vault.Document, docPubURL string, firstErr *error) func(rawTarget string, isWikilink bool) (string, bool) {
+func (lc *linkContext) makeRenderResolver(doc *cortex.Document, docPubURL string, firstErr *error) func(rawTarget string, isWikilink bool) (string, bool) {
 	return func(rawTarget string, isWikilink bool) (string, bool) {
 		target, frag := splitLinkFragment(rawTarget)
-		raw := vault.RawLink{
+		raw := cortex.RawLink{
 			RawTarget:  rawTarget,
 			Target:     target,
 			Fragment:   frag,
@@ -54,7 +54,7 @@ func (lc *linkContext) makeRenderResolver(doc *vault.Document, docPubURL string,
 	}
 }
 
-func (lc *linkContext) resolveAndCheck(doc *vault.Document, docPubURL string, raw vault.RawLink) (href string, rewrite bool, err error) {
+func (lc *linkContext) resolveAndCheck(doc *cortex.Document, docPubURL string, raw cortex.RawLink) (href string, rewrite bool, err error) {
 	target := strings.TrimSpace(raw.Target)
 	if target == "" {
 		if raw.IsWikilink {

@@ -21,7 +21,7 @@ func writeCLITestFile(t *testing.T, root, rel, content string) {
 	}
 }
 
-func makeSyntheticCLIVault(t *testing.T) string {
+func makeSyntheticCLICortex(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	writeCLITestFile(t, root, ".config/meninx/config.yaml", `
@@ -124,7 +124,7 @@ collections:
 }
 
 func TestCLIVerbsEndToEnd(t *testing.T) {
-	root := makeSyntheticCLIVault(t)
+	root := makeSyntheticCLICortex(t)
 
 	t.Run("check clean exits 0", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
@@ -184,7 +184,7 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("list -c journal --entries --json matches RFC schema", func(t *testing.T) {
+	t.Run("list -c journal --entries --json matches entry schema", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		code := run([]string{"list", "-c", "journal", "--entries", "--json"}, &out, &errBuf, root)
 		if code != 0 {
@@ -262,7 +262,7 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("serve --dry-run resolves vault root, collection dir, doc file, and zero-config folder", func(t *testing.T) {
+	t.Run("serve --dry-run resolves cortex root, collection dir, doc file, and zero-config folder", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		if code := run([]string{"serve", "notes/alpha-note.md", "--dry-run"}, &out, &errBuf, root); code != 0 {
 			t.Fatalf("serve --dry-run failed: code=%d stderr=%s", code, errBuf.String())
@@ -286,7 +286,7 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 }
 
 func TestCLICheckStagedSemantics(t *testing.T) {
-	root := makeSyntheticCLIVault(t)
+	root := makeSyntheticCLICortex(t)
 
 	git := func(args ...string) {
 		t.Helper()
@@ -310,12 +310,12 @@ func TestCLICheckStagedSemantics(t *testing.T) {
 	// Introduce an unstaged broken note in working tree.
 	writeCLITestFile(t, root, "notes/broken-unstaged.md", "---\ntitle: Broken\n---\nNo tags.\n")
 
-	// Stage ONLY a non-vault file README.md -> check --staged MUST exit 0 (0 vault files staged).
+	// Stage ONLY a non-cortex file README.md -> check --staged MUST exit 0 (0 cortex files staged).
 	writeCLITestFile(t, root, "README.md", "# Out of scope\n")
 	git("add", "README.md")
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"check", "--staged"}, &out, &errBuf, root); code != 0 {
-		t.Fatalf("expected check --staged with 0 vault files to exit 0, got %d: %s %s", code, out.String(), errBuf.String())
+		t.Fatalf("expected check --staged with 0 cortex files to exit 0, got %d: %s %s", code, out.String(), errBuf.String())
 	}
 
 	// Stage an oversized asset inside posts/sample-post/ -> maps to owning bundle posts/sample-post/index.md and fails!
@@ -413,7 +413,7 @@ collections:
 }
 
 func TestCLIInspectConfigStatsInsightsAndListFilters(t *testing.T) {
-	root := makeSyntheticCLIVault(t)
+	root := makeSyntheticCLICortex(t)
 
 	t.Run("inspect resolves by path, bundle dir, collection/slug, and bare slug", func(t *testing.T) {
 		for _, target := range []string{
@@ -512,7 +512,7 @@ collections:
 		var cfgResp struct {
 			Version     int    `json:"version"`
 			Source      string `json:"source"`
-			VaultRoot   string `json:"vault_root"`
+			CortexRoot  string `json:"cortex_root"`
 			Collections []struct {
 				Name   string `json:"name"`
 				Layout string `json:"layout"`
@@ -526,7 +526,7 @@ collections:
 		if err := json.Unmarshal(out.Bytes(), &cfgResp); err != nil {
 			t.Fatalf("invalid config JSON: %v\n%s", err, out.String())
 		}
-		if cfgResp.Version != 1 || cfgResp.Source != "repo" || len(cfgResp.Collections) != 4 {
+		if cfgResp.Version != 1 || cfgResp.Source != "repo" || cfgResp.CortexRoot == "" || len(cfgResp.Collections) != 4 {
 			t.Fatalf("unexpected config output: %+v", cfgResp)
 		}
 		if cfgResp.Collections[0].Name != "notes" || len(cfgResp.Collections[0].Rules.Frontmatter.Required) != 2 {
@@ -644,7 +644,7 @@ collections:
 	})
 }
 
-func makeSyntheticBuildVault(t *testing.T) string {
+func makeSyntheticBuildCortex(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	writeCLITestFile(t, root, ".config/meninx/config.yaml", `
@@ -693,7 +693,7 @@ build:
 }
 
 func TestCLIBuildAndServeSiteEndToEnd(t *testing.T) {
-	root := makeSyntheticBuildVault(t)
+	root := makeSyntheticBuildCortex(t)
 
 	t.Run("build --json writes deterministic site to default out_dir", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
@@ -777,7 +777,7 @@ func TestCLIBuildAndServeSiteEndToEnd(t *testing.T) {
 	})
 
 	t.Run("serve --site --dry-run runs in RAM without writing out_dir", func(t *testing.T) {
-		freshRoot := makeSyntheticBuildVault(t)
+		freshRoot := makeSyntheticBuildCortex(t)
 		var out, errBuf bytes.Buffer
 		code := run([]string{"serve", "--site", "--port", "1415", "--dry-run"}, &out, &errBuf, freshRoot)
 		if code != 0 {

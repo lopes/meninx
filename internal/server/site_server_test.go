@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/site"
-	"github.com/lopes/meninx/internal/vault"
 )
 
-func makeSyntheticSiteVault(t *testing.T) (*config.Config, string) {
+func makeSyntheticSiteCortex(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	root := t.TempDir()
 	cfgYAML := `
@@ -73,11 +73,11 @@ build:
 }
 
 func TestSiteServerExactBytesRoutingSecurityAndZeroDiskWrites(t *testing.T) {
-	cfg, root := makeSyntheticSiteVault(t)
+	cfg, root := makeSyntheticSiteCortex(t)
 	baseURL := "http://127.0.0.1:1313/"
 
 	// Build expected reference artifact directly to prove SiteServer serves untouched bytes.
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestSiteServerExactBytesRoutingSecurityAndZeroDiskWrites(t *testing.T) {
 }
 
 func TestSiteServerWatcherAtomicSwapAndErrorResilience(t *testing.T) {
-	cfg, root := makeSyntheticSiteVault(t)
+	cfg, root := makeSyntheticSiteCortex(t)
 	srv, err := NewSite(cfg, SiteOptions{BaseURL: "http://127.0.0.1:1313/"})
 	if err != nil {
 		t.Fatalf("NewSite: %v", err)

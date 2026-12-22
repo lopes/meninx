@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/scaffold"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 type jsonErrorEnvelope struct {
@@ -99,23 +99,23 @@ func TestAdversarialHostileFrontmatter(t *testing.T) {
 		sentinel error
 		validUTF bool
 	}{
-		{name: "unterminated_flow", raw: []byte("---\ntitle: [unterminated\n---\nBody.\n"), sentinel: vault.ErrInvalidFrontmatter, validUTF: true},
-		{name: "null_frontmatter", raw: []byte("---\nnull\n---\nBody.\n"), sentinel: vault.ErrInvalidFrontmatter, validUTF: true},
-		{name: "bool_frontmatter", raw: []byte("---\ntrue\n---\nBody.\n"), sentinel: vault.ErrInvalidFrontmatter, validUTF: true},
-		{name: "int_frontmatter", raw: []byte("---\n42\n---\nBody.\n"), sentinel: vault.ErrInvalidFrontmatter, validUTF: true},
-		{name: "sequence_frontmatter", raw: []byte("---\n- item1\n- item2\n---\nBody.\n"), sentinel: vault.ErrInvalidFrontmatter, validUTF: true},
-		{name: "invalid_utf8_frontmatter", raw: append([]byte("---\ntitle: "), append([]byte{0xff, 0xfe, 0x80}, []byte("\n---\nBody.\n")...)...), sentinel: vault.ErrInvalidUTF8, validUTF: false},
+		{name: "unterminated_flow", raw: []byte("---\ntitle: [unterminated\n---\nBody.\n"), sentinel: cortex.ErrInvalidFrontmatter, validUTF: true},
+		{name: "null_frontmatter", raw: []byte("---\nnull\n---\nBody.\n"), sentinel: cortex.ErrInvalidFrontmatter, validUTF: true},
+		{name: "bool_frontmatter", raw: []byte("---\ntrue\n---\nBody.\n"), sentinel: cortex.ErrInvalidFrontmatter, validUTF: true},
+		{name: "int_frontmatter", raw: []byte("---\n42\n---\nBody.\n"), sentinel: cortex.ErrInvalidFrontmatter, validUTF: true},
+		{name: "sequence_frontmatter", raw: []byte("---\n- item1\n- item2\n---\nBody.\n"), sentinel: cortex.ErrInvalidFrontmatter, validUTF: true},
+		{name: "invalid_utf8_frontmatter", raw: append([]byte("---\ntitle: "), append([]byte{0xff, 0xfe, 0x80}, []byte("\n---\nBody.\n")...)...), sentinel: cortex.ErrInvalidUTF8, validUTF: false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, _, err := vault.ParseFrontmatter(tc.raw)
+			_, _, _, err := cortex.ParseFrontmatter(tc.raw)
 			if err == nil {
 				t.Fatalf("ParseFrontmatter unexpectedly succeeded on %q", tc.name)
 			}
-			var vErr *vault.Error
+			var vErr *cortex.Error
 			if !errors.As(err, &vErr) {
-				t.Fatalf("expected *vault.Error, got %T: %v", err, err)
+				t.Fatalf("expected *cortex.Error, got %T: %v", err, err)
 			}
 			if !errors.Is(err, tc.sentinel) {
 				t.Fatalf("expected errors.Is(..., %v), got: %v", tc.sentinel, err)
@@ -124,7 +124,7 @@ func TestAdversarialHostileFrontmatter(t *testing.T) {
 			if !tc.validUTF {
 				return
 			}
-			root := makeSyntheticCLIVault(t)
+			root := makeSyntheticCLICortex(t)
 			writeCLITestFile(t, root, "notes/hostile-fm.md", string(tc.raw))
 			var out, errBuf bytes.Buffer
 			code := run([]string{"check", "--json"}, &out, &errBuf, root)
@@ -177,7 +177,7 @@ func TestAdversarialInvalidUTF8(t *testing.T) {
 	})
 
 	t.Run("invalid UTF-8 markdown document", func(t *testing.T) {
-		root := makeSyntheticCLIVault(t)
+		root := makeSyntheticCLICortex(t)
 		badDoc := filepath.Join(root, "notes", "corrupt-doc.md")
 		if err := os.WriteFile(badDoc, badBytes, 0o644); err != nil {
 			t.Fatal(err)
@@ -187,10 +187,10 @@ func TestAdversarialInvalidUTF8(t *testing.T) {
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
-		_, err = vault.Load(cfg)
-		var vErr *vault.Error
-		if !errors.As(err, &vErr) || !errors.Is(err, vault.ErrInvalidUTF8) {
-			t.Fatalf("expected *vault.Error wrapping ErrInvalidUTF8, got %T: %v", err, err)
+		_, err = cortex.Load(cfg)
+		var vErr *cortex.Error
+		if !errors.As(err, &vErr) || !errors.Is(err, cortex.ErrInvalidUTF8) {
+			t.Fatalf("expected *cortex.Error wrapping ErrInvalidUTF8, got %T: %v", err, err)
 		}
 
 		for _, cmd := range [][]string{
@@ -207,7 +207,7 @@ func TestAdversarialInvalidUTF8(t *testing.T) {
 	})
 
 	t.Run("invalid UTF-8 scaffold template and slug", func(t *testing.T) {
-		root := makeSyntheticCLIVault(t)
+		root := makeSyntheticCLICortex(t)
 		tplPath := filepath.Join(root, ".config", "meninx", "templates", "note.md")
 		if err := os.WriteFile(tplPath, badBytes, 0o644); err != nil {
 			t.Fatal(err)
@@ -245,7 +245,7 @@ func TestAdversarialSymlinkEscapeAndExclusiveCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	root := makeSyntheticCLIVault(t)
+	root := makeSyntheticCLICortex(t)
 
 	// 1. Escaped markdown symlink must never be indexed or read.
 	if err := os.Symlink(outsideSecret, filepath.Join(root, "notes", "escaped-note.md")); err != nil {
@@ -255,15 +255,15 @@ func TestAdversarialSymlinkEscapeAndExclusiveCreate(t *testing.T) {
 	if err := os.Symlink(outsideAsset, filepath.Join(root, "posts", "sample-post", "escape.webp")); err != nil {
 		t.Fatal(err)
 	}
-	// 3. Symlinked .md pointing to an in-vault directory must not crash vault.Load.
-	inVaultDir := filepath.Join(root, "notes", ".sub")
-	if err := os.MkdirAll(inVaultDir, 0o755); err != nil {
+	// 3. Symlinked .md pointing to an in-cortex directory must not crash cortex.Load.
+	inCortexDir := filepath.Join(root, "notes", ".sub")
+	if err := os.MkdirAll(inCortexDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(inVaultDir, filepath.Join(root, "notes", "dir-link.md")); err != nil {
+	if err := os.Symlink(inCortexDir, filepath.Join(root, "notes", "dir-link.md")); err != nil {
 		t.Fatal(err)
 	}
-	// 3b. In-vault symlinks to .git/** or out-of-scope files must be rejected.
+	// 3b. In-cortex symlinks to .git/** or out-of-scope files must be rejected.
 	writeCLITestFile(t, root, ".git/config", "SYNTHETIC_GIT_CONFIG_SECRET_000000\n")
 	writeCLITestFile(t, root, ".env", "SYNTHETIC_ENV_SECRET_000000\n")
 	if err := os.Symlink(filepath.Join(root, ".git", "config"), filepath.Join(root, "notes", "git-leak.md")); err != nil {
@@ -280,26 +280,26 @@ func TestAdversarialSymlinkEscapeAndExclusiveCreate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
-		t.Fatalf("vault.Load failed on adversarial symlinks: %v", err)
+		t.Fatalf("cortex.Load failed on adversarial symlinks: %v", err)
 	}
 	for _, doc := range v.Docs {
 		if strings.Contains(doc.Body, "SYNTHETIC_OUTSIDE_SECRET_000000") ||
 			strings.Contains(doc.Body, "SYNTHETIC_GIT_CONFIG_SECRET_000000") ||
 			strings.Contains(doc.Body, "SYNTHETIC_ENV_SECRET_000000") {
-			t.Fatalf("vault.Load leaked content across symlink/scope boundary in %s", doc.RelPath)
+			t.Fatalf("cortex.Load leaked content across symlink/scope boundary in %s", doc.RelPath)
 		}
 		if doc.RelPath == "posts/sample-post/index.md" {
 			for _, bf := range doc.BundleFiles {
 				if bf.Name == "escape.webp" || bf.Name == "git-leak.webp" {
-					t.Fatalf("vault.Load included symlink-escaped bundle asset %+v", bf)
+					t.Fatalf("cortex.Load included symlink-escaped bundle asset %+v", bf)
 				}
 			}
 		}
 	}
 
-	// 4. Scaffold template symlink escaping vault root returns ErrPathEscape and valid JSON error.
+	// 4. Scaffold template symlink escaping cortex root returns ErrPathEscape and valid JSON error.
 	tplLink := filepath.Join(root, ".config", "meninx", "templates", "note.md")
 	if err := os.Remove(tplLink); err != nil {
 		t.Fatal(err)
@@ -314,10 +314,10 @@ func TestAdversarialSymlinkEscapeAndExclusiveCreate(t *testing.T) {
 	}
 	var out, errBuf bytes.Buffer
 	code := run([]string{"new", "notes", "escape-test", "--json"}, &out, &errBuf, root)
-	assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 1, "escapes vault root")
+	assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 1, "escapes cortex root")
 
 	// 5. Scaffold target escaping via symlinked collection directory returns ErrPathEscape.
-	root2 := makeSyntheticCLIVault(t)
+	root2 := makeSyntheticCLICortex(t)
 	if err := os.RemoveAll(filepath.Join(root2, "notes")); err != nil {
 		t.Fatal(err)
 	}
@@ -335,10 +335,10 @@ func TestAdversarialSymlinkEscapeAndExclusiveCreate(t *testing.T) {
 	out.Reset()
 	errBuf.Reset()
 	code = run([]string{"new", "notes", "outside-write", "--json"}, &out, &errBuf, root2)
-	assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 1, "outside vault root")
+	assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 1, "outside cortex root")
 
-	// 5b. Scaffold target escaping into .git/hooks via in-vault symlink returns ErrPathEscape.
-	rootGit := makeSyntheticCLIVault(t)
+	// 5b. Scaffold target escaping into .git/hooks via in-cortex symlink returns ErrPathEscape.
+	rootGit := makeSyntheticCLICortex(t)
 	gitHooks := filepath.Join(rootGit, ".git", "hooks")
 	if err := os.MkdirAll(gitHooks, 0o755); err != nil {
 		t.Fatal(err)
@@ -359,7 +359,7 @@ func TestAdversarialSymlinkEscapeAndExclusiveCreate(t *testing.T) {
 	}
 
 	// 6. Existing target triggers ErrAlreadyExists and valid JSON error.
-	root3 := makeSyntheticCLIVault(t)
+	root3 := makeSyntheticCLICortex(t)
 	cfg3, err := config.Load(config.LoadOptions{StartDir: root3})
 	if err != nil {
 		t.Fatal(err)
@@ -375,7 +375,7 @@ func TestAdversarialSymlinkEscapeAndExclusiveCreate(t *testing.T) {
 }
 
 func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
-	root := makeSyntheticCLIVault(t)
+	root := makeSyntheticCLICortex(t)
 	missingCfg := filepath.Join(root, "does-not-exist.yaml")
 
 	cases := []struct {
@@ -575,7 +575,7 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 	})
 
 	t.Run("build and serve --site adversarial exit codes and JSON envelopes", func(t *testing.T) {
-		// 1. Vault without build: block -> exit 2 + JSON error envelope.
+		// 1. Cortex without build: block -> exit 2 + JSON error envelope.
 		var out, errBuf bytes.Buffer
 		code := run([]string{"build", "--json"}, &out, &errBuf, root)
 		assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 2, "build configuration is required")
@@ -595,7 +595,7 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 		}
 
 		// 4. build with invalid flags, positional arg, or non-origin --base-url -> exit 2.
-		buildRoot := makeSyntheticBuildVault(t)
+		buildRoot := makeSyntheticBuildCortex(t)
 		for _, badArgs := range [][]string{
 			{"build", "--bogus-flag", "--json"},
 			{"build", "unexpected-arg", "--json"},
@@ -614,7 +614,7 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 			t.Fatalf("serve --site with positional arg exited %d, want 2", code)
 		}
 
-		// 6. build with unsafe --out (vault root / collection dir) -> exit 1 + JSON error envelope.
+		// 6. build with unsafe --out (cortex root / collection dir) -> exit 1 + JSON error envelope.
 		for _, unsafeOut := range []string{buildRoot, filepath.Join(buildRoot, "posts")} {
 			out.Reset()
 			errBuf.Reset()

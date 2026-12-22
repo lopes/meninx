@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
 	"github.com/lopes/meninx/internal/rules"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 type inspectLinkRef struct {
@@ -82,7 +82,7 @@ type inspectOutput struct {
 	UnresolvedLinks []inspectUnresolvedLink `json:"unresolved_links"`
 	Markers         []inspectMarker         `json:"markers"`
 	Entries         []inspectEntrySummary   `json:"entries,omitempty"`
-	BundleFiles     []vault.BundleFile      `json:"bundle_files,omitempty"`
+	BundleFiles     []cortex.BundleFile     `json:"bundle_files,omitempty"`
 	Errors          []rules.Diagnostic      `json:"errors"`
 	Warnings        []rules.Diagnostic      `json:"warnings"`
 	Frontmatter     map[string]any          `json:"frontmatter,omitempty"`
@@ -112,7 +112,7 @@ func runInspect(args []string, globalCfg string, globalJSON bool, stdout, stderr
 		return 2
 	}
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		emitCLIError(stdout, stderr, asJSON, "inspect", err.Error())
 		return 2
@@ -325,27 +325,27 @@ func runInspect(args []string, globalCfg string, globalJSON bool, stdout, stderr
 	return 0
 }
 
-func resolveInspectTarget(cfg *config.Config, v *vault.Vault, rawTarget, workDir string) (*vault.Document, error) {
+func resolveInspectTarget(cfg *config.Config, v *cortex.Cortex, rawTarget, workDir string) (*cortex.Document, error) {
 	t := strings.TrimSpace(rawTarget)
 	if t == "" {
 		return nil, fmt.Errorf("empty target")
 	}
 
-	// Normalize filesystem path relative to VaultRoot when absolute or starting with ./
+	// Normalize filesystem path relative to CortexRoot when absolute or starting with ./
 	norm := strings.TrimPrefix(path.Clean(filepath.ToSlash(t)), "/")
 	if filepath.IsAbs(t) {
-		if rel, err := filepath.Rel(cfg.VaultRoot, t); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if rel, err := filepath.Rel(cfg.CortexRoot, t); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			norm = filepath.ToSlash(rel)
 		}
-	} else if workDir != "" && workDir != cfg.VaultRoot {
+	} else if workDir != "" && workDir != cfg.CortexRoot {
 		absCand := filepath.Join(workDir, filepath.FromSlash(t))
-		if rel, err := filepath.Rel(cfg.VaultRoot, absCand); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if rel, err := filepath.Rel(cfg.CortexRoot, absCand); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			norm = filepath.ToSlash(rel)
 		}
 	}
 	norm = strings.TrimSuffix(norm, "/")
 
-	// 1. Exact vault-relative file path.
+	// 1. Exact cortex-relative file path.
 	if doc := v.ByRelPath[norm]; doc != nil {
 		return doc, nil
 	}
@@ -368,9 +368,9 @@ func resolveInspectTarget(cfg *config.Config, v *vault.Vault, rawTarget, workDir
 			}
 		}
 	}
-	// 4. Bare slug match across vault (require uniqueness).
+	// 4. Bare slug match across cortex (require uniqueness).
 	bare := strings.TrimSuffix(norm, ".md")
-	var matches []*vault.Document
+	var matches []*cortex.Document
 	for _, doc := range v.Docs {
 		if doc.Slug == bare {
 			matches = append(matches, doc)
@@ -388,7 +388,7 @@ func resolveInspectTarget(cfg *config.Config, v *vault.Vault, rawTarget, workDir
 		return nil, fmt.Errorf("ambiguous target %q matches multiple documents: %s", rawTarget, strings.Join(paths, ", "))
 	}
 
-	return nil, fmt.Errorf("document %q not found in vault", rawTarget)
+	return nil, fmt.Errorf("document %q not found in cortex", rawTarget)
 }
 
 type configServeJSON struct {
@@ -424,7 +424,7 @@ type configOutput struct {
 	Version     int                    `json:"version"`
 	Source      config.Source          `json:"source"`
 	ConfigPath  string                 `json:"config_path,omitempty"`
-	VaultRoot   string                 `json:"vault_root"`
+	CortexRoot  string                 `json:"cortex_root"`
 	Scope       config.ScopeConfig     `json:"scope"`
 	Tags        config.TagsConfig      `json:"tags"`
 	Serve       configServeJSON        `json:"serve"`
@@ -496,7 +496,7 @@ func runConfig(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 		Version:    cfg.Version,
 		Source:     cfg.Source,
 		ConfigPath: cfg.ConfigPath,
-		VaultRoot:  cfg.VaultRoot,
+		CortexRoot: cfg.CortexRoot,
 		Scope:      cfg.Scope,
 		Tags:       cfg.Tags,
 		Serve: configServeJSON{
@@ -521,7 +521,7 @@ func runConfig(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 	if out.ConfigPath != "" {
 		fmt.Fprintf(stdout, " (%s)", out.ConfigPath)
 	}
-	fmt.Fprintf(stdout, "\nVault:  %s\n", out.VaultRoot)
+	fmt.Fprintf(stdout, "\nCortex: %s\n", out.CortexRoot)
 	fmt.Fprintf(stdout, "Scope:  %s (%s)\n", out.Scope.Mode, strings.Join(out.Scope.Patterns, ", "))
 	fmt.Fprintf(stdout, "Serve:  port=%d theme=%s", out.Serve.Port, out.Serve.ThemeMode)
 	if len(out.Serve.HomeCollections) > 0 {

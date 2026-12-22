@@ -180,7 +180,7 @@ func parseSubcommandFlags(fs *flag.FlagSet, args []string, stdout, stderr io.Wri
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, `meninx — standalone offline Markdown vault manager
+	fmt.Fprint(w, `meninx — a thin membrane for plain-text notes (cortex manager & optional static site builder)
 
 Usage:
   meninx [--config <path>] [--json] <command> [flags] [args]
@@ -188,11 +188,11 @@ Usage:
 Commands:
   check      Validate declarative collection rules (exit 0 clean, 1 violations)
   list       Filterable, sortable document or entry inventory
-  stats      Quantitative vault dashboard (counts, tags, links, insights)
+  stats      Quantitative cortex dashboard (counts, tags, links, insights)
   search     Ranked BM25 or --regex search across documents or entries
   graph      Export cross-collection knowledge graph (mermaid, dot, json)
   inspect    Deep single-document inspection (metadata, links, headings, rules)
-  config     Introspect active vault configuration, collections, and rules
+  config     Introspect active cortex configuration, collections, and rules
   new        Scaffold a new document via exclusive create (O_CREATE|O_EXCL)
   build      Build configured public collections into a deterministic static site
   serve      Start ephemeral offline workspace (or --site static preview) on 127.0.0.1

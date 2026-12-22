@@ -114,7 +114,7 @@ type Config struct {
 	// Runtime metadata (not serialized from YAML).
 	Source          Source   `yaml:"-"`
 	ConfigPath      string   `yaml:"-"`
-	VaultRoot       string   `yaml:"-"`
+	CortexRoot      string   `yaml:"-"`
 	CollectionOrder []string `yaml:"-"`
 
 	// Ownership order: single_file first, then longest path descending.
@@ -472,7 +472,7 @@ func Load(opts LoadOptions) (*Config, error) {
 }
 
 // DefaultConfig returns the built-in zero-config fallback configuration.
-func DefaultConfig(vaultRoot string) *Config {
+func DefaultConfig(cortexRoot string) *Config {
 	patterns := make([]string, len(DefaultBlockPatterns))
 	copy(patterns, DefaultBlockPatterns)
 	cfg := &Config{
@@ -498,14 +498,14 @@ func DefaultConfig(vaultRoot string) *Config {
 			},
 		},
 		Source:          SourceDefaults,
-		VaultRoot:       vaultRoot,
+		CortexRoot:      cortexRoot,
 		CollectionOrder: []string{DefaultCollectionKey},
 	}
 	_ = cfg.finalizeAndValidate()
 	return cfg
 }
 
-func loadFile(cfgPath, vaultRoot string) (*Config, error) {
+func loadFile(cfgPath, cortexRoot string) (*Config, error) {
 	absCfg, err := filepath.Abs(cfgPath)
 	if err != nil {
 		return nil, &Error{Path: cfgPath, Err: fmt.Errorf("%w: resolve path: %w", ErrRead, err)}
@@ -514,7 +514,7 @@ func loadFile(cfgPath, vaultRoot string) (*Config, error) {
 	if err != nil {
 		return nil, &Error{Path: absCfg, Err: fmt.Errorf("%w: %w", ErrRead, err)}
 	}
-	cfg, err := Parse(data, vaultRoot)
+	cfg, err := Parse(data, cortexRoot)
 	if err != nil {
 		var cfgErr *Error
 		if errors.As(err, &cfgErr) {
@@ -528,7 +528,7 @@ func loadFile(cfgPath, vaultRoot string) (*Config, error) {
 }
 
 // Parse decodes and validates YAML configuration bytes.
-func Parse(data []byte, vaultRoot string) (*Config, error) {
+func Parse(data []byte, cortexRoot string) (*Config, error) {
 	if !utf8.Valid(data) {
 		return nil, &Error{Err: fmt.Errorf("%w: configuration contains invalid UTF-8 bytes", ErrInvalidUTF8)}
 	}
@@ -548,7 +548,7 @@ func Parse(data []byte, vaultRoot string) (*Config, error) {
 		}
 		return nil, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidYAML, err)}
 	}
-	cfg.VaultRoot = vaultRoot
+	cfg.CortexRoot = cortexRoot
 	cfg.CollectionOrder = extractCollectionOrderFromNode(&root)
 	if err := cfg.finalizeAndValidate(); err != nil {
 		return nil, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidSchema, err)}
@@ -660,7 +660,7 @@ func (c *Config) finalizeAndValidate() error {
 	}
 	c.Serve.Title = strings.TrimSpace(c.Serve.Title)
 	if strings.TrimSpace(c.Serve.Logo) != "" {
-		norm, err := validateVaultRelPath("serve.logo", c.Serve.Logo, false)
+		norm, err := validateCortexRelPath("serve.logo", c.Serve.Logo, false)
 		if err != nil {
 			return err
 		}
@@ -685,7 +685,7 @@ func (c *Config) finalizeAndValidate() error {
 	if c.Serve.Stylesheets != nil {
 		cleaned := make([]string, 0, len(*c.Serve.Stylesheets))
 		for _, s := range *c.Serve.Stylesheets {
-			norm, err := validateVaultRelPath("serve.stylesheets", s, false)
+			norm, err := validateCortexRelPath("serve.stylesheets", s, false)
 			if err != nil {
 				return err
 			}
@@ -737,7 +737,7 @@ func (c *Config) finalizeAndValidate() error {
 		if col.Path == "" {
 			col.Path = "."
 		}
-		normColPath, err := validateVaultRelPath(fmt.Sprintf("collection %q path", name), col.Path, true)
+		normColPath, err := validateCortexRelPath(fmt.Sprintf("collection %q path", name), col.Path, true)
 		if err != nil {
 			return err
 		}
@@ -759,14 +759,14 @@ func (c *Config) finalizeAndValidate() error {
 			}
 		}
 		for i, req := range col.RequiredFiles {
-			normReq, err := validateVaultRelPath(fmt.Sprintf("collection %q required_files[%d]", name, i), req, false)
+			normReq, err := validateCortexRelPath(fmt.Sprintf("collection %q required_files[%d]", name, i), req, false)
 			if err != nil {
 				return err
 			}
 			col.RequiredFiles[i] = normReq
 		}
 		if col.Template != "" {
-			normTpl, err := validateVaultRelPath(fmt.Sprintf("collection %q template", name), col.Template, false)
+			normTpl, err := validateCortexRelPath(fmt.Sprintf("collection %q template", name), col.Template, false)
 			if err != nil {
 				return err
 			}
@@ -805,7 +805,7 @@ func (c *Config) finalizeAndValidate() error {
 				return fmt.Errorf("collection %q override[%d] invalid match glob %q: %w", name, i, ov.Match, err)
 			}
 			if ov.Template != "" {
-				normTpl, err := validateVaultRelPath(fmt.Sprintf("collection %q override[%d] template", name, i), ov.Template, false)
+				normTpl, err := validateCortexRelPath(fmt.Sprintf("collection %q override[%d] template", name, i), ov.Template, false)
 				if err != nil {
 					return err
 				}
@@ -888,7 +888,7 @@ func (c *Config) validateBuild() error {
 	if strings.TrimSpace(b.OutDir) == "" {
 		b.OutDir = DefaultBuildOutDir
 	} else {
-		normOut, err := validateVaultRelPath("build.out_dir", b.OutDir, false)
+		normOut, err := validateCortexRelPath("build.out_dir", b.OutDir, false)
 		if err != nil {
 			return err
 		}
@@ -905,7 +905,7 @@ func (c *Config) validateBuild() error {
 	if b.Stylesheets != nil {
 		cleaned := make([]string, 0, len(*b.Stylesheets))
 		for _, s := range *b.Stylesheets {
-			norm, err := validateVaultRelPath("build.stylesheets", s, false)
+			norm, err := validateCortexRelPath("build.stylesheets", s, false)
 			if err != nil {
 				return err
 			}
@@ -918,7 +918,7 @@ func (c *Config) validateBuild() error {
 	}
 
 	if strings.TrimSpace(b.StaticDir) != "" {
-		normStatic, err := validateVaultRelPath("build.static_dir", b.StaticDir, false)
+		normStatic, err := validateCortexRelPath("build.static_dir", b.StaticDir, false)
 		if err != nil {
 			return err
 		}
@@ -1254,10 +1254,10 @@ func (c *Config) collectionCoveredByAllowScope(col *CollectionConfig) bool {
 	return c.ScopeAdmits(probe)
 }
 
-// ScopeAdmits checks whether a vault-relative POSIX path is admitted by scope rules.
+// ScopeAdmits checks whether a cortex-relative POSIX path is admitted by scope rules.
 // .git/** is always excluded internally regardless of mode.
 func (c *Config) ScopeAdmits(relPath string) bool {
-	rel := normalizeVaultPath(relPath)
+	rel := normalizeCortexPath(relPath)
 	if rel == ".git" || strings.HasPrefix(rel, ".git/") {
 		return false
 	}
@@ -1306,7 +1306,7 @@ func pathPriority(p string) int {
 
 // OwnerCollection returns the collection owning relPath by longest-path precedence.
 func (c *Config) OwnerCollection(relPath string) *CollectionConfig {
-	rel := normalizeVaultPath(relPath)
+	rel := normalizeCortexPath(relPath)
 	for _, col := range c.ownershipOrder {
 		if col.Layout == LayoutSingleFile {
 			if rel == col.Path {
@@ -1354,14 +1354,14 @@ func (c *Config) IsHomeCollection(colName string) bool {
 	return slices.Contains(c.Serve.HomeCollections, colName)
 }
 
-// EffectiveServeTitle returns serve.title if configured, else the vault directory basename,
-// falling back to "meninx" when VaultRoot has no usable name.
+// EffectiveServeTitle returns serve.title if configured, else the cortex directory basename,
+// falling back to "meninx" when CortexRoot has no usable name.
 func (c *Config) EffectiveServeTitle() string {
 	if t := strings.TrimSpace(c.Serve.Title); t != "" {
 		return t
 	}
-	if c.VaultRoot != "" {
-		base := filepath.Base(filepath.Clean(c.VaultRoot))
+	if c.CortexRoot != "" {
+		base := filepath.Base(filepath.Clean(c.CortexRoot))
 		if base != "" && base != "." && base != string(filepath.Separator) {
 			return base
 		}
@@ -1379,7 +1379,7 @@ func (c *Config) EffectiveAllowUnsafeHTML(col *CollectionConfig) bool {
 
 // MatchesAnyOverride reports whether relToCollection matches at least one override glob.
 func (col *CollectionConfig) MatchesAnyOverride(relToCollection string) bool {
-	rel := normalizeVaultPath(relToCollection)
+	rel := normalizeCortexPath(relToCollection)
 	for _, ov := range col.Overrides {
 		if ok, err := MatchGlob(ov.Match, rel); err == nil && ok {
 			return true
@@ -1390,7 +1390,7 @@ func (col *CollectionConfig) MatchesAnyOverride(relToCollection string) bool {
 
 // EffectiveTemplate returns the first matching override template, falling back to collection template.
 func (col *CollectionConfig) EffectiveTemplate(relToCollection string) string {
-	rel := normalizeVaultPath(relToCollection)
+	rel := normalizeCortexPath(relToCollection)
 	for _, ov := range col.Overrides {
 		if ov.Template == "" {
 			continue
@@ -1407,7 +1407,7 @@ func (col *CollectionConfig) EffectiveRules(relToCollection string) RulesConfig 
 	if len(col.Overrides) == 0 {
 		return col.Rules
 	}
-	rel := normalizeVaultPath(relToCollection)
+	rel := normalizeCortexPath(relToCollection)
 	matchedAny := false
 	var merged RulesConfig
 	for _, ov := range col.Overrides {
@@ -1662,7 +1662,7 @@ func cloneBoolPtr(p *bool) *bool {
 	return &v
 }
 
-func normalizeVaultPath(p string) string {
+func normalizeCortexPath(p string) string {
 	p = filepath.ToSlash(strings.TrimSpace(p))
 	p = strings.TrimPrefix(p, "./")
 	p = path.Clean(p)
@@ -1672,7 +1672,7 @@ func normalizeVaultPath(p string) string {
 	return strings.TrimPrefix(p, "/")
 }
 
-func validateVaultRelPath(ctx, raw string, allowDot bool) (string, error) {
+func validateCortexRelPath(ctx, raw string, allowDot bool) (string, error) {
 	if strings.ContainsRune(raw, 0) {
 		return "", fmt.Errorf("%s: path contains NUL byte", ctx)
 	}
@@ -1681,7 +1681,7 @@ func validateVaultRelPath(ctx, raw string, allowDot bool) (string, error) {
 		return "", fmt.Errorf("%s: path cannot be empty", ctx)
 	}
 	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
-		return "", fmt.Errorf("%s: path %q must be vault-relative", ctx, raw)
+		return "", fmt.Errorf("%s: path %q must be cortex-relative", ctx, raw)
 	}
 	slashed := filepath.ToSlash(trimmed)
 	for _, seg := range strings.Split(slashed, "/") {
@@ -1691,7 +1691,7 @@ func validateVaultRelPath(ctx, raw string, allowDot bool) (string, error) {
 	}
 	cleaned := path.Clean(slashed)
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", fmt.Errorf("%s: path %q escapes vault root", ctx, raw)
+		return "", fmt.Errorf("%s: path %q escapes cortex root", ctx, raw)
 	}
 	if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") {
 		return "", fmt.Errorf("%s: path %q cannot reference .git", ctx, raw)

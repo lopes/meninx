@@ -1,4 +1,4 @@
-package vault
+package cortex
 
 import (
 	"fmt"

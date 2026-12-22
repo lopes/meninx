@@ -28,7 +28,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		if err != nil || watchedDirs[abs] {
 			return
 		}
-		// Reject symlinks and directories resolving outside the vault root.
+		// Reject symlinks and directories resolving outside the cortex root.
 		linfo, err := os.Lstat(abs)
 		if err != nil || !linfo.IsDir() || linfo.Mode()&os.ModeSymlink != 0 {
 			return
@@ -52,7 +52,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 	}
 
 	// Watch collection roots (recursively for bundle/tree), rooted at s.canonRoot so
-	// symlinked vault roots (e.g. macOS /var -> /private/var) still reject internal symlinks cleanly.
+	// symlinked cortex roots (e.g. macOS /var -> /private/var) still reject internal symlinks cleanly.
 	for _, colName := range s.cfg.CollectionOrder {
 		col := s.cfg.Collections[colName]
 		if col.Layout == config.LayoutSingleFile {
@@ -104,7 +104,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		isRelevant := func(absPath string) (string, bool) {
 			rel, err := filepath.Rel(s.canonRoot, absPath)
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				rel, err = filepath.Rel(s.cfg.VaultRoot, absPath)
+				rel, err = filepath.Rel(s.cfg.CortexRoot, absPath)
 				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 					return "", false
 				}
@@ -141,7 +141,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 			snap := s.current()
 			followURL := ""
 			for _, p := range changed {
-				if doc := snap.vault.ByRelPath[p]; doc != nil {
+				if doc := snap.cortex.ByRelPath[p]; doc != nil {
 					followURL = docURL(doc)
 					break
 				}

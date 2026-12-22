@@ -23,8 +23,8 @@ var (
 	ErrUnknownCollection = errors.New("unknown collection")
 	// ErrInvalidTarget indicates a missing, malformed, or rule-violating target slug.
 	ErrInvalidTarget = errors.New("invalid target")
-	// ErrPathEscape indicates a template or target resolves outside vault root.
-	ErrPathEscape = errors.New("path escapes vault root")
+	// ErrPathEscape indicates a template or target resolves outside cortex root.
+	ErrPathEscape = errors.New("path escapes cortex root")
 	// ErrAlreadyExists indicates the target file or bundle already exists.
 	ErrAlreadyExists = errors.New("target already exists")
 	// ErrInvalidUTF8 indicates invalid UTF-8 bytes in a target slug or template file.
@@ -162,18 +162,18 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	switch col.Layout {
 	case config.LayoutFlat:
 		relToCol = slug + ".md"
-		relPath = joinVaultRel(col.Path, relToCol)
+		relPath = joinCortexRel(col.Path, relToCol)
 	case config.LayoutBundle:
 		idx := col.IndexFile
 		if idx == "" {
 			idx = config.DefaultIndexFile
 		}
 		relToCol = slug + "/" + idx
-		relPath = joinVaultRel(col.Path, relToCol)
-		bundleDirAbs = filepath.Join(cfg.VaultRoot, filepath.FromSlash(joinVaultRel(col.Path, slug)))
+		relPath = joinCortexRel(col.Path, relToCol)
+		bundleDirAbs = filepath.Join(cfg.CortexRoot, filepath.FromSlash(joinCortexRel(col.Path, slug)))
 	case config.LayoutTree:
 		relToCol = target + ".md"
-		relPath = joinVaultRel(col.Path, relToCol)
+		relPath = joinCortexRel(col.Path, relToCol)
 		if col.MaxDepth > 0 {
 			depth := strings.Count(relToCol, "/") + 1
 			if depth > col.MaxDepth {
@@ -206,15 +206,15 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 	}
 
 	// Load template from matching override or collection default.
-	canonRoot, err := canonicalizeRoot(cfg.VaultRoot)
+	canonRoot, err := canonicalizeRoot(cfg.CortexRoot)
 	if err != nil {
-		return nil, wrapErr(col.Name, target, fmt.Errorf("resolve vault root: %w", err))
+		return nil, wrapErr(col.Name, target, fmt.Errorf("resolve cortex root: %w", err))
 	}
 
 	tplRel := col.EffectiveTemplate(relToCol)
 	tplText := fallbackTemplate
 	if tplRel != "" {
-		tplAbs := filepath.Join(cfg.VaultRoot, filepath.FromSlash(tplRel))
+		tplAbs := filepath.Join(cfg.CortexRoot, filepath.FromSlash(tplRel))
 		canonTpl, err := ensureExistingInsideRoot(canonRoot, tplAbs)
 		if err != nil {
 			if errors.Is(err, ErrPathEscape) {
@@ -242,7 +242,7 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 		return nil, wrapErr(col.Name, target, fmt.Errorf("%w: render template %q: %w", ErrTemplate, tplRel, err))
 	}
 
-	absPath := filepath.Join(cfg.VaultRoot, filepath.FromSlash(relPath))
+	absPath := filepath.Join(cfg.CortexRoot, filepath.FromSlash(relPath))
 	if err := ensureTargetInsideRoot(canonRoot, absPath); err != nil {
 		return nil, wrapErr(col.Name, target, err)
 	}
@@ -272,9 +272,9 @@ func Create(cfg *config.Config, opts Options) (*Result, error) {
 		}
 		if err := os.Mkdir(bundleDirAbs, 0o755); err != nil {
 			if os.IsExist(err) {
-				return nil, wrapErr(col.Name, target, fmt.Errorf("%w: bundle %q: %w", ErrAlreadyExists, joinVaultRel(col.Path, slug), err))
+				return nil, wrapErr(col.Name, target, fmt.Errorf("%w: bundle %q: %w", ErrAlreadyExists, joinCortexRel(col.Path, slug), err))
 			}
-			return nil, wrapErr(col.Name, target, fmt.Errorf("create bundle directory %q: %w", joinVaultRel(col.Path, slug), err))
+			return nil, wrapErr(col.Name, target, fmt.Errorf("create bundle directory %q: %w", joinCortexRel(col.Path, slug), err))
 		}
 	} else {
 		if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
@@ -394,7 +394,7 @@ func truncateTitle(s string, maxRunes int) string {
 	return strings.TrimSpace(cut)
 }
 
-func joinVaultRel(base, rel string) string {
+func joinCortexRel(base, rel string) string {
 	if base == "." || base == "" {
 		return rel
 	}
@@ -444,7 +444,7 @@ func ensureExistingInsideRoot(canonRoot, candidate string) (string, error) {
 }
 
 // ensureTargetInsideRoot resolves symlinks on the nearest existing ancestor of candidate
-// so new files and directories cannot be created through a symlink pointing outside vault root.
+// so new files and directories cannot be created through a symlink pointing outside cortex root.
 func ensureTargetInsideRoot(canonRoot, candidate string) error {
 	absCand, err := filepath.Abs(candidate)
 	if err != nil {
@@ -462,7 +462,7 @@ func ensureTargetInsideRoot(canonRoot, candidate string) error {
 				return err
 			}
 			if !isWithinCanonRoot(canonRoot, canon) {
-				return fmt.Errorf("%w: target path %q resolves outside vault root via %q", ErrPathEscape, candidate, cur)
+				return fmt.Errorf("%w: target path %q resolves outside cortex root via %q", ErrPathEscape, candidate, cur)
 			}
 			return nil
 		}

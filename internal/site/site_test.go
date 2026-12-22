@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 func writeFixture(t *testing.T, root, rel, content string) string {
@@ -28,15 +28,15 @@ func writeFixture(t *testing.T, root, rel, content string) string {
 	return full
 }
 
-func buildVault(t *testing.T, root, cfgYAML string, opts Options) (*config.Config, *Artifact, error) {
+func buildCortex(t *testing.T, root, cfgYAML string, opts Options) (*config.Config, *Artifact, error) {
 	t.Helper()
 	cfg, err := config.Parse([]byte(cfgYAML), root)
 	if err != nil {
 		t.Fatalf("config.Parse: %v", err)
 	}
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
-		t.Fatalf("vault.Load: %v", err)
+		t.Fatalf("cortex.Load: %v", err)
 	}
 	g := graph.Build(v)
 	art, err := Build(cfg, v, g, opts)
@@ -46,7 +46,7 @@ func buildVault(t *testing.T, root, cfgYAML string, opts Options) (*config.Confi
 func TestBuildRefusesMissingBuildConfig(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "posts/hello.md", "---\ntitle: Hello\n---\nBody.\n")
-	_, _, err := buildVault(t, root, `
+	_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections:
@@ -152,7 +152,7 @@ build:
       nav: "About"
 `
 
-	_, art, err := buildVault(t, root, cfgYAML, Options{})
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
 	if err != nil {
 		t.Fatalf("Build failed: %v", err)
 	}
@@ -236,7 +236,7 @@ build:
 	}
 
 	// Draft inclusion via Options{IncludeDrafts: true}.
-	_, draftArt, err := buildVault(t, root, cfgYAML, Options{IncludeDrafts: true})
+	_, draftArt, err := buildCortex(t, root, cfgYAML, Options{IncludeDrafts: true})
 	if err != nil {
 		t.Fatalf("Build(--drafts) failed: %v", err)
 	}
@@ -253,7 +253,7 @@ build:
 
 	// page_size: 0 disables pagination completely.
 	noPagYAML := strings.Replace(cfgYAML, "page_size: 2", "page_size: 0", 1)
-	_, noPagArt, err := buildVault(t, root, noPagYAML, Options{})
+	_, noPagArt, err := buildCortex(t, root, noPagYAML, Options{})
 	if err != nil {
 		t.Fatalf("Build(page_size=0) failed: %v", err)
 	}
@@ -263,7 +263,7 @@ build:
 
 	// page_size: 1 creates 4 home pages.
 	onePerPageYAML := strings.Replace(cfgYAML, "page_size: 2", "page_size: 1", 1)
-	_, oneArt, err := buildVault(t, root, onePerPageYAML, Options{})
+	_, oneArt, err := buildCortex(t, root, onePerPageYAML, Options{})
 	if err != nil {
 		t.Fatalf("Build(page_size=1) failed: %v", err)
 	}
@@ -364,7 +364,7 @@ build:
 			writeFixture(t, root, "pages/secret-page.md", "---\ntitle: Draft Page\ndraft: true\n---\nDraft page.\n")
 			writeFixture(t, root, "posts/pub/index.md", "---\ntitle: Public\n---\n"+tc.postBody)
 
-			_, _, err := buildVault(t, root, baseCfg, Options{})
+			_, _, err := buildCortex(t, root, baseCfg, Options{})
 			if err == nil {
 				t.Fatalf("expected build failure (%q), got nil", tc.wantError)
 			}
@@ -381,7 +381,7 @@ func TestBuildTagSlugCollisionAndCaseFolding(t *testing.T) {
 		writeFixture(t, root, "posts/a.md", "---\ntitle: A\ntags: [\"foo:bar\"]\n---\nBody.\n")
 		writeFixture(t, root, "posts/b.md", "---\ntitle: B\ntags: [\"foo-bar\"]\n---\nBody.\n")
 
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -399,7 +399,7 @@ build:
 		writeFixture(t, root, "posts/a.md", "---\ntitle: A\ntags: [AI, ai]\n---\nBody.\n")
 		writeFixture(t, root, "posts/b.md", "---\ntitle: B\ntags: [ai]\n---\nBody.\n")
 
-		_, art, err := buildVault(t, root, `
+		_, art, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -442,7 +442,7 @@ build:
     - "css-b/theme.css"
 `
 
-	_, art, err := buildVault(t, root, cfgYAML, Options{})
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
 	if err != nil {
 		t.Fatalf("Build failed: %v", err)
 	}
@@ -475,7 +475,7 @@ build:
 
 	// Add one math + mermaid post -> vendor assets emitted with ?v=<hash8>, loaded ONLY on that post, ordered before site.js.
 	writeFixture(t, root, "posts/rich.md", "---\ntitle: Rich\ndate: 2026-02-01\n---\nInline \\(x+1\\).\n\n```mermaid\ngraph LR\n  A --> B\n```\n")
-	_, richArt, err := buildVault(t, root, cfgYAML, Options{})
+	_, richArt, err := buildCortex(t, root, cfgYAML, Options{})
 	if err != nil {
 		t.Fatalf("Build(rich) failed: %v", err)
 	}
@@ -540,7 +540,7 @@ build:
     - { collection: "pages", slug: "about", url: "/about/" }
 `
 
-	_, art1, err := buildVault(t, root, cfgYAML, Options{})
+	_, art1, err := buildCortex(t, root, cfgYAML, Options{})
 	if err != nil {
 		t.Fatalf("Build #1 failed: %v", err)
 	}
@@ -551,7 +551,7 @@ build:
 		t.Fatal(err)
 	}
 
-	_, art2, err := buildVault(t, root, cfgYAML, Options{})
+	_, art2, err := buildCortex(t, root, cfgYAML, Options{})
 	if err != nil {
 		t.Fatalf("Build #2 failed: %v", err)
 	}
@@ -608,7 +608,7 @@ build:
 	// Site with zero dated posts must omit <lastBuildDate> completely (never time.Now()).
 	rootUndated := t.TempDir()
 	writeFixture(t, rootUndated, "posts/only.md", "---\ntitle: Only\n---\nBody.\n")
-	_, artUndated, err := buildVault(t, rootUndated, `
+	_, artUndated, err := buildCortex(t, rootUndated, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -627,7 +627,7 @@ func TestBuildRouteCollisionsAndSymlinkEscapes(t *testing.T) {
 		root := t.TempDir()
 		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\nHi.\n")
 		writeFixture(t, root, "static/index.xml", "<conflict/>")
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -645,7 +645,7 @@ build:
 		root := t.TempDir()
 		writeFixture(t, root, "a/same.md", "---\ntitle: A\n---\nHi.\n")
 		writeFixture(t, root, "b/same.md", "---\ntitle: B\n---\nHi.\n")
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["a/**", "b/**"] }
 collections:
@@ -680,7 +680,7 @@ build:
 		if err := os.Symlink(secret, filepath.Join(root, "posts", "demo", "leak.webp")); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "bundle" } }
@@ -700,7 +700,7 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 		if err := os.Symlink(secret, filepath.Join(root, "static", "leak.txt")); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -720,7 +720,7 @@ build: { collections: ["posts"], base_url: "https://example.com/", static_dir: "
 		if err := os.Symlink(secretCSS, filepath.Join(root, "styles", "site.css")); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -741,7 +741,7 @@ build: { collections: ["posts"], base_url: "https://example.com/", stylesheets: 
 		if err := os.Symlink(secretFont, filepath.Join(root, "styles", "fonts", "escape.woff2")); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -758,7 +758,7 @@ build: { collections: ["posts"], base_url: "https://example.com/", stylesheets: 
 		if err := os.Symlink(secret, filepath.Join(root, "posts", "leak.webp")); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -772,14 +772,14 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 
 func TestWriteSafetyGuardsAndWriteThenPrune(t *testing.T) {
 	parent := t.TempDir()
-	root := filepath.Join(parent, "vault")
+	root := filepath.Join(parent, "cortex")
 	writeFixture(t, root, ".git/HEAD", "ref: refs/heads/main\n")
 	writeFixture(t, root, "posts/hello.md", "---\ntitle: Hello\n---\nBody.\n")
 	writeFixture(t, root, "notes/private.md", "---\ntitle: Private\n---\nSecret.\n")
 	writeFixture(t, root, "static/robots.txt", "User-agent: *\n")
 	writeFixture(t, root, "styles/site.css", "body{}\n")
 
-	cfg, art, err := buildVault(t, root, `
+	cfg, art, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**", "notes/**"] }
 collections:
@@ -808,7 +808,7 @@ build:
 		t.Fatalf("expected symlink out_dir rejection, got %v", err)
 	}
 
-	// 2. Unsafe targets: vaultRoot, ancestor of vaultRoot, .git, collection dirs, static_dir, stylesheet dir.
+	// 2. Unsafe targets: cortexRoot, ancestor of cortexRoot, .git, collection dirs, static_dir, stylesheet dir.
 	unsafeTargets := []string{
 		root,
 		parent,
@@ -826,7 +826,7 @@ build:
 		}
 	}
 
-	// 3. Valid vault-relative out_dir with --clean prunes stale files & empty dirs.
+	// 3. Valid cortex-relative out_dir with --clean prunes stale files & empty dirs.
 	outDir := filepath.Join(root, ".cache", "site")
 	staleFile := writeFixture(t, outDir, "old/stale.html", "stale")
 	if err := Write(outDir, root, cfg, art, true); err != nil {
@@ -863,7 +863,7 @@ build:
 		t.Fatalf("symlink target outside outDir was modified!")
 	}
 
-	// 5. External out_dir outside vault works cleanly.
+	// 5. External out_dir outside cortex works cleanly.
 	extOut := filepath.Join(t.TempDir(), "external-site")
 	if err := Write(extOut, root, cfg, art, true); err != nil {
 		t.Fatalf("Write to external dir failed: %v", err)
@@ -905,7 +905,7 @@ scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
 build: { collections: ["posts"], base_url: "https://example.com/" }
 `
-	_, art, err := buildVault(t, root, cfgYAML, Options{BaseURL: "http://127.0.0.1:1313"})
+	_, art, err := buildCortex(t, root, cfgYAML, Options{BaseURL: "http://127.0.0.1:1313"})
 	if err != nil {
 		t.Fatalf("Build with BaseURL override failed: %v", err)
 	}
@@ -917,13 +917,13 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 	}
 
 	// Non-origin override rejected.
-	if _, _, err := buildVault(t, root, cfgYAML, Options{BaseURL: "https://example.com/subpath/"}); err == nil {
+	if _, _, err := buildCortex(t, root, cfgYAML, Options{BaseURL: "https://example.com/subpath/"}); err == nil {
 		t.Fatalf("expected error for non-origin BaseURL override")
 	}
 }
 
 func TestBuildTriStateStylesheetsSemanticHTMLTOCAndCSP(t *testing.T) {
-	setupVault := func(t *testing.T, stylesheetsYAML string) (*Artifact, string) {
+	setupCortex := func(t *testing.T, stylesheetsYAML string) (*Artifact, string) {
 		t.Helper()
 		root := t.TempDir()
 		// 5 posts with thumbnails to test first 4 eager + 5th lazy.
@@ -991,7 +991,7 @@ build:
       url: "https://github.com/example"
 `, stylesheetsYAML)
 
-		_, art, err := buildVault(t, root, cfgYAML, Options{})
+		_, art, err := buildCortex(t, root, cfgYAML, Options{})
 		if err != nil {
 			t.Fatalf("Build failed: %v", err)
 		}
@@ -999,7 +999,7 @@ build:
 	}
 
 	t.Run("default CSS mode emits site-default.css and full semantic contract", func(t *testing.T) {
-		art, _ := setupVault(t, "")
+		art, _ := setupCortex(t, "")
 		if _, ok := art.Files["styles/site-default.css"]; !ok {
 			t.Fatalf("expected styles/site-default.css when build.stylesheets omitted")
 		}
@@ -1046,7 +1046,7 @@ build:
 		}
 
 		// Explicit build.logo renders safe <img> inside .site-brand.
-		artLogo, _ := setupVault(t, "  logo: \"/images/logo.svg\"\n")
+		artLogo, _ := setupCortex(t, "  logo: \"/images/logo.svg\"\n")
 		homeLogo := string(artLogo.Files["index.html"])
 		wantBrandLogo := `<a class="site-brand" href="/"><img class="site-brand-logo" src="/images/logo.svg" alt="" aria-hidden="true"><span>example.log</span></a>`
 		if !strings.Contains(homeLogo, wantBrandLogo) {
@@ -1200,7 +1200,7 @@ build:
 	})
 
 	t.Run("bare mode (stylesheets: []) omits all site stylesheets", func(t *testing.T) {
-		art, _ := setupVault(t, `  stylesheets: []`)
+		art, _ := setupCortex(t, `  stylesheets: []`)
 		if _, exists := art.Files["styles/site-default.css"]; exists {
 			t.Fatalf("bare mode must not emit site-default.css")
 		}
@@ -1211,7 +1211,7 @@ build:
 	})
 
 	t.Run("BYO CSS mode emits user stylesheet and sibling fonts without site-default.css", func(t *testing.T) {
-		art, _ := setupVault(t, `  stylesheets: [".config/site/custom.css"]`)
+		art, _ := setupCortex(t, `  stylesheets: [".config/site/custom.css"]`)
 		if _, exists := art.Files["styles/site-default.css"]; exists {
 			t.Fatalf("BYO CSS mode must not emit site-default.css")
 		}
@@ -1238,7 +1238,7 @@ tags: ["sec"]
 ---
 Safe body.
 `)
-	_, art, err := buildVault(t, root, `
+	_, art, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "bundle", url_prefix: "/log/" } }
@@ -1286,7 +1286,7 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 `,
 			},
 			{
-				name:     "vault-root single_file page cannot pull .env or private collection image",
+				name:     "cortex-root single_file page cannot pull .env or private collection image",
 				filePath: "about.md",
 				body:     "![Leak](notes/secret.png)\n",
 				cfgYAML: `
@@ -1304,7 +1304,7 @@ build:
 `,
 			},
 			{
-				name:     "vault-root single_file page cannot pull hidden .env file",
+				name:     "cortex-root single_file page cannot pull hidden .env file",
 				filePath: "about.md",
 				body:     "![Leak](.env)\n",
 				cfgYAML: `
@@ -1345,7 +1345,7 @@ build: { collections: ["docs"], base_url: "https://example.com/" }
 				writeFixture(t, root, ".env", "SECRET=SYNTHETIC_000000")
 				writeFixture(t, root, tc.filePath, "---\ntitle: Target\n---\n"+tc.body)
 
-				_, _, err := buildVault(t, root, tc.cfgYAML, Options{})
+				_, _, err := buildCortex(t, root, tc.cfgYAML, Options{})
 				if err == nil {
 					t.Fatalf("expected error for %s, got nil", tc.name)
 				}
@@ -1401,7 +1401,7 @@ build:
 				writeFixture(t, root, "pages/secret-page.md", "---\ntitle: Secret Page\ndraft: true\n---\nDraft.\n")
 				writeFixture(t, root, "posts/pub/index.md", "---\ntitle: Public\n---\n"+body)
 
-				_, _, err := buildVault(t, root, cfgYAML, Options{})
+				_, _, err := buildCortex(t, root, cfgYAML, Options{})
 				if err == nil {
 					t.Fatalf("bypass succeeded unexpectedly for %q", body)
 				}
@@ -1416,7 +1416,7 @@ build:
 		if err := os.Symlink(filepath.Join(root, "posts", "demo", "_scratch.md"), filepath.Join(root, "posts", "demo", "notes.txt")); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err := buildVault(t, root, `
+		_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections:
@@ -1428,7 +1428,7 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 		}
 	})
 
-	t.Run("vault-root stylesheet does not leak fonts from private collection dirs", func(t *testing.T) {
+	t.Run("cortex-root stylesheet does not leak fonts from private collection dirs", func(t *testing.T) {
 		root := t.TempDir()
 		writeFixture(t, root, "posts/demo.md", "---\ntitle: Demo\n---\nHi.\n")
 		writeFixture(t, root, "notes/private.md", "---\ntitle: Private\n---\nSecret.\n")
@@ -1436,7 +1436,7 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 		writeFixture(t, root, "fonts/public.woff2", "PUBLIC_FONT")
 		writeFixture(t, root, "site.css", "body{}\n")
 
-		_, art, err := buildVault(t, root, `
+		_, art, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**", "notes/**"] }
 collections:
@@ -1451,7 +1451,7 @@ build:
 			t.Fatalf("Build failed: %v", err)
 		}
 		if _, leaked := art.Files["styles/notes/private-font.woff2"]; leaked {
-			t.Fatalf("vault-root stylesheet leaked font from private collection")
+			t.Fatalf("cortex-root stylesheet leaked font from private collection")
 		}
 		if _, ok := art.Files["styles/fonts/public.woff2"]; !ok {
 			t.Fatalf("expected public font styles/fonts/public.woff2")
@@ -1462,7 +1462,7 @@ build:
 		// 1. Root collection in allow mode with ["*.md", "content/posts/**"] must reject --out content --clean.
 		rootAllow := t.TempDir()
 		writeFixture(t, rootAllow, "content/posts/a.md", "---\ntitle: A\n---\nBody.\n")
-		cfgAllow, artAllow, err := buildVault(t, rootAllow, `
+		cfgAllow, artAllow, err := buildCortex(t, rootAllow, `
 version: 1
 scope: { mode: allow, patterns: ["*.md", "content/posts/**"] }
 collections: { all: { path: ".", layout: "tree" } }
@@ -1478,7 +1478,7 @@ build: { collections: ["all"], base_url: "https://example.com/" }
 		// 2. Root collection in block mode with **/_*.md must still reject --out notes --clean.
 		rootBlock := t.TempDir()
 		writeFixture(t, rootBlock, "notes/a.md", "---\ntitle: A\n---\nBody.\n")
-		cfgBlock, artBlock, err := buildVault(t, rootBlock, `
+		cfgBlock, artBlock, err := buildCortex(t, rootBlock, `
 version: 1
 scope: { mode: block, patterns: [".cache/**", "**/_*.md"] }
 collections: { all: { path: ".", layout: "tree" } }
@@ -1515,7 +1515,7 @@ build:
 		if err != nil {
 			t.Fatal(err)
 		}
-		vProt, err := vault.Load(cfgProt)
+		vProt, err := cortex.Load(cfgProt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1557,7 +1557,7 @@ build:
 		for _, badImg := range []string{"//evil.example/x.webp", "file:" + "//example.com/test.webp", "java\tscript:alert(1)"} {
 			root := t.TempDir()
 			writeFixture(t, root, "posts/a.md", fmt.Sprintf("---\ntitle: A\nimage: %q\n---\nBody.\n", badImg))
-			_, _, err := buildVault(t, root, `
+			_, _, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }
@@ -1570,7 +1570,7 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 
 		root := t.TempDir()
 		writeFixture(t, root, "posts/a.md", "---\ntitle: A\nimage: \"HTTPS://cdn.example.com/hero.webp\"\n---\nBody.\n")
-		_, art, err := buildVault(t, root, `
+		_, art, err := buildCortex(t, root, `
 version: 1
 scope: { mode: allow, patterns: ["posts/**"] }
 collections: { posts: { path: "posts", layout: "flat" } }

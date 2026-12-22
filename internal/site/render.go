@@ -9,8 +9,8 @@ import (
 	"sync"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/render"
-	"github.com/lopes/meninx/internal/vault"
 	"github.com/lopes/meninx/web"
 )
 
@@ -380,7 +380,7 @@ func renderAllHTML(cfg *config.Config, plan *sitePlan, addFile func(relOut strin
 		}
 	}
 
-	// 4. Standalone pages (omit .article-meta, .article-hero, and .post-nav per RFC-002 §6).
+	// 4. Standalone pages (omit .article-meta, .article-hero, and .post-nav).
 	for _, pg := range plan.Pages {
 		lang := docLanguage(pg.Doc, plan.Language)
 		desc := pg.Doc.Description
@@ -466,7 +466,7 @@ func buildPageLinks(chunks []paginationChunk, current int) []pageLinkView {
 	return out
 }
 
-// buildSiteTOCTree constructs a nested H2 -> H3 TOC tree strictly matching RFC-002 §6.
+// buildSiteTOCTree constructs a nested H2 -> H3 TOC tree for site articles.
 // Documents with zero H2-H3 headings return nil (triggering .no-toc).
 func buildSiteTOCTree(items []render.TOCItem) []tocNode {
 	var nodes []tocNode
@@ -490,11 +490,11 @@ func buildSiteTOCTree(items []render.TOCItem) []tocNode {
 	return nodes
 }
 
-func docLanguage(doc *vault.Document, fallback string) string {
+func docLanguage(doc *cortex.Document, fallback string) string {
 	if doc != nil && doc.Frontmatter != nil {
 		for _, key := range []string{"lang", "language"} {
 			if raw, ok := doc.Frontmatter[key]; ok {
-				if s, ok := vault.CoerceScalar(raw); ok && !strings.ContainsAny(s, "\r\n\x00") {
+				if s, ok := cortex.CoerceScalar(raw); ok && !strings.ContainsAny(s, "\r\n\x00") {
 					return s
 				}
 			}

@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 // Severity distinguishes failing errors from advisory warnings.
@@ -43,7 +43,7 @@ func (r *Report) HasErrors() bool {
 	return len(r.Errors) > 0
 }
 
-// ErrorsForPath returns all error diagnostics for a specific vault-relative POSIX path.
+// ErrorsForPath returns all error diagnostics for a specific cortex-relative POSIX path.
 func (r *Report) ErrorsForPath(relPath string) []Diagnostic {
 	var out []Diagnostic
 	for _, d := range r.Errors {
@@ -54,7 +54,7 @@ func (r *Report) ErrorsForPath(relPath string) []Diagnostic {
 	return out
 }
 
-// WarningsForPath returns all warning diagnostics for a specific vault-relative POSIX path.
+// WarningsForPath returns all warning diagnostics for a specific cortex-relative POSIX path.
 func (r *Report) WarningsForPath(relPath string) []Diagnostic {
 	var out []Diagnostic
 	for _, d := range r.Warnings {
@@ -87,9 +87,9 @@ func (r *Report) FilterCollection(collection string) *Report {
 	return out
 }
 
-// FilterStaged filters a full-vault Report strictly to staged paths, mapping staged bundle
+// FilterStaged filters a full-cortex Report strictly to staged paths, mapping staged bundle
 // companion files (e.g. posts/<slug>/og.webp) to their owning bundle document.
-func (r *Report) FilterStaged(stagedRelPaths []string, v *vault.Vault) *Report {
+func (r *Report) FilterStaged(stagedRelPaths []string, v *cortex.Cortex) *Report {
 	targets := make(map[string]bool, len(stagedRelPaths)*2)
 	for _, p := range stagedRelPaths {
 		rel := strings.TrimPrefix(path.Clean(strings.TrimSpace(p)), "/")
@@ -138,7 +138,7 @@ func (r *Report) FilterStaged(stagedRelPaths []string, v *vault.Vault) *Report {
 }
 
 type evaluator struct {
-	v       *vault.Vault
+	v       *cortex.Cortex
 	g       *graph.Graph
 	reCache map[string]*regexp.Regexp
 	report  *Report
@@ -179,7 +179,7 @@ func (e *evaluator) addWarning(file, col, rule string, line int, msg string) {
 }
 
 // Evaluate runs the closed declarative rule engine across all indexed documents and layout issues.
-func Evaluate(v *vault.Vault, g *graph.Graph) *Report {
+func Evaluate(v *cortex.Cortex, g *graph.Graph) *Report {
 	ev := &evaluator{
 		v:       v,
 		g:       g,
@@ -190,7 +190,7 @@ func Evaluate(v *vault.Vault, g *graph.Graph) *Report {
 		},
 	}
 
-	// 1. Structural layout & required_files issues from vault scan.
+	// 1. Structural layout & required_files issues from cortex scan.
 	for _, li := range v.LayoutIssues {
 		if col := v.Config.Collections[li.Collection]; col != nil && col.Rules.Ignores(li.Rule) {
 			continue
@@ -209,7 +209,7 @@ func Evaluate(v *vault.Vault, g *graph.Graph) *Report {
 	return ev.report
 }
 
-func (e *evaluator) evalDocument(col *config.CollectionConfig, doc *vault.Document) {
+func (e *evaluator) evalDocument(col *config.CollectionConfig, doc *cortex.Document) {
 	r := doc.EffectiveRules
 
 	// strict_overrides
@@ -279,7 +279,7 @@ func (e *evaluator) evalDocument(col *config.CollectionConfig, doc *vault.Docume
 	}
 }
 
-func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.FrontmatterRules, slugSubmatches []string) {
+func (e *evaluator) evalFrontmatter(doc *cortex.Document, fmRules config.FrontmatterRules, slugSubmatches []string) {
 	if doc.FrontmatterErr != nil {
 		e.addError(doc.RelPath, doc.Collection, "frontmatter", 1, doc.FrontmatterErr.Error())
 		return
@@ -314,7 +314,7 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 					fmt.Sprintf("required frontmatter list field %q is empty", field))
 			}
 		default:
-			if _, ok := vault.CoerceScalar(val); !ok {
+			if _, ok := cortex.CoerceScalar(val); !ok {
 				e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
 					fmt.Sprintf("required frontmatter field %q must be a non-empty scalar", field))
 			}
@@ -328,7 +328,7 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 		if doc.Frontmatter == nil {
 			continue
 		}
-		if s, ok := vault.CoerceScalar(doc.Frontmatter[field]); ok {
+		if s, ok := cortex.CoerceScalar(doc.Frontmatter[field]); ok {
 			if n := utf8.RuneCountInString(s); n > limit {
 				e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
 					fmt.Sprintf("frontmatter field %q length %d exceeds max_length %d", field, n, limit))
@@ -352,7 +352,7 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 			}
 			continue
 		}
-		got, ok := vault.CoerceScalar(val)
+		got, ok := cortex.CoerceScalar(val)
 		if !ok || got != expected {
 			e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
 				fmt.Sprintf("frontmatter field %q = %q, expected %q", field, got, expected))
@@ -372,7 +372,7 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 					fmt.Sprintf("frontmatter field %q must match slug %q (missing)", fmRules.MatchSlug, doc.Slug))
 			}
 		} else {
-			got, ok := vault.CoerceScalar(val)
+			got, ok := cortex.CoerceScalar(val)
 			if !ok || got != doc.Slug {
 				e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
 					fmt.Sprintf("frontmatter field %q = %q does not match slug %q", fmRules.MatchSlug, got, doc.Slug))
@@ -401,7 +401,7 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 				}
 				continue
 			}
-			got, ok := vault.CoerceScalar(val)
+			got, ok := cortex.CoerceScalar(val)
 			if !ok || got != expected {
 				e.addError(doc.RelPath, doc.Collection, "frontmatter", 1,
 					fmt.Sprintf("frontmatter field %q = %q does not match slug group %d (%q)", field, got, grpIdx, expected))
@@ -410,7 +410,7 @@ func (e *evaluator) evalFrontmatter(doc *vault.Document, fmRules config.Frontmat
 	}
 }
 
-func (e *evaluator) evalTags(doc *vault.Document, tagRules config.TagRules) {
+func (e *evaluator) evalTags(doc *cortex.Document, tagRules config.TagRules) {
 	// TopicTags already excludes workflow_tags.
 	topicTags := doc.TopicTags
 
@@ -439,7 +439,7 @@ func (e *evaluator) evalTags(doc *vault.Document, tagRules config.TagRules) {
 	}
 }
 
-func (e *evaluator) evalWordCount(doc *vault.Document, wcRules config.WordCountRules) {
+func (e *evaluator) evalWordCount(doc *cortex.Document, wcRules config.WordCountRules) {
 	if wcRules.Min != nil && doc.WordCount < *wcRules.Min {
 		e.addError(doc.RelPath, doc.Collection, "word_count", 0,
 			fmt.Sprintf("prose word count %d is below minimum %d", doc.WordCount, *wcRules.Min))
@@ -454,7 +454,7 @@ func (e *evaluator) evalWordCount(doc *vault.Document, wcRules config.WordCountR
 	}
 }
 
-func (e *evaluator) evalHeadings(doc *vault.Document, hRules config.HeadingRules) {
+func (e *evaluator) evalHeadings(doc *cortex.Document, hRules config.HeadingRules) {
 	present := make(map[string]bool, len(doc.Headings))
 	for _, h := range doc.Headings {
 		present[h.Raw] = true
@@ -506,7 +506,7 @@ func (e *evaluator) evalHeadings(doc *vault.Document, hRules config.HeadingRules
 	}
 }
 
-func (e *evaluator) evalLinks(doc *vault.Document, lRules config.LinkRules) {
+func (e *evaluator) evalLinks(doc *cortex.Document, lRules config.LinkRules) {
 	allowSelf := lRules.AllowSelf != nil && *lRules.AllowSelf
 	disallowParent := lRules.AllowParentTraversal != nil && !*lRules.AllowParentTraversal
 	requireMD := lRules.RequireMDTarget != nil && *lRules.RequireMDTarget
@@ -545,7 +545,7 @@ func (e *evaluator) evalLinks(doc *vault.Document, lRules config.LinkRules) {
 	}
 }
 
-func (e *evaluator) evalAssets(doc *vault.Document, aRules config.AssetRules) {
+func (e *evaluator) evalAssets(doc *cortex.Document, aRules config.AssetRules) {
 	skip := func(check string) bool {
 		return doc.IsDraft && slices.Contains(aRules.DraftSkip, check)
 	}
@@ -588,7 +588,7 @@ func (e *evaluator) evalAssets(doc *vault.Document, aRules config.AssetRules) {
 	}
 }
 
-func (e *evaluator) evalOrphans(doc *vault.Document, oRules config.OrphanRules) {
+func (e *evaluator) evalOrphans(doc *cortex.Document, oRules config.OrphanRules) {
 	if oRules.Warn == nil || !*oRules.Warn {
 		return
 	}

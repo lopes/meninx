@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/lopes/meninx/internal/config"
-	"github.com/lopes/meninx/internal/vault"
+	"github.com/lopes/meninx/internal/cortex"
 )
 
 var externalSchemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
@@ -21,8 +21,8 @@ type Edge struct {
 
 // ResolvedLink captures full resolution metadata for an internal link found in a document.
 type ResolvedLink struct {
-	Raw                vault.RawLink
-	TargetDoc          *vault.Document
+	Raw                cortex.RawLink
+	TargetDoc          *cortex.Document
 	Resolved           bool
 	IsSelf             bool
 	IsWikilink         bool
@@ -39,30 +39,30 @@ type prefixEntry struct {
 
 // Graph holds the resolved cross-collection document graph and link metadata.
 type Graph struct {
-	Vault         *vault.Vault
+	Cortex        *cortex.Cortex
 	Outbound      map[string][]string
 	Inbound       map[string][]string
 	Edges         []Edge
 	ResolvedLinks map[string][]ResolvedLink
 
-	byColRelSlug map[string]map[string]*vault.Document
-	byColSlug    map[string]map[string]*vault.Document
-	bySlug       map[string][]*vault.Document
-	byLowerSlug  map[string][]*vault.Document
+	byColRelSlug map[string]map[string]*cortex.Document
+	byColSlug    map[string]map[string]*cortex.Document
+	bySlug       map[string][]*cortex.Document
+	byLowerSlug  map[string][]*cortex.Document
 	urlPrefixes  []prefixEntry
 }
 
-// Build constructs the cross-collection graph from a loaded Vault.
-func Build(v *vault.Vault) *Graph {
+// Build constructs the cross-collection graph from a loaded Cortex.
+func Build(v *cortex.Cortex) *Graph {
 	g := &Graph{
-		Vault:         v,
+		Cortex:        v,
 		Outbound:      make(map[string][]string, len(v.Docs)),
 		Inbound:       make(map[string][]string, len(v.Docs)),
 		ResolvedLinks: make(map[string][]ResolvedLink, len(v.Docs)),
-		byColRelSlug:  make(map[string]map[string]*vault.Document),
-		byColSlug:     make(map[string]map[string]*vault.Document),
-		bySlug:        make(map[string][]*vault.Document),
-		byLowerSlug:   make(map[string][]*vault.Document),
+		byColRelSlug:  make(map[string]map[string]*cortex.Document),
+		byColSlug:     make(map[string]map[string]*cortex.Document),
+		bySlug:        make(map[string][]*cortex.Document),
+		byLowerSlug:   make(map[string][]*cortex.Document),
 	}
 
 	for _, colName := range v.Config.CollectionOrder {
@@ -80,12 +80,12 @@ func Build(v *vault.Vault) *Graph {
 
 	for _, doc := range v.Docs {
 		if g.byColRelSlug[doc.Collection] == nil {
-			g.byColRelSlug[doc.Collection] = make(map[string]*vault.Document)
+			g.byColRelSlug[doc.Collection] = make(map[string]*cortex.Document)
 		}
 		g.byColRelSlug[doc.Collection][doc.RelSlug] = doc
 
 		if g.byColSlug[doc.Collection] == nil {
-			g.byColSlug[doc.Collection] = make(map[string]*vault.Document)
+			g.byColSlug[doc.Collection] = make(map[string]*cortex.Document)
 		}
 		if _, exists := g.byColSlug[doc.Collection][doc.Slug]; !exists {
 			g.byColSlug[doc.Collection][doc.Slug] = doc
@@ -136,7 +136,7 @@ func Build(v *vault.Vault) *Graph {
 	return g
 }
 
-func isIgnoredLink(raw vault.RawLink, ignorePrefixes []string) bool {
+func isIgnoredLink(raw cortex.RawLink, ignorePrefixes []string) bool {
 	target := strings.TrimSpace(raw.Target)
 	if target == "" {
 		// Pure #anchor or empty link.
@@ -153,8 +153,8 @@ func isIgnoredLink(raw vault.RawLink, ignorePrefixes []string) bool {
 	return false
 }
 
-// ResolveLink resolves a single RawLink from src against the indexed Vault.
-func (g *Graph) ResolveLink(src *vault.Document, raw vault.RawLink) ResolvedLink {
+// ResolveLink resolves a single RawLink from src against the indexed Cortex.
+func (g *Graph) ResolveLink(src *cortex.Document, raw cortex.RawLink) ResolvedLink {
 	target := strings.TrimSpace(raw.Target)
 	// Strip query string BEFORE PathUnescape so malformed % sequences in query params
 	// cannot abort path unescaping, then strip again in case %3f decoded into a query.
@@ -176,13 +176,13 @@ func (g *Graph) ResolveLink(src *vault.Document, raw vault.RawLink) ResolvedLink
 		Line:               raw.Line,
 	}
 
-	var dst *vault.Document
+	var dst *cortex.Document
 	var matchedPrefix bool
 
 	if raw.IsWikilink {
 		dst = g.resolveWikilink(src, target)
 	} else if strings.HasPrefix(target, "/") {
-		dst, matchedPrefix = g.resolveVaultRootLink(target)
+		dst, matchedPrefix = g.resolveCortexRootLink(target)
 	} else {
 		dst = g.resolveRelativeLink(src, target)
 	}
@@ -196,7 +196,7 @@ func (g *Graph) ResolveLink(src *vault.Document, raw vault.RawLink) ResolvedLink
 	return rl
 }
 
-func (g *Graph) resolveVaultRootLink(target string) (*vault.Document, bool) {
+func (g *Graph) resolveCortexRootLink(target string) (*cortex.Document, bool) {
 	cleanedRoot := path.Clean(target)
 	if !strings.HasPrefix(cleanedRoot, "/") {
 		cleanedRoot = "/" + cleanedRoot
@@ -225,7 +225,7 @@ func (g *Graph) resolveVaultRootLink(target string) (*vault.Document, bool) {
 		}
 	}
 
-	// 2. Direct vault-relative path lookup.
+	// 2. Direct cortex-relative path lookup.
 	cleaned := strings.TrimPrefix(cleanedRoot, "/")
 	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return nil, false
@@ -233,7 +233,7 @@ func (g *Graph) resolveVaultRootLink(target string) (*vault.Document, bool) {
 	return g.lookupDocPath(cleaned), false
 }
 
-func (g *Graph) resolveRelativeLink(src *vault.Document, target string) *vault.Document {
+func (g *Graph) resolveRelativeLink(src *cortex.Document, target string) *cortex.Document {
 	baseDir := path.Dir(src.RelPath)
 	var joined string
 	if baseDir == "." {
@@ -247,7 +247,7 @@ func (g *Graph) resolveRelativeLink(src *vault.Document, target string) *vault.D
 	return g.lookupDocPath(joined)
 }
 
-func (g *Graph) resolveWikilink(src *vault.Document, target string) *vault.Document {
+func (g *Graph) resolveWikilink(src *cortex.Document, target string) *cortex.Document {
 	t := strings.TrimPrefix(strings.TrimSpace(target), "/")
 	if t == "" {
 		return nil
@@ -283,25 +283,25 @@ func (g *Graph) resolveWikilink(src *vault.Document, target string) *vault.Docum
 	return nil
 }
 
-func (g *Graph) lookupDocPath(rel string) *vault.Document {
+func (g *Graph) lookupDocPath(rel string) *cortex.Document {
 	rel = strings.TrimSuffix(rel, "/")
-	if doc := g.Vault.ByRelPath[rel]; doc != nil {
+	if doc := g.Cortex.ByRelPath[rel]; doc != nil {
 		return doc
 	}
 	if !strings.HasSuffix(strings.ToLower(rel), ".md") {
-		if doc := g.Vault.ByRelPath[rel+".md"]; doc != nil {
+		if doc := g.Cortex.ByRelPath[rel+".md"]; doc != nil {
 			return doc
 		}
-		if owner := g.Vault.Config.OwnerCollection(rel + "/index.md"); owner != nil && owner.Layout == config.LayoutBundle {
+		if owner := g.Cortex.Config.OwnerCollection(rel + "/index.md"); owner != nil && owner.Layout == config.LayoutBundle {
 			idx := owner.IndexFile
 			if idx == "" {
 				idx = config.DefaultIndexFile
 			}
-			if doc := g.Vault.ByRelPath[rel+"/"+idx]; doc != nil {
+			if doc := g.Cortex.ByRelPath[rel+"/"+idx]; doc != nil {
 				return doc
 			}
 		}
-		if doc := g.Vault.ByRelPath[rel+"/index.md"]; doc != nil {
+		if doc := g.Cortex.ByRelPath[rel+"/index.md"]; doc != nil {
 			return doc
 		}
 	}
@@ -343,7 +343,7 @@ func (g *Graph) IsOrphan(relPath string) bool {
 	if !g.IsIsolated(relPath) {
 		return false
 	}
-	if doc := g.Vault.ByRelPath[relPath]; doc != nil && doc.IsOrphanExempt() {
+	if doc := g.Cortex.ByRelPath[relPath]; doc != nil && doc.IsOrphanExempt() {
 		return false
 	}
 	return true
@@ -352,10 +352,10 @@ func (g *Graph) IsOrphan(relPath string) bool {
 // Clusters computes undirected connected components across all indexed documents,
 // deterministically sorted by descending size then ascending first document path.
 func (g *Graph) Clusters() [][]string {
-	visited := make(map[string]bool, len(g.Vault.Docs))
+	visited := make(map[string]bool, len(g.Cortex.Docs))
 	var clusters [][]string
 
-	for _, doc := range g.Vault.Docs {
+	for _, doc := range g.Cortex.Docs {
 		if visited[doc.RelPath] {
 			continue
 		}

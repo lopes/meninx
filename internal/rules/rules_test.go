@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/lopes/meninx/internal/config"
+	"github.com/lopes/meninx/internal/cortex"
 	"github.com/lopes/meninx/internal/graph"
-	"github.com/lopes/meninx/internal/vault"
 )
 
 func writeRuleFile(t *testing.T, root, rel, content string) {
@@ -164,9 +164,9 @@ collections:
 	// 9. Public isolation violation: post linking to private note!
 	writeRuleFile(t, root, "posts/leaky-post/index.md", "---\ntitle: Leaky Post\ndescription: Leaks private link.\ntags: [eng]\nimage: wrong.png\ndraft: false\n---\n\nSee [Private](/notes/clean-note.md).\n")
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
-		t.Fatalf("vault.Load: %v", err)
+		t.Fatalf("cortex.Load: %v", err)
 	}
 	g := graph.Build(v)
 	rep := Evaluate(v, g)
@@ -312,9 +312,9 @@ collections:
 	// 6. Collection-level ignore ("journal" ignores orphans even with warn: true).
 	writeRuleFile(t, root, "journal/2026-12.md", "---\ntitle: 2026-12 Journal\n---\nEntry.\n")
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
-		t.Fatalf("vault.Load: %v", err)
+		t.Fatalf("cortex.Load: %v", err)
 	}
 	g := graph.Build(v)
 	rep := Evaluate(v, g)
@@ -377,9 +377,9 @@ collections:
 	// 3. Complete valid document.
 	writeRuleFile(t, root, "logs/2026-07.md", "---\ntitle: July Log\nperiod: \"2026-07\"\nyear: 2026\nmonth: \"07\"\n---\nBody.\n")
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
-		t.Fatalf("vault.Load: %v", err)
+		t.Fatalf("cortex.Load: %v", err)
 	}
 	g := graph.Build(v)
 	rep := Evaluate(v, g)

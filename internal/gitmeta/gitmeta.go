@@ -15,17 +15,17 @@ type ActivityPoint struct {
 	Count int    `json:"count"`
 }
 
-// StagedFiles returns vault-relative POSIX paths for staged files (ACMR) read-only via git diff --cached.
-func StagedFiles(vaultRoot string) ([]string, error) {
-	prefixBytes, err := runGitReadOnly(vaultRoot, "-c", "core.quotepath=false", "rev-parse", "--show-prefix")
+// StagedFiles returns cortex-relative POSIX paths for staged files (ACMR) read-only via git diff --cached.
+func StagedFiles(cortexRoot string) ([]string, error) {
+	prefixBytes, err := runGitReadOnly(cortexRoot, "-c", "core.quotepath=false", "rev-parse", "--show-prefix")
 	if err != nil {
-		return nil, fmt.Errorf("git rev-parse in %q: %w", vaultRoot, err)
+		return nil, fmt.Errorf("git rev-parse in %q: %w", cortexRoot, err)
 	}
 	prefix := strings.TrimSpace(string(prefixBytes))
 
-	out, err := runGitReadOnly(vaultRoot, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
+	out, err := runGitReadOnly(cortexRoot, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
 	if err != nil {
-		return nil, fmt.Errorf("git diff --cached in %q: %w", vaultRoot, err)
+		return nil, fmt.Errorf("git diff --cached in %q: %w", cortexRoot, err)
 	}
 
 	var staged []string
@@ -51,8 +51,8 @@ func StagedFiles(vaultRoot string) ([]string, error) {
 
 // Activity reads daily commit counts from git log read-only.
 // Gracefully returns an empty slice and nil error outside a Git repository or with no commits.
-func Activity(vaultRoot string, maxDays int) ([]ActivityPoint, error) {
-	out, err := runGitReadOnly(vaultRoot, "log", "--format=%ad", "--date=short")
+func Activity(cortexRoot string, maxDays int) ([]ActivityPoint, error) {
+	out, err := runGitReadOnly(cortexRoot, "log", "--format=%ad", "--date=short")
 	if err != nil {
 		return nil, nil
 	}

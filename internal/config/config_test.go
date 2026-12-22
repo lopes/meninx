@@ -40,8 +40,8 @@ func TestLoadPrecedence5Tiers(t *testing.T) {
 		if cfg.Source != SourceDefaults {
 			t.Fatalf("Source = %q, want %q", cfg.Source, SourceDefaults)
 		}
-		if cfg.VaultRoot != root {
-			t.Fatalf("VaultRoot = %q, want %q", cfg.VaultRoot, root)
+		if cfg.CortexRoot != root {
+			t.Fatalf("CortexRoot = %q, want %q", cfg.CortexRoot, root)
 		}
 		if cfg.Version != 1 {
 			t.Fatalf("Version = %d, want 1", cfg.Version)
@@ -100,8 +100,8 @@ collections:
 		if cfg.Serve.Port != 4040 {
 			t.Fatalf("Serve.Port = %d, want 4040", cfg.Serve.Port)
 		}
-		if cfg.VaultRoot != root {
-			t.Fatalf("VaultRoot = %q, want %q", cfg.VaultRoot, root)
+		if cfg.CortexRoot != root {
+			t.Fatalf("CortexRoot = %q, want %q", cfg.CortexRoot, root)
 		}
 	})
 
@@ -120,7 +120,7 @@ collections:
     path: "."
     layout: "tree"
 `)
-		repo := filepath.Join(outer, "vault")
+		repo := filepath.Join(outer, "cortex")
 		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -158,8 +158,8 @@ collections:
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if cfg.Source != SourceRepo || cfg.Serve.Port != 2003 || cfg.VaultRoot != repo {
-			t.Fatalf("got source=%q port=%d root=%q", cfg.Source, cfg.Serve.Port, cfg.VaultRoot)
+		if cfg.Source != SourceRepo || cfg.Serve.Port != 2003 || cfg.CortexRoot != repo {
+			t.Fatalf("got source=%q port=%d root=%q", cfg.Source, cfg.Serve.Port, cfg.CortexRoot)
 		}
 
 		// .meninx.yaml beats meninx.yaml.
@@ -200,8 +200,8 @@ collections:
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if cfg.Serve.Port != 2001 || cfg.VaultRoot != repo {
-			t.Fatalf("expected .config/meninx/config.yaml priority, got port=%d root=%q", cfg.Serve.Port, cfg.VaultRoot)
+		if cfg.Serve.Port != 2001 || cfg.CortexRoot != repo {
+			t.Fatalf("expected .config/meninx/config.yaml priority, got port=%d root=%q", cfg.Serve.Port, cfg.CortexRoot)
 		}
 	})
 
@@ -1092,17 +1092,17 @@ collections:
 }
 
 func TestEffectiveServeTitle(t *testing.T) {
-	vaultDir := filepath.Join(t.TempDir(), "my-vault")
+	cortexDir := filepath.Join(t.TempDir(), "my-cortex")
 	cfg, err := Parse([]byte(`
 version: 1
 scope: { mode: block, patterns: [] }
 collections: { notes: { path: "notes", layout: "flat" } }
-`), vaultDir)
+`), cortexDir)
 	if err != nil {
 		t.Fatalf("Parse failed: %v", err)
 	}
-	if got := cfg.EffectiveServeTitle(); got != "my-vault" {
-		t.Fatalf("default EffectiveServeTitle() = %q, want %q", got, "my-vault")
+	if got := cfg.EffectiveServeTitle(); got != "my-cortex" {
+		t.Fatalf("default EffectiveServeTitle() = %q, want %q", got, "my-cortex")
 	}
 
 	cfgExplicit, err := Parse([]byte(`
@@ -1111,7 +1111,7 @@ scope: { mode: block, patterns: [] }
 serve:
   title: "  Knowledge Base  "
 collections: { notes: { path: "notes", layout: "flat" } }
-`), vaultDir)
+`), cortexDir)
 	if err != nil {
 		t.Fatalf("Parse failed: %v", err)
 	}
@@ -1126,7 +1126,7 @@ collections: { notes: { path: "notes", layout: "flat" } }
 }
 
 func TestServeAndBuildLogoValidation(t *testing.T) {
-	vaultDir := t.TempDir()
+	cortexDir := t.TempDir()
 	for _, validLogo := range []string{".config/brand.svg", "assets/logo.webp", "assets/logo.PNG"} {
 		y := fmt.Sprintf(`
 version: 1
@@ -1139,7 +1139,7 @@ build:
   base_url: "https://example.com/"
   logo: "/images/brand.png"
 `, validLogo)
-		cfg, err := Parse([]byte(y), vaultDir)
+		cfg, err := Parse([]byte(y), cortexDir)
 		if err != nil {
 			t.Fatalf("expected valid serve.logo=%q to pass, got %v", validLogo, err)
 		}
@@ -1167,7 +1167,7 @@ serve:
   logo: %q
 collections: { notes: { path: "notes", layout: "flat" } }
 `, badLogo)
-		if _, err := Parse([]byte(y), vaultDir); err == nil {
+		if _, err := Parse([]byte(y), cortexDir); err == nil {
 			t.Fatalf("expected serve.logo=%q to fail validation", badLogo)
 		}
 	}

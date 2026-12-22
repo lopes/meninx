@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/lopes/meninx/internal/config"
-	"github.com/lopes/meninx/internal/vault"
+	"github.com/lopes/meninx/internal/cortex"
 )
 
 func writeGraphFile(t *testing.T, root, rel, content string) {
@@ -52,7 +52,7 @@ collections:
 		t.Fatal(err)
 	}
 
-	// Note A links to Note B twice (sibling + vault-root), to Post 1 via /log/ and via /posts/,
+	// Note A links to Note B twice (sibling + cortex-root), to Post 1 via /log/ and via /posts/,
 	// to itself (self-link excluded from edges), to an external URL (ignored), and to a broken target.
 	writeGraphFile(t, root, "notes/note-a.md", `---
 title: Note A
@@ -81,7 +81,7 @@ title: Orphan Note
 No links here.
 `)
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ collections:
 	writeGraphFile(t, root, "journal/2026-12.md", "---\ntitle: 2026-12 Journal\n---\nNo links.\n")
 	writeGraphFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n- Item\n")
 
-	v, err := vault.Load(cfg)
+	v, err := cortex.Load(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
