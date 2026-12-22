@@ -204,7 +204,7 @@ Every query verb supports `--config <path>`, `-c / --collection <name>`, and `--
 **Pre-built static binary (Linux & macOS):**
 
 ```bash
-VERSION="0.2.0"
+VERSION="0.2.1"
 curl -fsSL "https://github.com/lopes/meninx/releases/download/v${VERSION}/meninx_${VERSION}_linux_amd64.tar.gz" \
   | tar -xz -C ~/.local/bin meninx
 meninx --version
