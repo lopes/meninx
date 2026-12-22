@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   var html = document.documentElement;
+  html.classList.add('has-js');
   var key = (document.currentScript && document.currentScript.getAttribute('data-storage-key')) || 'meninx-theme';
   var saved = null;
   try { saved = localStorage.getItem(key); } catch (_) {}

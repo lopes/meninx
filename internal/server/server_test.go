@@ -1254,7 +1254,7 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		appRec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(appRec, newLocalRequest(http.MethodGet, "/static/app.js"))
 		appJS := appRec.Body.String()
-		for _, tok := range []string{"--mermaid-primary-color", "--mermaid-line-color", "themeVariables", "code-copy-btn", "code-block-wrap"} {
+		for _, tok := range []string{"--mermaid-primary-color", "--mermaid-line-color", "themeVariables", "code-copy-btn", "code-block-wrap", "table-wrap"} {
 			if !strings.Contains(appJS, tok) {
 				t.Fatalf("app.js missing expected hook %q", tok)
 			}

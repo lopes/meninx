@@ -39,6 +39,35 @@
     }
   }
 
+  // 1b. Collapsible mobile header menu (toggled on small screens).
+  var siteHeader = document.querySelector('.site-header');
+  var menuBtn = document.querySelector('.menu-toggle');
+  if (siteHeader && menuBtn) {
+    var setMenuOpen = function (open) {
+      siteHeader.classList.toggle('is-menu-open', open);
+      menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    menuBtn.addEventListener('click', function () {
+      setMenuOpen(!siteHeader.classList.contains('is-menu-open'));
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && siteHeader.classList.contains('is-menu-open')) {
+        setMenuOpen(false);
+        menuBtn.focus();
+      }
+    });
+    document.addEventListener('click', function (e) {
+      if (siteHeader.classList.contains('is-menu-open') && !siteHeader.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    });
+    siteHeader.querySelectorAll('.site-nav .nav-link').forEach(function (link) {
+      link.addEventListener('click', function () {
+        setMenuOpen(false);
+      });
+    });
+  }
+
   // 2. Copy buttons on both .highlight containers and .article-body pre:not(.mermaid).
   function attachCopyButton(targetEl) {
     if (!targetEl || !targetEl.parentNode || targetEl.closest('.code-block-wrap')) return;
@@ -77,6 +106,16 @@
   rawPreBlocks.forEach(function (pre) {
     if (pre.closest('.highlight')) return;
     attachCopyButton(pre);
+  });
+
+  // 2b. Wrap Markdown tables in a scrollable container to preserve table semantics on mobile.
+  document.querySelectorAll('.article-body table').forEach(function (tbl) {
+    if (!tbl.parentNode || tbl.closest('.table-wrap') || tbl.closest('.highlight') || tbl.closest('.chroma')) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    wrap.setAttribute('tabindex', '0');
+    tbl.parentNode.insertBefore(wrap, tbl);
+    wrap.appendChild(tbl);
   });
 
   // 3. Desktop TOC scroll-spy (.is-active on link, .is-expanded on parent H2 item).

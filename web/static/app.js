@@ -393,6 +393,16 @@
     attachCopyButton(pre);
   });
 
+  // 5c. Wrap Markdown tables in a scrollable container to prevent narrow-pane overflow.
+  document.querySelectorAll('.article-body table').forEach(function (tbl) {
+    if (!tbl.parentNode || tbl.closest('.table-wrap') || tbl.closest('.highlight') || tbl.closest('.chroma')) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    wrap.setAttribute('tabindex', '0');
+    tbl.parentNode.insertBefore(wrap, tbl);
+    wrap.appendChild(tbl);
+  });
+
   // 6. Client-side KaTeX math rendering (strictly $$, \[...\], \(...\) — single $ disabled).
   var articleEls = document.querySelectorAll('.article-body');
   if (articleEls.length > 0 && typeof window.renderMathInElement === 'function') {

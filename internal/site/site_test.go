@@ -1016,6 +1016,7 @@ build:
 			`data-storage-key="meninx-site-theme"`,
 			`<header class="site-header">`,
 			`<a class="site-brand" href="/"><span>example.log</span></a>`,
+			`<button class="menu-toggle" type="button" aria-label="Toggle menu" aria-expanded="false">Menu</button>`,
 			`<nav class="site-nav"`,
 			`href="/about/"`,
 			`href="https://github.com/example" data-link="github" title="GitHub"`,
@@ -1143,6 +1144,17 @@ build:
 			t.Errorf("unexpected 404.html:\n%s", notFound)
 		}
 
+		// Verify mobile hamburger menu, has-js hook, and scrollable table-wrap in embedded assets.
+		if !strings.Contains(string(art.Files["assets/theme-init.js"]), "has-js") {
+			t.Errorf("theme-init.js missing has-js class hook")
+		}
+		defaultCSS := string(art.Files["styles/site-default.css"])
+		for _, tok := range []string{".menu-toggle", ".table-wrap", "overflow-wrap: break-word"} {
+			if !strings.Contains(defaultCSS, tok) {
+				t.Errorf("site-default.css missing expected rule %q", tok)
+			}
+		}
+
 		// Strict CSP: zero inline <script> tags across EVERY generated HTML file.
 		for rel, raw := range art.Files {
 			if !strings.HasSuffix(rel, ".html") {
@@ -1172,6 +1184,9 @@ build:
 		siteJS := string(art.Files["assets/site.js"])
 		for _, want := range []string{
 			`meninx-site-theme`,
+			`menu-toggle`,
+			`is-menu-open`,
+			`table-wrap`,
 			`.article-body .highlight`,
 			`.article-body pre:not(.mermaid)`,
 			`.math.math-display`,

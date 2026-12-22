@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
+### Added
+
+- **Collapsible Mobile Navigation (`web/site_templates/base.html`, `web/static/{theme-init.js,site.js,site-default.css}`):** Added an accessible `.menu-toggle` button (`aria-expanded`, `Escape` and outside-click dismiss, zero-FOUC `html.has-js` gate with graceful no-JS fallback) so mobile viewports (`<= 720px`) keep `.site-header` on a single line with navigation and theme controls tucked inside the collapsible drawer.
+
+### Fixed
+
+- **Responsive Tables & Mobile Readability (`web/static/{site.js,app.js,site-default.css,default.css}`):** Wrapped Markdown `.article-body table` elements in keyboard-focusable `<div class="table-wrap" tabindex="0">` scroll containers (preserving `display: table` semantics and full-width borders on narrow tables while preventing wide multi-column tables from overflowing viewports), added `overflow-wrap: break-word` across article prose/headings/inline code/callouts, tightened mobile code-block sizing, and suppressed vertical micro-scrollbars on `.math.math-display`.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
