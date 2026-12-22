@@ -118,6 +118,7 @@ type sitePlan struct {
 	BaseURL     string
 	Image       string
 	Favicon     string
+	Logo        string
 	Footer      string
 	PageSize    int
 	HasMath     bool

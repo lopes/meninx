@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1055,6 +1056,16 @@ collections:
 				build:   `build: { collections: ["posts"], base_url: "https://example.com/", image: "blob:https://example.com/id" }`,
 				wantErr: "disallowed url scheme",
 			},
+			{
+				name:    "build.logo rejects javascript scheme",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", logo: "javascript:alert(1)" }`,
+				wantErr: "disallowed url scheme",
+			},
+			{
+				name:    "build.logo rejects protocol-relative URL",
+				build:   `build: { collections: ["posts"], base_url: "https://example.com/", logo: "//evil.example/logo.svg" }`,
+				wantErr: "protocol-relative",
+			},
 		}
 
 		for _, tc := range badCases {
@@ -1111,5 +1122,53 @@ collections: { notes: { path: "notes", layout: "flat" } }
 	emptyRoot := &Config{}
 	if got := emptyRoot.EffectiveServeTitle(); got != "meninx" {
 		t.Fatalf("fallback EffectiveServeTitle() = %q, want %q", got, "meninx")
+	}
+}
+
+func TestServeAndBuildLogoValidation(t *testing.T) {
+	vaultDir := t.TempDir()
+	for _, validLogo := range []string{".config/brand.svg", "assets/logo.webp", "assets/logo.PNG"} {
+		y := fmt.Sprintf(`
+version: 1
+scope: { mode: block, patterns: [] }
+serve:
+  logo: %q
+collections: { posts: { path: "posts", layout: "flat" } }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  logo: "/images/brand.png"
+`, validLogo)
+		cfg, err := Parse([]byte(y), vaultDir)
+		if err != nil {
+			t.Fatalf("expected valid serve.logo=%q to pass, got %v", validLogo, err)
+		}
+		if cfg.Serve.Logo != validLogo {
+			t.Fatalf("Serve.Logo = %q, want %q", cfg.Serve.Logo, validLogo)
+		}
+		if cfg.Build.Logo != "/images/brand.png" {
+			t.Fatalf("Build.Logo = %q, want /images/brand.png", cfg.Build.Logo)
+		}
+	}
+
+	for _, badLogo := range []string{
+		"../escape.svg",
+		"/etc/logo.svg",
+		".git/logo.svg",
+		"assets/.git/logo.svg",
+		"assets/logo.html",
+		"assets/logo.js",
+		"assets/logo.ico",
+	} {
+		y := fmt.Sprintf(`
+version: 1
+scope: { mode: block, patterns: [] }
+serve:
+  logo: %q
+collections: { notes: { path: "notes", layout: "flat" } }
+`, badLogo)
+		if _, err := Parse([]byte(y), vaultDir); err == nil {
+			t.Fatalf("expected serve.logo=%q to fail validation", badLogo)
+		}
 	}
 }

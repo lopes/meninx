@@ -207,6 +207,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stats", s.handleAPIStats)
 	mux.HandleFunc("GET /api/graph", s.handleAPIGraph)
 	mux.HandleFunc("GET /assets/css/{rest...}", s.handleUserCSS)
+	mux.HandleFunc("GET /assets/logo", s.handleBrandLogo)
 	mux.HandleFunc("GET /assets/doc/{collection}/{rest...}", s.handleDocAsset)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/static/favicon.svg", http.StatusFound)

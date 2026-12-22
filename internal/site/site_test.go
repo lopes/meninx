@@ -1015,7 +1015,7 @@ build:
 			`<script src="/assets/theme-init.js?v=`,
 			`data-storage-key="meninx-site-theme"`,
 			`<header class="site-header">`,
-			`<a class="site-brand" href="/">example.log</a>`,
+			`<a class="site-brand" href="/"><span>example.log</span></a>`,
 			`<nav class="site-nav"`,
 			`href="/about/"`,
 			`href="https://github.com/example" data-link="github" title="GitHub"`,
@@ -1037,6 +1037,19 @@ build:
 			if !strings.Contains(home, want) {
 				t.Errorf("home HTML missing %q", want)
 			}
+		}
+
+		if !strings.Contains(home, `<a class="site-brand" href="/"><span>example.log</span></a>`) ||
+			strings.Contains(home, `class="site-brand-logo"`) {
+			t.Errorf("home HTML with unset build.logo should omit site-brand-logo")
+		}
+
+		// Explicit build.logo renders safe <img> inside .site-brand.
+		artLogo, _ := setupVault(t, "  logo: \"/images/logo.svg\"\n")
+		homeLogo := string(artLogo.Files["index.html"])
+		wantBrandLogo := `<a class="site-brand" href="/"><img class="site-brand-logo" src="/images/logo.svg" alt="" aria-hidden="true"><span>example.log</span></a>`
+		if !strings.Contains(homeLogo, wantBrandLogo) {
+			t.Errorf("home HTML with build.logo missing %q", wantBrandLogo)
 		}
 
 		// Tag archive includes reset link and un-highlights All row.

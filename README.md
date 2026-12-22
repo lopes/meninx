@@ -154,6 +154,7 @@ build:
   base_url: "https://example.com/"
   out_dir: ".cache/site"
   title: "example.log"
+  logo: "/images/logo.svg"              # optional topbar logo rendered safely via <img>
   description: "Notes and essays on systems and security."
   static_dir: ".config/meninx/site/static"
   stylesheets: [".config/meninx/site/styles/site.css"]
@@ -253,6 +254,7 @@ tags:
 
 serve:
   title: "my-vault"                       # optional topbar & tab title (defaults to vault folder name)
+  logo: ".config/brand.svg"               # optional vault-relative .svg/.webp/.png topbar logo (<=256 KB)
   port: 1313
   home_collections: ["inbox"]             # renders inbox inline on / and omits it from top nav
 

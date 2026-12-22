@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,7 @@ type navCollection struct {
 type layoutData struct {
 	PageTitle        string
 	BrandTitle       string
+	BrandLogoURL     string
 	ActiveNav        string
 	ActiveCollection string
 	TotalDocs        int
@@ -195,10 +197,15 @@ func (s *Server) buildLayoutData(snap *snapshot, title, activeNav string) layout
 			userCSS = append(userCSS, fmt.Sprintf("/assets/css/%d.css", i))
 		}
 	}
+	var brandLogoURL string
+	if s.cfg.Serve.Logo != "" {
+		brandLogoURL = "/assets/logo"
+	}
 	useDefault := s.cfg.Serve.UsesDefaultTheme()
 	return layoutData{
 		PageTitle:       title,
 		BrandTitle:      s.cfg.EffectiveServeTitle(),
+		BrandLogoURL:    brandLogoURL,
 		ActiveNav:       activeNav,
 		TotalDocs:       len(snap.vault.Docs),
 		UseDefaultTheme: useDefault,
@@ -1195,6 +1202,71 @@ func (s *Server) handleUserCSS(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+const maxServeLogoBytes int64 = 256 * 1024
+
+var allowedBrandLogoTypes = map[string]string{
+	".svg":  "image/svg+xml",
+	".webp": "image/webp",
+	".png":  "image/png",
+}
+
+func (s *Server) handleBrandLogo(w http.ResponseWriter, r *http.Request) {
+	relLogo := strings.TrimSpace(s.cfg.Serve.Logo)
+	if relLogo == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if slices.Contains(strings.Split(relLogo, "/"), ".git") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	ext := strings.ToLower(path.Ext(relLogo))
+	if _, ok := allowedBrandLogoTypes[ext]; !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	cand := filepath.Join(s.cfg.VaultRoot, filepath.FromSlash(relLogo))
+	canon, info, err := s.confinePath(s.canonRoot, cand)
+	if err != nil {
+		if os.IsPermission(err) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	relCanon, err := filepath.Rel(s.canonRoot, canon)
+	if err != nil || slices.Contains(strings.Split(filepath.ToSlash(relCanon), "/"), ".git") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxServeLogoBytes {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	canonExt := strings.ToLower(filepath.Ext(canon))
+	mimeType, ok := allowedBrandLogoTypes[canonExt]
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	f, err := os.Open(canon)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+
+	if canonExt == ".svg" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	}
+	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }

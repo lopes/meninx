@@ -1260,4 +1260,142 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("serve.logo renders safe img tag and confines /assets/logo", func(t *testing.T) {
+		// Unset serve.logo -> /assets/logo returns 404.
+		cfgUnset, _ := makeSyntheticServerVault(t, "")
+		srvUnset, err := New(cfgUnset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unsetRec := httptest.NewRecorder()
+		srvUnset.Handler().ServeHTTP(unsetRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if unsetRec.Code != http.StatusNotFound {
+			t.Fatalf("GET /assets/logo with unset serve.logo = %d, want 404", unsetRec.Code)
+		}
+
+		// Valid .svg logo -> <img> in HTML, image/svg+xml MIME, sandbox CSP header.
+		cfgSVG, rootSVG := makeSyntheticServerVault(t, "  logo: \".config/brand.svg\"")
+		svgDir := filepath.Join(rootSVG, ".config")
+		if err := os.MkdirAll(svgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		svgBytes := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>`)
+		if err := os.WriteFile(filepath.Join(svgDir, "brand.svg"), svgBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srvSVG, err := New(cfgSVG)
+		if err != nil {
+			t.Fatal(err)
+		}
+		homeRec := httptest.NewRecorder()
+		srvSVG.Handler().ServeHTTP(homeRec, newLocalRequest(http.MethodGet, "/"))
+		homeHTML := homeRec.Body.String()
+		if !strings.Contains(homeHTML, `<img class="meninx-brand-icon" src="/assets/logo" alt="" aria-hidden="true">`) {
+			t.Fatalf("expected <img class=\"meninx-brand-icon\" src=\"/assets/logo\"> in header, got:\n%s", homeHTML)
+		}
+		if strings.Contains(homeHTML, `<circle cx="8" cy="8" r="6"/>`) {
+			t.Fatalf("serve.logo SVG must never be inlined into HTML")
+		}
+
+		logoRec := httptest.NewRecorder()
+		srvSVG.Handler().ServeHTTP(logoRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if logoRec.Code != http.StatusOK {
+			t.Fatalf("GET /assets/logo (svg) = %d, want 200", logoRec.Code)
+		}
+		if ct := logoRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+			t.Fatalf("svg Content-Type = %q, want image/svg+xml", ct)
+		}
+		if csp := logoRec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") {
+			t.Fatalf("svg CSP = %q, want sandbox", csp)
+		}
+
+		// Valid .png logo -> image/png MIME, no SVG sandbox CSP required.
+		cfgPNG, rootPNG := makeSyntheticServerVault(t, "  logo: \".config/brand.png\"")
+		if err := os.MkdirAll(filepath.Join(rootPNG, ".config"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pngBytes := []byte("\x89PNG\r\n\x1a\nSYNTHETIC_PNG_BYTES")
+		if err := os.WriteFile(filepath.Join(rootPNG, ".config", "brand.png"), pngBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srvPNG, err := New(cfgPNG)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pngRec := httptest.NewRecorder()
+		srvPNG.Handler().ServeHTTP(pngRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if pngRec.Code != http.StatusOK || !strings.HasPrefix(pngRec.Header().Get("Content-Type"), "image/png") {
+			t.Fatalf("GET /assets/logo (png) = %d (%q), want 200 image/png", pngRec.Code, pngRec.Header().Get("Content-Type"))
+		}
+
+		// Adversarial checks: symlink escape, symlink to non-image, symlink to .git, oversized logo, missing logo.
+		outsideFile := filepath.Join(t.TempDir(), "outside.svg")
+		if err := os.WriteFile(outsideFile, svgBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(svgDir, "brand.svg")); err != nil {
+			t.Fatal(err)
+		}
+		// 1. Missing file -> 404.
+		missRec := httptest.NewRecorder()
+		srvSVG.Handler().ServeHTTP(missRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if missRec.Code != http.StatusNotFound {
+			t.Fatalf("missing logo = %d, want 404", missRec.Code)
+		}
+		// 2. Symlink escaping vault -> 403.
+		if err := os.Symlink(outsideFile, filepath.Join(svgDir, "brand.svg")); err != nil {
+			t.Fatal(err)
+		}
+		escRec := httptest.NewRecorder()
+		srvSVG.Handler().ServeHTTP(escRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if escRec.Code != http.StatusForbidden {
+			t.Fatalf("symlink escape logo = %d, want 403", escRec.Code)
+		}
+		_ = os.Remove(filepath.Join(svgDir, "brand.svg"))
+
+		// 3. Symlink to non-image inside vault -> 403.
+		secretTxt := filepath.Join(rootSVG, "secret.txt")
+		if err := os.WriteFile(secretTxt, []byte("secret"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(secretTxt, filepath.Join(svgDir, "brand.svg")); err != nil {
+			t.Fatal(err)
+		}
+		txtRec := httptest.NewRecorder()
+		srvSVG.Handler().ServeHTTP(txtRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if txtRec.Code != http.StatusForbidden {
+			t.Fatalf("symlink to .txt logo = %d, want 403", txtRec.Code)
+		}
+		_ = os.Remove(filepath.Join(svgDir, "brand.svg"))
+
+		// 4. Symlink into .git/ -> 403.
+		if err := os.MkdirAll(filepath.Join(rootSVG, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitSVG := filepath.Join(rootSVG, ".git", "evil.svg")
+		if err := os.WriteFile(gitSVG, svgBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(gitSVG, filepath.Join(svgDir, "brand.svg")); err != nil {
+			t.Fatal(err)
+		}
+		gitRec := httptest.NewRecorder()
+		srvSVG.Handler().ServeHTTP(gitRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if gitRec.Code != http.StatusForbidden {
+			t.Fatalf("symlink into .git logo = %d, want 403", gitRec.Code)
+		}
+		_ = os.Remove(filepath.Join(svgDir, "brand.svg"))
+
+		// 5. Oversized logo (>256 KB) -> 403.
+		big := make([]byte, maxServeLogoBytes+1)
+		if err := os.WriteFile(filepath.Join(svgDir, "brand.svg"), big, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		bigRec := httptest.NewRecorder()
+		srvSVG.Handler().ServeHTTP(bigRec, newLocalRequest(http.MethodGet, "/assets/logo"))
+		if bigRec.Code != http.StatusForbidden {
+			t.Fatalf("oversized logo = %d, want 403", bigRec.Code)
+		}
+	})
 }

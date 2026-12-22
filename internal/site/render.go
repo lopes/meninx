@@ -62,6 +62,7 @@ type baseTemplateData struct {
 	CanonicalURL string
 	RSSURL       string
 	Favicon      string
+	Logo         string
 	Footer       string
 	OGTitle      string
 	OGType       string
@@ -201,6 +202,7 @@ func renderAllHTML(cfg *config.Config, plan *sitePlan, addFile func(relOut strin
 			CanonicalURL: canonicalURL,
 			RSSURL:       rssURL,
 			Favicon:      plan.Favicon,
+			Logo:         plan.Logo,
 			Footer:       plan.Footer,
 			OGTitle:      ogTitle,
 			OGType:       ogType,

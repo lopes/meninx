@@ -59,6 +59,7 @@ func Build(cfg *config.Config, v *vault.Vault, g *graph.Graph, opts Options) (*A
 		BaseURL:     baseURL,
 		Image:       cfg.Build.Image,
 		Favicon:     cfg.Build.Favicon,
+		Logo:        cfg.Build.Logo,
 		Footer:      cfg.Build.Footer,
 		PageSize:    cfg.Build.EffectivePageSize(),
 	}

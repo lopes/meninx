@@ -133,6 +133,7 @@ type TagsConfig struct {
 
 type ServeConfig struct {
 	Title           string    `yaml:"title"`
+	Logo            string    `yaml:"logo"`
 	Port            int       `yaml:"port"`
 	Stylesheets     *[]string `yaml:"stylesheets"`
 	AllowUnsafeHTML bool      `yaml:"allow_unsafe_html"`
@@ -166,6 +167,7 @@ type BuildConfig struct {
 	Language    string            `yaml:"language" json:"language"`
 	Image       string            `yaml:"image" json:"image,omitempty"`
 	Favicon     string            `yaml:"favicon" json:"favicon,omitempty"`
+	Logo        string            `yaml:"logo" json:"logo,omitempty"`
 	Footer      string            `yaml:"footer" json:"footer,omitempty"`
 	PageSize    *int              `yaml:"page_size" json:"page_size"`
 	Stylesheets *[]string         `yaml:"stylesheets" json:"stylesheets,omitempty"`
@@ -657,6 +659,23 @@ func (c *Config) finalizeAndValidate() error {
 		c.Tags.Delimiter = DefaultTagDelimiter
 	}
 	c.Serve.Title = strings.TrimSpace(c.Serve.Title)
+	if strings.TrimSpace(c.Serve.Logo) != "" {
+		norm, err := validateVaultRelPath("serve.logo", c.Serve.Logo, false)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(strings.Split(norm, "/"), ".git") {
+			return fmt.Errorf("serve.logo path %q cannot reference .git", c.Serve.Logo)
+		}
+		switch strings.ToLower(path.Ext(norm)) {
+		case ".svg", ".webp", ".png":
+		default:
+			return fmt.Errorf("serve.logo path %q must have .svg, .webp, or .png extension", c.Serve.Logo)
+		}
+		c.Serve.Logo = norm
+	} else {
+		c.Serve.Logo = ""
+	}
 	if c.Serve.Port == 0 {
 		c.Serve.Port = DefaultPort
 	}
@@ -919,6 +938,9 @@ func (c *Config) validateBuild() error {
 		return err
 	}
 	if err := validateOptionalAssetRef("build.favicon", &b.Favicon); err != nil {
+		return err
+	}
+	if err := validateOptionalAssetRef("build.logo", &b.Logo); err != nil {
 		return err
 	}
 

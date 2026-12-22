@@ -52,7 +52,7 @@
 </head>
 <body>
   <header class="site-header">
-    <a class="site-brand" href="/">{{.SiteTitle}}</a>
+    <a class="site-brand" href="/">{{- if .Logo}}<img class="site-brand-logo" src="{{.Logo}}" alt="" aria-hidden="true">{{- end}}<span>{{.SiteTitle}}</span></a>
     <nav class="site-nav" aria-label="Primary">
       <a class="nav-link{{if .IsHome}} is-active{{end}}" href="/"{{if .IsHome}} aria-current="page"{{end}}>Home</a>
       {{- range .NavPages}}
