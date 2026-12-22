@@ -21,6 +21,10 @@ var (
 type MathBlock struct {
 	ast.BaseBlock
 	Content string
+
+	closeDelim string
+	lines      []string
+	closed     bool
 }
 
 func (n *MathBlock) Kind() ast.NodeKind { return KindMathBlock }
@@ -43,19 +47,11 @@ func (n *MathInline) Dump(src []byte, level int) {
 // Single $...$ is strictly NOT supported.
 type mathBlockParser struct{}
 
-type mathBlockState struct {
-	closeDelim string
-	lines      []string
-	singleLine bool
-}
-
-var mathBlockStateKey = parser.NewContextKey()
-
 func (p *mathBlockParser) Trigger() []byte {
 	return []byte{'$', '\\'}
 }
 
-func (p *mathBlockParser) Open(_ ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+func (p *mathBlockParser) Open(_ ast.Node, reader text.Reader, _ parser.Context) (ast.Node, parser.State) {
 	line, _ := reader.PeekLine()
 	trimmed := strings.TrimSpace(string(line))
 
@@ -73,8 +69,7 @@ func (p *mathBlockParser) Open(_ ast.Node, reader text.Reader, pc parser.Context
 	rest := trimmed[len(openDelim):]
 	if strings.HasSuffix(rest, closeDelim) && len(trimmed) > len(openDelim)+len(closeDelim) {
 		reader.AdvanceToEOL()
-		pc.Set(mathBlockStateKey, &mathBlockState{singleLine: true})
-		return &MathBlock{Content: trimmed}, parser.NoChildren
+		return &MathBlock{Content: trimmed, closed: true}, parser.NoChildren
 	}
 
 	// Multi-line block form only if the opening line is just the delimiter.
@@ -83,39 +78,33 @@ func (p *mathBlockParser) Open(_ ast.Node, reader text.Reader, pc parser.Context
 		return nil, parser.NoChildren
 	}
 
-	node := &MathBlock{}
-	pc.Set(mathBlockStateKey, &mathBlockState{
+	reader.AdvanceToEOL()
+	return &MathBlock{
 		closeDelim: closeDelim,
 		lines:      []string{openDelim},
-	})
-	reader.AdvanceToEOL()
-	return node, parser.NoChildren
+	}, parser.NoChildren
 }
 
-func (p *mathBlockParser) Continue(node ast.Node, reader text.Reader, pc parser.Context) parser.State {
-	st, ok := pc.Get(mathBlockStateKey).(*mathBlockState)
-	if !ok || st == nil || st.singleLine {
+func (p *mathBlockParser) Continue(node ast.Node, reader text.Reader, _ parser.Context) parser.State {
+	mb, ok := node.(*MathBlock)
+	if !ok || mb.closed {
 		return parser.Close
 	}
 	line, _ := reader.PeekLine()
 	raw := strings.TrimRight(string(line), "\r\n")
-	st.lines = append(st.lines, raw)
+	mb.lines = append(mb.lines, raw)
 	reader.AdvanceToEOL()
-	if strings.TrimSpace(raw) == st.closeDelim {
-		// Mark singleLine so the next line closes immediately without consuming it.
-		st.singleLine = true
-		return parser.Continue | parser.NoChildren
+	if strings.TrimSpace(raw) == mb.closeDelim {
+		mb.Content = strings.Join(mb.lines, "\n")
+		mb.closed = true
+		return parser.Close
 	}
 	return parser.Continue | parser.NoChildren
 }
 
-func (p *mathBlockParser) Close(node ast.Node, _ text.Reader, pc parser.Context) {
-	st, ok := pc.Get(mathBlockStateKey).(*mathBlockState)
-	if ok && st != nil {
-		if mb, ok := node.(*MathBlock); ok && mb.Content == "" {
-			mb.Content = strings.Join(st.lines, "\n")
-		}
-		pc.Set(mathBlockStateKey, nil)
+func (p *mathBlockParser) Close(node ast.Node, _ text.Reader, _ parser.Context) {
+	if mb, ok := node.(*MathBlock); ok && mb.Content == "" {
+		mb.Content = strings.Join(mb.lines, "\n")
 	}
 }
 

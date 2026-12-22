@@ -86,6 +86,17 @@ var packageLayerPolicies = map[string]layerPolicy{
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
 	},
+	"internal/site": {
+		allowedInternal: []string{
+			"internal/config",
+			"internal/graph",
+			"internal/render",
+			"internal/vault",
+			"web",
+		},
+		allowedThirdParty: nil,
+		forbiddenStdlib:   []string{"net/http", "os/exec"},
+	},
 	"internal/server": {
 		// Server is strictly read-only: internal/scaffold and os/exec are forbidden.
 		allowedInternal: []string{
@@ -96,6 +107,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 			"internal/render",
 			"internal/rules",
 			"internal/search",
+			"internal/site",
 			"internal/vault",
 			"web",
 		},
@@ -112,6 +124,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 			"internal/scaffold",
 			"internal/search",
 			"internal/server",
+			"internal/site",
 			"internal/vault",
 		},
 		allowedThirdParty: nil,

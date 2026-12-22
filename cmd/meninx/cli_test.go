@@ -643,3 +643,158 @@ collections:
 		}
 	})
 }
+
+func makeSyntheticBuildVault(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeCLITestFile(t, root, ".config/meninx/config.yaml", `
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "posts/**"
+    - "pages/**"
+    - "notes/**"
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    index_file: "index.md"
+    url_prefix: "/log/"
+    rules:
+      frontmatter:
+        draft_field: "draft"
+  pages:
+    path: "pages"
+    layout: "flat"
+  notes:
+    path: "notes"
+    layout: "flat"
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  out_dir: ".cache/site"
+  title: "example.log"
+  description: "Synthetic static site"
+  author: "Example Author"
+  static_dir: "static"
+  pages:
+    - collection: "pages"
+      slug: "about"
+      url: "/about/"
+      nav: "About"
+`)
+	writeCLITestFile(t, root, "posts/first-post/index.md", "---\ntitle: First Post\ndate: 2026-02-01\ntags: [eng]\n---\nHello \\(x+1\\).\n")
+	writeCLITestFile(t, root, "posts/draft-post/index.md", "---\ntitle: Draft Post\ndate: 2026-03-01\ndraft: true\ntags: [eng]\n---\nDraft.\n")
+	writeCLITestFile(t, root, "pages/about.md", "---\ntitle: About\n---\nAbout [First](/log/first-post/).\n")
+	writeCLITestFile(t, root, "notes/private.md", "---\ntitle: Private\n---\nSecret.\n")
+	writeCLITestFile(t, root, "static/robots.txt", "User-agent: *\nAllow: /\n")
+	return root
+}
+
+func TestCLIBuildAndServeSiteEndToEnd(t *testing.T) {
+	root := makeSyntheticBuildVault(t)
+
+	t.Run("build --json writes deterministic site to default out_dir", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"build", "--json"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("build exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var payload struct {
+			OK             bool   `json:"ok"`
+			OutDir         string `json:"out_dir"`
+			BaseURL        string `json:"base_url"`
+			Posts          int    `json:"posts"`
+			Pages          int    `json:"pages"`
+			Tags           int    `json:"tags"`
+			Assets         int    `json:"assets"`
+			FilesWritten   int    `json:"files_written"`
+			HasMath        bool   `json:"has_math"`
+			HasMermaid     bool   `json:"has_mermaid"`
+			DraftsIncluded bool   `json:"drafts_included"`
+			DurationMs     int64  `json:"duration_ms"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("invalid build JSON: %v\n%s", err, out.String())
+		}
+		if !payload.OK || payload.OutDir != ".cache/site" || payload.BaseURL != "https://example.com/" ||
+			payload.Posts != 1 || payload.Pages != 1 || payload.Tags != 1 || !payload.HasMath || payload.HasMermaid || payload.DraftsIncluded || payload.FilesWritten == 0 {
+			t.Fatalf("unexpected build JSON payload: %+v", payload)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".cache", "site", "log", "first-post", "index.html")); err != nil {
+			t.Fatalf("missing generated post HTML: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".cache", "site", "log", "draft-post", "index.html")); !os.IsNotExist(err) {
+			t.Fatalf("draft post must not exist without --drafts")
+		}
+	})
+
+	t.Run("build --out external dir with --clean --drafts --base-url", func(t *testing.T) {
+		extOut := filepath.Join(t.TempDir(), "public")
+		writeCLITestFile(t, extOut, "stale.html", "remove me")
+
+		var out, errBuf bytes.Buffer
+		code := run([]string{"build", "--out", extOut, "--clean", "--drafts", "--base-url", "https://preview.example.com", "--json"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("build exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var payload struct {
+			OK             bool   `json:"ok"`
+			BaseURL        string `json:"base_url"`
+			Posts          int    `json:"posts"`
+			DraftsIncluded bool   `json:"drafts_included"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if !payload.OK || payload.BaseURL != "https://preview.example.com/" || payload.Posts != 2 || !payload.DraftsIncluded {
+			t.Fatalf("unexpected external build payload: %+v", payload)
+		}
+		if _, err := os.Stat(filepath.Join(extOut, "stale.html")); !os.IsNotExist(err) {
+			t.Fatalf("expected --clean to remove stale.html")
+		}
+		if _, err := os.Stat(filepath.Join(extOut, "log", "draft-post", "index.html")); err != nil {
+			t.Fatalf("expected draft post emitted with --drafts: %v", err)
+		}
+	})
+
+	t.Run("build plain text output and config --json includes build section", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"build"}, &out, &errBuf, root)
+		if code != 0 || !strings.Contains(out.String(), "built ") || !strings.Contains(out.String(), ".cache/site") {
+			t.Fatalf("unexpected plain build output (code=%d): stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"config", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("config --json exited %d: %s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), `"build"`) || !strings.Contains(out.String(), `"https://example.com/"`) {
+			t.Fatalf("config --json missing build section:\n%s", out.String())
+		}
+	})
+
+	t.Run("serve --site --dry-run runs in RAM without writing out_dir", func(t *testing.T) {
+		freshRoot := makeSyntheticBuildVault(t)
+		var out, errBuf bytes.Buffer
+		code := run([]string{"serve", "--site", "--port", "1415", "--dry-run"}, &out, &errBuf, freshRoot)
+		if code != 0 {
+			t.Fatalf("serve --site --dry-run exited %d: stderr=%s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "mode: site") || !strings.Contains(out.String(), "http://127.0.0.1:1415/") || !strings.Contains(out.String(), "posts: 1") {
+			t.Fatalf("unexpected serve --site --dry-run output:\n%s", out.String())
+		}
+		if _, err := os.Stat(filepath.Join(freshRoot, ".cache", "site")); !os.IsNotExist(err) {
+			t.Fatalf("serve --site must never write files to disk")
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"serve", "--site", "--drafts", "--dry-run"}, &out, &errBuf, freshRoot)
+		if code != 0 || !strings.Contains(out.String(), "posts: 2") || !strings.Contains(out.String(), "drafts: true") {
+			t.Fatalf("unexpected serve --site --drafts output (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
+		}
+	})
+}

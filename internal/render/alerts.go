@@ -56,21 +56,43 @@ func (t *alertTransformer) Transform(doc *ast.Document, reader text.Reader, _ pa
 		if !ok {
 			continue
 		}
-		var lineNodes []*ast.Text
+		var line0Stop int
+		hasLine0 := firstPara.Lines().Len() > 0
+		if hasLine0 {
+			line0Stop = firstPara.Lines().At(0).Stop
+		}
+		// Custom alert titles are plain-text only (inline code/emphasis are unsupported);
+		// accept *ast.Text alongside Typographer-emitted *ast.String nodes on line 1.
+		var lineNodes []ast.Node
 		var lineBuf strings.Builder
 		valid := true
 		for cur := firstPara.FirstChild(); cur != nil; cur = cur.NextSibling() {
-			tn, ok := cur.(*ast.Text)
-			if !ok {
+			switch node := cur.(type) {
+			case *ast.Text:
+				if hasLine0 && node.Segment.Start >= line0Stop {
+					goto doneLine1
+				}
+				lineNodes = append(lineNodes, node)
+				lineBuf.Write(node.Segment.Value(src))
+				if node.SoftLineBreak() || node.HardLineBreak() {
+					goto doneLine1
+				}
+			case *ast.String:
+				if hasLine0 && node.Pos() >= 0 && node.Pos() >= line0Stop {
+					goto doneLine1
+				}
+				lineNodes = append(lineNodes, node)
+				if node.IsCode() {
+					lineBuf.WriteString(html.UnescapeString(string(node.Value)))
+				} else {
+					lineBuf.Write(node.Value)
+				}
+			default:
 				valid = false
-				break
-			}
-			lineNodes = append(lineNodes, tn)
-			lineBuf.Write(tn.Segment.Value(src))
-			if tn.SoftLineBreak() || tn.HardLineBreak() {
-				break
+				goto doneLine1
 			}
 		}
+	doneLine1:
 		if !valid || len(lineNodes) == 0 {
 			continue
 		}
@@ -86,8 +108,8 @@ func (t *alertTransformer) Transform(doc *ast.Document, reader text.Reader, _ pa
 		}
 
 		// Strip the marker line nodes (and remove paragraph if now empty).
-		for _, tn := range lineNodes {
-			firstPara.RemoveChild(firstPara, tn)
+		for _, n := range lineNodes {
+			firstPara.RemoveChild(firstPara, n)
 		}
 		if firstPara.ChildCount() == 0 {
 			bq.RemoveChild(bq, firstPara)

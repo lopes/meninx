@@ -1,6 +1,6 @@
 # RFC-001: Meninx — Standalone Go Note-Management Binary
 
-- **Status:** Implemented (`v0.1.0`)
+- **Status:** Implemented (`v0.1.0`) — amended in `v0.2.0` for opt-in `meninx build` and `meninx serve --site`
 - **Project Name:** `meninx` *(singular of meninges — the protective structural layer surrounding the cortex)*
 - **Author:** Joe Lopes
 - **Date:** 2026-12-21 *(revised from 2026-12-17)*
@@ -39,6 +39,9 @@ flowchart LR
 ```
 
 ### Responsibility Contract (Do / Don't)
+
+> [!NOTE]
+> **Amendment (`v0.2.0`):** `v0.2.0` amends the static-publishing rows below to introduce strictly opt-in, fixed-HTML static publishing (`meninx build`) and RAM-only public site preview (`meninx serve --site`) under the same 0-new-dependency, zero-plugin, zero-template-engine, read-only-vault contract.
 
 | Dimension | **DO** (In Scope) | **DON'T** (Hard Non-Goals) |
 | :--- | :--- | :--- |

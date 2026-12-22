@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"html"
 	"strings"
 	"sync"
 
@@ -29,10 +30,12 @@ type Options struct {
 	ResolveImage    func(rawTarget string) (src string, ok bool)
 }
 
-// Result holds rendered HTML and extracted TOC headings.
+// Result holds rendered HTML, extracted TOC headings, and conditional asset flags.
 type Result struct {
-	HTML string
-	TOC  []TOCItem
+	HTML       string
+	TOC        []TOCItem
+	HasMath    bool
+	HasMermaid bool
 }
 
 var (
@@ -78,10 +81,12 @@ func Render(body string, opts Options) (Result, error) {
 	md := getMarkdown(opts.AllowUnsafeHTML)
 
 	src := []byte(body)
-	doc := md.Parser().Parse(text.NewReader(src))
+	pc := parser.NewContext(parser.WithIDs(newGitHubIDs()))
+	doc := md.Parser().Parse(text.NewReader(src), parser.WithContext(pc))
 
 	var toc []TOCItem
 	var wikilinks []*vault.WikilinkNode
+	var hasMath, hasMermaid bool
 
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -118,6 +123,10 @@ func Render(body string, opts Options) (Result, error) {
 			}
 		case *vault.WikilinkNode:
 			wikilinks = append(wikilinks, node)
+		case *MathBlock, *MathInline:
+			hasMath = true
+		case *MermaidBlock:
+			hasMermaid = true
 		}
 		return ast.WalkContinue, nil
 	})
@@ -145,8 +154,10 @@ func Render(body string, opts Options) (Result, error) {
 		return Result{}, err
 	}
 	return Result{
-		HTML: buf.String(),
-		TOC:  toc,
+		HTML:       buf.String(),
+		TOC:        toc,
+		HasMath:    hasMath,
+		HasMermaid: hasMermaid,
 	}, nil
 }
 
@@ -163,7 +174,11 @@ func extractHeadingText(h *ast.Heading, src []byte) string {
 				b.WriteByte(' ')
 			}
 		case *ast.String:
-			b.Write(t.Value)
+			if t.IsCode() {
+				b.WriteString(html.UnescapeString(string(t.Value)))
+			} else {
+				b.Write(t.Value)
+			}
 		case *vault.WikilinkNode:
 			b.WriteString(t.Label)
 			return ast.WalkSkipChildren, nil

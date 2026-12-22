@@ -92,6 +92,28 @@
       {{- end}}
     </header>
 
+    {{- if .TOC}}
+    <details class="toc-mobile meninx-toc-mobile">
+      <summary>{{if .Doc.Entries}}Date Jump / Contents{{else}}Contents{{end}}</summary>
+      <nav class="toc-nav" aria-label="Table of Contents">
+        <ul>
+          {{- range .TOC}}
+          <li>
+            <a href="#{{.ID}}">{{.Text}}</a>
+            {{- if .Children}}
+            <ul>
+              {{- range .Children}}
+              <li><a href="#{{.ID}}">{{.Text}}</a></li>
+              {{- end}}
+            </ul>
+            {{- end}}
+          </li>
+          {{- end}}
+        </ul>
+      </nav>
+    </details>
+    {{- end}}
+
     <div id="meninx-article-body" class="article-body">
       {{.RenderedHTML}}
     </div>

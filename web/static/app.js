@@ -31,7 +31,7 @@
     if (!themeBtn) return;
     var isDark = htmlEl.getAttribute('data-theme') === 'dark';
     themeBtn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
-    themeBtn.textContent = isDark ? 'Theme: Dark' : 'Theme: Light';
+    themeBtn.textContent = isDark ? 'Light' : 'Dark';
   }
   syncThemeBtn();
   syncSurfaceFallback();
@@ -72,7 +72,8 @@
     if (!followBtn) return;
     var active = isAutoFollow();
     followBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    followBtn.textContent = active ? 'Follow: On' : 'Follow: Off';
+    followBtn.textContent = 'Follow';
+    followBtn.title = active ? 'Auto-follow saved files (On)' : 'Auto-follow saved files (Off)';
   };
   syncFollowBtn();
   if (followBtn) {
@@ -353,6 +354,44 @@
       updateToc();
     }
   }
+
+  // 5b. Copy buttons on code blocks (.highlight and .article-body pre:not(.mermaid)).
+  function attachCopyButton(targetEl) {
+    if (!targetEl || !targetEl.parentNode || targetEl.closest('.code-block-wrap')) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'code-block-wrap';
+    targetEl.parentNode.insertBefore(wrap, targetEl);
+    wrap.appendChild(targetEl);
+
+    var btn = document.createElement('button');
+    btn.className = 'code-copy-btn';
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Copy code');
+    btn.textContent = 'Copy';
+
+    var resetTimer = null;
+    btn.addEventListener('click', function () {
+      var code = targetEl.querySelector('code');
+      var text = code ? code.textContent : targetEl.textContent;
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') return;
+      navigator.clipboard.writeText(text || '').then(function () {
+        btn.classList.add('is-copied');
+        btn.textContent = 'Copied';
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(function () {
+          btn.classList.remove('is-copied');
+          btn.textContent = 'Copy';
+        }, 1800);
+      }).catch(function () {});
+    });
+    wrap.appendChild(btn);
+  }
+
+  document.querySelectorAll('.article-body .highlight').forEach(attachCopyButton);
+  document.querySelectorAll('.article-body pre:not(.mermaid)').forEach(function (pre) {
+    if (pre.closest('.highlight')) return;
+    attachCopyButton(pre);
+  });
 
   // 6. Client-side KaTeX math rendering (strictly $$, \[...\], \(...\) — single $ disabled).
   var articleEls = document.querySelectorAll('.article-body');

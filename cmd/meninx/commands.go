@@ -26,6 +26,7 @@ import (
 	"github.com/lopes/meninx/internal/scaffold"
 	"github.com/lopes/meninx/internal/search"
 	"github.com/lopes/meninx/internal/server"
+	"github.com/lopes/meninx/internal/site"
 	"github.com/lopes/meninx/internal/vault"
 )
 
@@ -1060,22 +1061,153 @@ func runNew(args []string, globalCfg string, globalJSON bool, stdout, stderr io.
 	return 0
 }
 
+type buildJSONOutput struct {
+	OK             bool   `json:"ok"`
+	OutDir         string `json:"out_dir"`
+	BaseURL        string `json:"base_url"`
+	Posts          int    `json:"posts"`
+	Pages          int    `json:"pages"`
+	Tags           int    `json:"tags"`
+	Assets         int    `json:"assets"`
+	FilesWritten   int    `json:"files_written"`
+	HasMath        bool   `json:"has_math"`
+	HasMermaid     bool   `json:"has_mermaid"`
+	DraftsIncluded bool   `json:"drafts_included"`
+	DurationMs     int64  `json:"duration_ms"`
+}
+
+func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
+	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+
+	cfgPath := globalCfg
+	var outFlag, baseURLFlag string
+	var clean, drafts bool
+	asJSON := globalJSON
+	bindCommonFlags(fs, &cfgPath, nil)
+	fs.StringVar(&outFlag, "out", "", "override build.out_dir (cwd-relative or absolute directory)")
+	fs.BoolVar(&clean, "clean", false, "prune stale files inside out_dir after writing fresh files")
+	fs.BoolVar(&drafts, "drafts", false, "include draft documents in output")
+	fs.StringVar(&baseURLFlag, "base-url", "", "override build.base_url (origin-only http:// or https://)")
+	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON summary")
+
+	posArgs, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "build")
+	if !ok {
+		return code
+	}
+	if len(posArgs) > 0 {
+		emitCLIError(stdout, stderr, asJSON, "build", "usage: meninx build [--out <dir>] [--clean] [--drafts] [--base-url <url>] [--json]")
+		return 2
+	}
+
+	if strings.TrimSpace(baseURLFlag) != "" {
+		normBase, err := config.ValidateBaseURL(baseURLFlag)
+		if err != nil {
+			emitCLIError(stdout, stderr, asJSON, "build", fmt.Sprintf("--base-url: %v", err))
+			return 2
+		}
+		baseURLFlag = normBase
+	}
+
+	cfg, err := loadConfig(cfgPath, workDir)
+	if err != nil {
+		emitCLIError(stdout, stderr, asJSON, "build", err.Error())
+		return 2
+	}
+	if cfg.Build == nil || len(cfg.Build.Collections) == 0 {
+		emitCLIError(stdout, stderr, asJSON, "build", "build configuration is required: declare build.collections and build.base_url in config.yaml")
+		return 2
+	}
+
+	displayOut := cfg.Build.OutDir
+	absOut := filepath.Join(cfg.VaultRoot, filepath.FromSlash(cfg.Build.OutDir))
+	if strings.TrimSpace(outFlag) != "" {
+		displayOut = outFlag
+		if filepath.IsAbs(outFlag) {
+			absOut = filepath.Clean(outFlag)
+		} else {
+			absOut = filepath.Clean(filepath.Join(workDir, outFlag))
+		}
+	}
+
+	v, err := vault.Load(cfg)
+	if err != nil {
+		emitCLIError(stdout, stderr, asJSON, "build", err.Error())
+		return 2
+	}
+	g := graph.Build(v)
+
+	t0 := time.Now()
+	art, err := site.Build(cfg, v, g, site.Options{
+		IncludeDrafts: drafts,
+		BaseURL:       baseURLFlag,
+	})
+	if err != nil {
+		emitCLIError(stdout, stderr, asJSON, "build", err.Error())
+		return 1
+	}
+
+	if err := site.Write(absOut, cfg.VaultRoot, cfg, art, clean); err != nil {
+		emitCLIError(stdout, stderr, asJSON, "build", err.Error())
+		return 1
+	}
+	durationMs := time.Since(t0).Milliseconds()
+
+	if asJSON {
+		_ = writeJSON(stdout, buildJSONOutput{
+			OK:             true,
+			OutDir:         displayOut,
+			BaseURL:        art.Stats.BaseURL,
+			Posts:          art.Stats.Posts,
+			Pages:          art.Stats.Pages,
+			Tags:           art.Stats.Tags,
+			Assets:         art.Stats.Assets,
+			FilesWritten:   art.Stats.FilesWritten,
+			HasMath:        art.Stats.HasMath,
+			HasMermaid:     art.Stats.HasMermaid,
+			DraftsIncluded: art.Stats.DraftsIncluded,
+			DurationMs:     durationMs,
+		})
+		return 0
+	}
+
+	draftSuffix := ""
+	if drafts {
+		draftSuffix = " [drafts]"
+	}
+	fmt.Fprintf(stdout, "built %d files -> %s (%d posts, %d pages, %d tags, %d assets, %dms)%s\n",
+		art.Stats.FilesWritten, displayOut, art.Stats.Posts, art.Stats.Pages, art.Stats.Tags, art.Stats.Assets, durationMs, draftSuffix)
+	return 0
+}
+
 func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 
 	cfgPath := globalCfg
 	var host string
 	var port int
-	var openBrowser, dryRun bool
+	var openBrowser, dryRun, siteMode, drafts bool
 	bindCommonFlags(fs, &cfgPath, nil)
 	fs.StringVar(&host, "host", "127.0.0.1", "bind host (loopback 127.0.0.1 by default)")
 	fs.IntVar(&port, "port", 0, "HTTP listen port (defaults to config serve.port or 1313)")
 	fs.BoolVar(&openBrowser, "open", false, "open workspace URL in local browser")
 	fs.BoolVar(&dryRun, "dry-run", false, "resolve config, target URL, and index vault without binding socket")
+	fs.BoolVar(&siteMode, "site", false, "serve exact static site output from RAM (zero disk writes)")
+	fs.BoolVar(&drafts, "drafts", false, "include draft documents (only valid with --site)")
 
 	posArgs, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, false, "serve")
 	if !ok {
 		return code
+	}
+	if drafts && !siteMode {
+		fmt.Fprintln(stderr, "meninx serve: --drafts requires --site")
+		return 2
+	}
+	if siteMode {
+		if len(posArgs) > 0 {
+			fmt.Fprintln(stderr, "usage: meninx serve --site [--drafts] [--port 1313] [--host 127.0.0.1] [--open] [--dry-run]")
+			return 2
+		}
+		return runServeSite(cfgPath, host, port, openBrowser, dryRun, drafts, stdout, stderr, workDir)
 	}
 	if len(posArgs) > 1 {
 		fmt.Fprintln(stderr, "usage: meninx serve [file|dir] [--port 1313] [--open] [--dry-run]")
@@ -1173,6 +1305,80 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 
 	if err := srv.ListenAndServeWithReady(ctx, host, port, onReady); err != nil {
 		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runServeSite(cfgPath, host string, port int, openBrowser, dryRun, drafts bool, stdout, stderr io.Writer, workDir string) int {
+	cfg, err := loadConfig(cfgPath, workDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "meninx serve --site: %v\n", err)
+		return 2
+	}
+	if cfg.Build == nil || len(cfg.Build.Collections) == 0 {
+		fmt.Fprintln(stderr, "meninx serve --site: build configuration is required: declare build.collections and build.base_url in config.yaml")
+		return 2
+	}
+	if port == 0 {
+		port = cfg.Serve.Port
+	}
+	if port < 1 || port > 65535 {
+		fmt.Fprintf(stderr, "meninx serve --site: invalid port %d\n", port)
+		return 2
+	}
+
+	previewHost := host
+	if previewHost == "" {
+		previewHost = "127.0.0.1"
+	}
+	baseURL := fmt.Sprintf("http://%s/", net.JoinHostPort(previewHost, strconv.Itoa(port)))
+
+	siteSrv, err := server.NewSite(cfg, server.SiteOptions{
+		IncludeDrafts: drafts,
+		BaseURL:       baseURL,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "meninx serve --site: %v\n", err)
+		return 1
+	}
+
+	themeDesc := "default"
+	if !cfg.Build.UsesDefaultTheme() {
+		sheets := cfg.Build.StylesheetPaths()
+		if len(sheets) == 0 {
+			themeDesc = "bare"
+		} else {
+			themeDesc = strings.Join(sheets, ", ")
+		}
+	}
+	st := siteSrv.Stats()
+
+	if dryRun {
+		fmt.Fprintf(stdout, "mode: site\nurl: %s\nvault: %s\nconfig: %s\ntheme: %s\nposts: %d\npages: %d\nfiles: %d\ndrafts: %v\n",
+			baseURL, cfg.VaultRoot, cfg.Source, themeDesc, st.Posts, st.Pages, st.FilesWritten, drafts)
+		return 0
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := siteSrv.StartWatcher(ctx, func(rerr error) {
+		fmt.Fprintf(stderr, "meninx serve --site: rebuild failed (keeping previous build): %v\n", rerr)
+	}); err != nil {
+		fmt.Fprintf(stderr, "meninx serve --site: file watcher disabled: %v\n", err)
+	}
+
+	onReady := func() {
+		fmt.Fprintf(stdout, "meninx serving site %s (%d posts, %d pages, %d files, theme: %s)\n",
+			baseURL, st.Posts, st.Pages, st.FilesWritten, themeDesc)
+		if openBrowser {
+			go openLocalBrowser(baseURL)
+		}
+	}
+
+	if err := siteSrv.ListenAndServeWithReady(ctx, host, port, onReady); err != nil {
+		fmt.Fprintf(stderr, "meninx serve --site: %v\n", err)
 		return 1
 	}
 	return 0

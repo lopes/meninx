@@ -392,6 +392,8 @@ func resolveInspectTarget(cfg *config.Config, v *vault.Vault, rawTarget, workDir
 }
 
 type configServeJSON struct {
+	Title           string   `json:"title,omitempty"`
+	Logo            string   `json:"logo,omitempty"`
 	Port            int      `json:"port"`
 	ThemeMode       string   `json:"theme_mode"`
 	Stylesheets     []string `json:"stylesheets,omitempty"`
@@ -426,6 +428,7 @@ type configOutput struct {
 	Scope       config.ScopeConfig     `json:"scope"`
 	Tags        config.TagsConfig      `json:"tags"`
 	Serve       configServeJSON        `json:"serve"`
+	Build       *config.BuildConfig    `json:"build,omitempty"`
 	Collections []configCollectionJSON `json:"collections"`
 }
 
@@ -497,12 +500,15 @@ func runConfig(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 		Scope:      cfg.Scope,
 		Tags:       cfg.Tags,
 		Serve: configServeJSON{
+			Title:           cfg.EffectiveServeTitle(),
+			Logo:            cfg.Serve.Logo,
 			Port:            cfg.Serve.Port,
 			ThemeMode:       themeMode,
 			Stylesheets:     sheets,
 			HomeCollections: cfg.Serve.HomeCollections,
 			AllowUnsafeHTML: cfg.Serve.AllowUnsafeHTML,
 		},
+		Build:       cfg.Build,
 		Collections: cols,
 	}
 
@@ -522,6 +528,10 @@ func runConfig(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 		fmt.Fprintf(stdout, " home=%s", strings.Join(out.Serve.HomeCollections, ","))
 	}
 	fmt.Fprintln(stdout)
+	if out.Build != nil {
+		fmt.Fprintf(stdout, "Build:  collections=%s base_url=%s out_dir=%s\n",
+			strings.Join(out.Build.Collections, ","), out.Build.BaseURL, out.Build.OutDir)
+	}
 	fmt.Fprintf(stdout, "\n%-14s %-12s %-20s %-30s %s\n", "COLLECTION", "LAYOUT", "PATH", "REQUIRED FRONTMATTER", "FLAGS")
 	for _, c := range out.Collections {
 		reqFM := strings.Join(c.Rules.Frontmatter.Required, ",")

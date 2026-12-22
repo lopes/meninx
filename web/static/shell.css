@@ -69,26 +69,27 @@ html.meninx-bare body {
 .meninx-brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.42rem;
+  gap: 0.45rem;
   font-family: var(--mx-font-ui, inherit);
   font-weight: 700;
   letter-spacing: -0.02em;
   text-decoration: none;
   color: inherit;
   margin-right: 0.5rem;
-  padding: 0.15rem 0.35rem;
+  padding: 0.24rem 0.5rem;
   border-radius: 4px;
+}
+
+.meninx-brand:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
 }
 
 .meninx-brand-icon {
   display: block;
-  width: 1.15em;
-  height: 1.15em;
+  width: 1.2em;
+  height: 1.2em;
+  object-fit: contain;
   flex: 0 0 auto;
-}
-
-.meninx-brand[aria-current="page"] {
-  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .meninx-tab,
@@ -109,11 +110,26 @@ html.meninx-bare body {
 }
 
 .meninx-tab[aria-current="page"],
-.meninx-btn[aria-pressed="true"],
+.meninx-btn:not(.theme-toggle)[aria-pressed="true"],
 .meninx-chip[aria-current="true"] {
   font-weight: 600;
   border-color: currentColor;
   background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+#meninx-follow-toggle::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: 0.55;
+  flex: 0 0 auto;
+}
+
+#meninx-follow-toggle[aria-pressed="true"]::before {
+  background-color: currentColor;
+  opacity: 1;
 }
 
 .meninx-main {
@@ -655,11 +671,12 @@ a.meninx-stat-item:hover,
 
 .meninx-charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
   gap: 1.25rem;
 }
 
 .meninx-card {
+  min-width: 0;
   padding: 1rem 1.1rem;
   border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   border-radius: 4px;
@@ -807,11 +824,17 @@ a.meninx-stat-item:hover,
 
 .meninx-outliers-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 0.9rem;
   margin-top: 0.85rem;
   padding-top: 0.75rem;
   border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.meninx-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .meninx-mini-table {
@@ -836,6 +859,7 @@ a.meninx-stat-item:hover,
 
 .meninx-mini-table td.num {
   font-family: var(--mx-font-mono, var(--mx-font-ui, inherit));
+  white-space: nowrap;
 }
 
 .meninx-mini-table th {
@@ -1007,14 +1031,66 @@ html[data-theme="dark"] .meninx-dialog::backdrop {
   opacity: 0.68;
 }
 
+.meninx-toc-mobile {
+  display: none;
+  margin: 0 0 1.5rem;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 4px;
+  font-family: var(--mx-font-ui, inherit);
+}
+
+.meninx-toc-mobile summary {
+  cursor: pointer;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.meninx-toc-mobile .toc-nav {
+  padding: 0.35rem 0.9rem 0.85rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.meninx-toc-mobile .toc-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.meninx-toc-mobile .toc-nav ul ul {
+  padding-left: 0.85rem;
+}
+
+.meninx-toc-mobile .toc-nav li {
+  margin: 0.25rem 0;
+}
+
+.meninx-toc-mobile .toc-nav a {
+  font-size: 0.84rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+@media (max-width: 1023.98px) {
+  .meninx-reader-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .meninx-toc {
+    display: none;
+  }
+  .meninx-toc-mobile {
+    display: block;
+  }
+}
+
 @media (max-width: 960px) {
   .meninx-explorer-grid,
-  .meninx-reader-grid,
   .meninx-collection-overview-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .meninx-sidebar,
-  .meninx-toc {
+  .meninx-sidebar {
     position: static;
     max-height: none;
     border-left: none;
