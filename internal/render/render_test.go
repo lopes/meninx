@@ -378,3 +378,98 @@ func TestConditionalMathAndMermaidFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestConsecutiveAndIndentedMathBlocks(t *testing.T) {
+	t.Run("consecutive multi-line $$ blocks with 4-space indented equations", func(t *testing.T) {
+		md := `Intro paragraph.
+
+$$
+    a = b * 8 + c
+$$
+$$
+    c = a \mod 8
+$$
+$$
+    b = \frac{a - c}{8}
+$$
+
+Trailing paragraph.
+
+` + "```text\nalpha=1\nbeta=2\n```" + `
+
+Closing line.
+`
+		res, err := Render(md, Options{})
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if !res.HasMath {
+			t.Fatalf("expected HasMath=true")
+		}
+		if got := strings.Count(res.HTML, `<div class="math math-display">`); got != 3 {
+			t.Fatalf("expected 3 display math blocks, got %d:\n%s", got, res.HTML)
+		}
+		for _, want := range []string{
+			`<div class="math math-display">$$` + "\n    a = b * 8 + c\n$$</div>",
+			`<div class="math math-display">$$` + "\n    c = a \\mod 8\n$$</div>",
+			`<div class="math math-display">$$` + "\n    b = \\frac{a - c}{8}\n$$</div>",
+			`<p>Trailing paragraph.</p>`,
+			`class="language-text" data-lang="text"`,
+			`<p>Closing line.</p>`,
+		} {
+			if !strings.Contains(res.HTML, want) {
+				t.Errorf("HTML missing %q:\n%s", want, res.HTML)
+			}
+		}
+		if strings.Contains(res.HTML, "<pre><code>") {
+			t.Errorf("indented math lines must not fall through to <pre><code>:\n%s", res.HTML)
+		}
+	})
+
+	t.Run("consecutive single-line math blocks without blank lines", func(t *testing.T) {
+		md := "$$x = 1$$\n$$y = 2$$\n\\[z = 3\\]\nAfter.\n"
+		res, err := Render(md, Options{})
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if got := strings.Count(res.HTML, `<div class="math math-display">`); got != 3 {
+			t.Fatalf("expected 3 single-line math blocks, got %d:\n%s", got, res.HTML)
+		}
+		for _, want := range []string{
+			`<div class="math math-display">$$x = 1$$</div>`,
+			`<div class="math math-display">$$y = 2$$</div>`,
+			`<div class="math math-display">\[z = 3\]</div>`,
+			`<p>After.</p>`,
+		} {
+			if !strings.Contains(res.HTML, want) {
+				t.Errorf("HTML missing %q:\n%s", want, res.HTML)
+			}
+		}
+	})
+
+	t.Run("4-space indented $$ outside math block stays an indented code block", func(t *testing.T) {
+		md := "Example:\n\n    $$\n    x = 1\n    $$\n"
+		res, err := Render(md, Options{})
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if res.HasMath {
+			t.Fatalf("indented code block must not trigger HasMath:\n%s", res.HTML)
+		}
+		if !strings.Contains(res.HTML, "<pre><code>") {
+			t.Fatalf("expected indented code block, got:\n%s", res.HTML)
+		}
+	})
+
+	t.Run("math block inside blockquote followed by text", func(t *testing.T) {
+		md := "> $$\n>     x = 1\n> $$\n>\n> Quoted follow-up.\n"
+		res, err := Render(md, Options{})
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if !strings.Contains(res.HTML, `<div class="math math-display">$$`+"\n    x = 1\n$$</div>") ||
+			!strings.Contains(res.HTML, `<p>Quoted follow-up.</p>`) {
+			t.Fatalf("unexpected blockquote math HTML:\n%s", res.HTML)
+		}
+	})
+}
