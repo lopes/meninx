@@ -4,10 +4,14 @@ All notable changes to **meninx** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-23
 
 ### Added
 
+- **Read-Only Bulk Tag Refactoring (`internal/tagops`, `internal/cortex`, `cmd/meninx`):**
+  - Added `meninx tag rename <old> <new>` and `meninx tag remove <tag>` (with `--prefix`, `-c/--collection`, `--diff`, `--force`, and `--json`) as a strictly read-only patch planner preserving Tenet 4 (*Never mutate existing notes*) and delegating patching to `git apply` or `patch -p1`.
+  - Implemented pure `internal/tagops` (enforced via `arch_test.go` with zero `os`/`os/exec`/`net/http` imports, zero new external Go modules, and excluded from `internal/server`) supporting surgical byte-preserving YAML frontmatter `tags:` rewrites (block sequences, single-line and multiline flow sequences, scalar `tags:`) and configured journal `entries.inline_tags_prefix` lines while preserving comments, key ordering, quote styles, indentation, UTF-8 BOM, CRLF/LF, and missing trailing newlines, backed by mandatory post-edit parse & invariance self-verification.
+  - Added in-memory pre-flight rule simulation (`cortex.ReindexDocument` + `graph.Build` + `rules.Evaluate`) diffed against baseline diagnostics (line-shift resilient) that gates newly introduced rule errors unless `--force` is passed, alongside scoped `config.yaml` drift advisories (`allowed_values`, `workflow_tags`, `pattern`, `orphans.exempt_tags`), `file:line` manual-review warnings for prose `#hashtags` (never auto-patched) and unsafe YAML constructs, and a pure stdlib Myers unified diff formatter with Git C-style octal path quoting.
 - **Manifesto & Progressive Documentation Suite (`MANIFESTO.md`, `docs/`):** Added top-level `MANIFESTO.md` articulating Meninx's origin, opinionated tenets, and minimal publishing philosophy, alongside five focused adoption and reference guides (`docs/getting-started.md`, `docs/configuration.md`, `docs/ai-workflows.md`, `docs/publishing.md`, `docs/comparisons.md`).
 
 ### Changed
