@@ -203,6 +203,22 @@ git config core.hooksPath .githooks
 
 If zero scoped cortex files are staged (for example, when editing `README.md`), `meninx check --staged` exits `0` immediately.
 
+### 4. Refactor Tags Without In-Place Mutation
+
+When your taxonomy evolves, `meninx tag` plans exact renames, hierarchical `--prefix` rewrites (honoring `tags.delimiter`), merge deduplication, and removals across YAML frontmatter `tags:` and configured journal `entries.inline_tags_prefix` lines — while keeping Meninx strictly read-only on existing notes:
+
+```bash
+# 1. Preview affected files, pre-flight rule checks, and config.yaml drift:
+meninx tag rename --prefix systems infra
+
+# 2. Dry-check and apply cleanly from the cortex root via Git (or `patch -p1` outside Git):
+meninx tag rename --prefix systems infra --diff | git apply --check
+meninx tag rename --prefix systems infra --diff | git apply
+meninx check
+```
+
+If a refactor would introduce new rule violations (such as breaking `rules.tags.pattern` before you update `config.yaml`, or removing the last required tag), `meninx tag` exits `1` and suppresses `--diff` output unless you pass `--force`. It never auto-patches `config.yaml` or prose `#hashtags` — instead it prints `config_drift` advisories and `file:line` manual-review warnings.
+
 ---
 
 ## Stage 3: Pair With Your AI Agent

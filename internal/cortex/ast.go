@@ -143,16 +143,29 @@ type MarkerMatch struct {
 	Line int    `json:"line"`
 }
 
+// InlineHashtagHit records a prose #hashtag occurrence outside code/HTML/images.
+type InlineHashtagHit struct {
+	Tag  string
+	Line int
+}
+
 // ASTInfo holds all structural information extracted from a Markdown body.
 type ASTInfo struct {
-	Headings         []Heading
-	Links            []RawLink
-	Markers          []MarkerMatch
-	InlineHashtags   []string
-	SectionListItems map[string]int
+	Headings          []Heading
+	Links             []RawLink
+	Markers           []MarkerMatch
+	InlineHashtags    []string
+	InlineHashtagHits []InlineHashtagHit
+	SectionListItems  map[string]int
 }
 
 var inlineHashtagRe = regexp.MustCompile(`(?:^|[\s(\[{])#([A-Za-z][A-Za-z0-9_/:.-]*)`)
+
+// FindInlineHashtags walks the Goldmark AST identically to ExtractMarkdownAST
+// and returns every matching prose #hashtag with its 1-based file line number.
+func FindInlineHashtags(body string, bodyLineOffset int) []InlineHashtagHit {
+	return ExtractMarkdownAST(body, bodyLineOffset, nil, true).InlineHashtagHits
+}
 
 // ExtractMarkdownAST parses body with Goldmark and extracts headings, links, wikilinks,
 // markers (outside code), optional inline hashtags, and per-section list item counts.
@@ -228,8 +241,14 @@ func ExtractMarkdownAST(body string, bodyLineOffset int, markerPatterns []string
 			for _, sub := range inlineHashtagRe.FindAllStringSubmatch(chunk, -1) {
 				if len(sub) > 1 {
 					tag := strings.TrimRight(sub[1], ".,;:!?")
-					if tag != "" && !slices.Contains(info.InlineHashtags, tag) {
-						info.InlineHashtags = append(info.InlineHashtags, tag)
+					if tag != "" {
+						info.InlineHashtagHits = append(info.InlineHashtagHits, InlineHashtagHit{
+							Tag:  tag,
+							Line: textBufLine,
+						})
+						if !slices.Contains(info.InlineHashtags, tag) {
+							info.InlineHashtags = append(info.InlineHashtags, tag)
+						}
 					}
 				}
 			}

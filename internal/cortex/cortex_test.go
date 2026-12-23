@@ -510,3 +510,124 @@ collections:
 		t.Fatalf("legit document should still be indexed")
 	}
 }
+
+func TestSplitFrontmatterBounds(t *testing.T) {
+	t.Run("UTF-8 BOM and CRLF", func(t *testing.T) {
+		raw := append([]byte{0xEF, 0xBB, 0xBF}, []byte("---\r\ntitle: Bom\r\ntags: [a, b]\r\n---\r\nBody.\r\n")...)
+		fmStart, fmEnd, bodyStart, bodyLine, hasFM := SplitFrontmatterBounds(raw)
+		if !hasFM {
+			t.Fatalf("expected hasFM=true")
+		}
+		if got := string(raw[fmStart:fmEnd]); got != "title: Bom\r\ntags: [a, b]\r\n" {
+			t.Fatalf("fm slice = %q", got)
+		}
+		if got := string(raw[bodyStart:]); got != "Body.\r\n" {
+			t.Fatalf("body slice = %q", got)
+		}
+		if bodyLine != 5 {
+			t.Fatalf("bodyLine = %d, want 5", bodyLine)
+		}
+	})
+
+	t.Run("closing delimiter at EOF without trailing newline", func(t *testing.T) {
+		raw := []byte("---\ntags: [a]\n---")
+		fmStart, fmEnd, bodyStart, bodyLine, hasFM := SplitFrontmatterBounds(raw)
+		if !hasFM {
+			t.Fatalf("expected hasFM=true")
+		}
+		if got := string(raw[fmStart:fmEnd]); got != "tags: [a]\n" {
+			t.Fatalf("fm slice = %q", got)
+		}
+		if bodyStart != len(raw) {
+			t.Fatalf("bodyStart = %d, want %d", bodyStart, len(raw))
+		}
+		if bodyLine != 4 {
+			t.Fatalf("bodyLine = %d, want 4", bodyLine)
+		}
+	})
+
+	t.Run("no frontmatter", func(t *testing.T) {
+		raw := []byte("# Heading\nBody\n")
+		_, _, bodyStart, bodyLine, hasFM := SplitFrontmatterBounds(raw)
+		if hasFM || bodyStart != 0 || bodyLine != 1 {
+			t.Fatalf("unexpected bounds: hasFM=%v bodyStart=%d bodyLine=%d", hasFM, bodyStart, bodyLine)
+		}
+	})
+}
+
+func TestFindEntryInlineTagLines(t *testing.T) {
+	body := "\n## 2026-04-01 — Alpha\r\ntags: eng:queues, lab\r\n\r\nNotes.\r\n\r\n```md\r\n## 2026-04-02 — Inside Fence\r\ntags: ignored:tag\r\n```\r\n\r\n## 2026-04-03 — Beta\r\n\r\n  tags: sec:audit\r\nBody\r\n"
+	rules := config.EntryRules{
+		HeadingPattern:   `^## (20\d{2}-\d{2}-\d{2})(?: — (.+))?$`,
+		InlineTagsPrefix: "tags:",
+	}
+	got := FindEntryInlineTagLines(body, 5, rules)
+	if len(got) != 2 {
+		t.Fatalf("got %d inline tag lines, want 2: %+v", len(got), got)
+	}
+	if got[0].EntryDate != "2026-04-01" || got[0].Line != 7 || got[0].RawLine != "tags: eng:queues, lab" || got[0].LineBreak != "\r\n" {
+		t.Fatalf("unexpected first line: %+v", got[0])
+	}
+	if body[got[0].StartByte:got[0].EndByte] != got[0].RawLine {
+		t.Fatalf("byte slice mismatch: %q vs %q", body[got[0].StartByte:got[0].EndByte], got[0].RawLine)
+	}
+	if got[1].EntryDate != "2026-04-03" || got[1].Line != 18 || got[1].RawLine != "  tags: sec:audit" {
+		t.Fatalf("unexpected second line: %+v", got[1])
+	}
+	if !slices.Equal(got[0].Tags, []string{"eng:queues", "lab"}) || !slices.Equal(got[1].Tags, []string{"sec:audit"}) {
+		t.Fatalf("unexpected tags: %+v / %+v", got[0].Tags, got[1].Tags)
+	}
+}
+
+func TestFindInlineHashtags(t *testing.T) {
+	body := "First line with #eng:go and #sec:audit.\n\n`#ignored:inline`\n\n```\n#ignored:fenced\n```\n\n![alt](#ignored:img)\n\nSecond #eng:go line.\n"
+	hits := FindInlineHashtags(body, 5)
+	if len(hits) != 3 {
+		t.Fatalf("got %d hits, want 3: %+v", len(hits), hits)
+	}
+	if hits[0] != (InlineHashtagHit{Tag: "eng:go", Line: 5}) ||
+		hits[1] != (InlineHashtagHit{Tag: "sec:audit", Line: 5}) ||
+		hits[2] != (InlineHashtagHit{Tag: "eng:go", Line: 15}) {
+		t.Fatalf("unexpected hits: %+v", hits)
+	}
+}
+
+func TestReindexDocument(t *testing.T) {
+	root := t.TempDir()
+	writeCortexFile(t, root, "notes/sample-note.md", "---\ntitle: Sample\ntags: [eng:old, status:draft]\n---\nBody.\n")
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**"] }
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+    rules:
+      tags:
+        workflow_tags: ["status:draft"]
+`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := v.ByRelPath["notes/sample-note.md"]
+	if orig == nil || !orig.IsDraft {
+		t.Fatalf("expected original draft doc, got %+v", orig)
+	}
+	reindexed, err := ReindexDocument(cfg, orig, []byte("---\ntitle: Sample\ntags: [eng:new]\n---\nBody.\n"))
+	if err != nil {
+		t.Fatalf("ReindexDocument failed: %v", err)
+	}
+	if reindexed.IsDraft {
+		t.Fatalf("expected reindexed doc to no longer be draft")
+	}
+	if !slices.Equal(reindexed.TopicTags, []string{"eng:new"}) {
+		t.Fatalf("TopicTags = %#v, want [eng:new]", reindexed.TopicTags)
+	}
+	if reindexed.RelPath != orig.RelPath || reindexed.Collection != orig.Collection || reindexed.Slug != orig.Slug {
+		t.Fatalf("metadata not preserved: %+v", reindexed)
+	}
+}

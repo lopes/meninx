@@ -56,7 +56,7 @@ Note management today is a collaboration between human judgment and AI models. M
 Any model or harness can orient itself via `meninx config --json`, explore via `stats`, `search`, `list`, `graph`, and `inspect`, create files via `new`, and verify integrity via `check --staged` — with zero special integration code.
 
 ### 4. Never mutate existing notes
-Your Markdown files are the single source of truth. `check`, `list`, `stats`, `search`, `graph`, `inspect`, `config`, and `serve` open cortex files strictly read-only. `meninx new` uses `O_CREATE|O_EXCL` and refuses to overwrite or append to anything that already exists. Opt-in `meninx build` writes exclusively inside its validated `out_dir` target while keeping every source file read-only.
+Your Markdown files are the single source of truth. `check`, `list`, `stats`, `search`, `graph`, `inspect`, `config`, `tag`, and `serve` open cortex files strictly read-only (`meninx tag` plans bulk tag refactors as unified diffs or JSON without writing to disk, delegating patching to `git apply`). `meninx new` uses `O_CREATE|O_EXCL` and refuses to overwrite or append to anything that already exists. Opt-in `meninx build` writes exclusively inside its validated `out_dir` target while keeping every source file read-only.
 
 ### 5. Ephemeral by default; static only when publishing
 Local browsing (`meninx serve`) indexes your cortex in RAM, serves on `127.0.0.1` with live-reload, and discards every rendered byte on exit. Zero generated HTML drifts behind your Markdown, and zero SQLite databases or binary caches pollute your repository.
@@ -73,7 +73,7 @@ Meninx compiles to a single static binary (`CGO_ENABLED=0`) with zero runtime ne
 
 Meninx intentionally says **no** to:
 
-- **In-browser editing or file mutation:** No WYSIWYG editor, no auto-formatter, no link-rewriting `mv`.
+- **In-browser editing or file mutation:** No WYSIWYG editor, no in-place auto-formatter, no general frontmatter editor or bulk `add-tag`, no prose `#hashtag` or marker rewriter, no auto-editing of `config.yaml`, and no link-rewriting `mv`.
 - **Plugins, user HTML templates, or scripting:** No community extension ecosystem, no Lua/JS hooks, no custom query DSLs, no shortcodes.
 - **Zero-config publishing or vendor deploys:** `build` never runs without an explicit `build:` allowlist and never talks to Cloudflare, GitHub, S3, or external APIs.
 - **Network calls, telemetry, or disk indexes:** Zero runtime HTTP requests, zero analytics, zero persistent index databases in your cortex.

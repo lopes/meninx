@@ -99,6 +99,21 @@ meninx check --staged --json
 meninx build --clean --json   # only if build: is configured
 ```
 
+### 6. Refactor Taxonomies Safely (`tag`)
+
+Plan bulk tag renames (including hierarchical `--prefix` rewrites and automatic merge deduplication) or removals across YAML frontmatter `tags:` and configured journal `entries.inline_tags_prefix` lines without letting Meninx mutate files directly:
+
+```bash
+# Preview changes, newly introduced rule diagnostics, and config.yaml drift:
+meninx tag rename --prefix systems infra --json
+
+# Apply verified, byte-preserving patch cleanly via Git:
+meninx tag rename --prefix systems infra --diff | git apply
+meninx check --json
+```
+
+`meninx tag` never patches prose `#hashtags` (it emits `manual_warnings` when `tags.inline_hashtags: true`) and never patches `config.yaml` (it surfaces `config_drift` advisories). If a refactor introduces new rule violations, `meninx tag` exits `1` and suppresses `--diff` output unless `--force` is passed.
+
 ---
 
 ## Drop-In `AGENTS.md` Snippet for Your Cortex
@@ -126,6 +141,7 @@ This repository is a plain-text Markdown cortex managed by `meninx`. Never guess
 
 ### Creating & Validating Notes
 - Always scaffold new documents via `meninx new <collection> [target] --json` (uses `O_CREATE|O_EXCL` and applies collection/override templates).
+- For bulk tag renames/merges/removals, preview with `meninx tag <rename|remove> ... --json` (check `validation_errors`, `config_drift`, and `manual_warnings`), then apply with `meninx tag ... --diff | git apply` from the cortex root.
 - After editing any Markdown file, run `meninx check --json` (or `meninx check --staged --json` before committing) and fix all reported errors.
 - If a `build:` block is configured, run `meninx build --clean --json` after editing public collections to verify zero private/draft link leaks or route collisions.
 ````
