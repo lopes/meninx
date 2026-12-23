@@ -86,6 +86,11 @@ var packageLayerPolicies = map[string]layerPolicy{
 		allowedThirdParty: nil,
 		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
 	},
+	"internal/tagops": {
+		allowedInternal:   []string{"internal/config", "internal/cortex", "internal/graph", "internal/rules"},
+		allowedThirdParty: []string{"go.yaml.in/yaml/v3"},
+		forbiddenStdlib:   []string{"net/http", "os", "os/exec"},
+	},
 	"internal/site": {
 		allowedInternal: []string{
 			"internal/config",
@@ -98,7 +103,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 		forbiddenStdlib:   []string{"net/http", "os/exec"},
 	},
 	"internal/server": {
-		// Server is strictly read-only: internal/scaffold and os/exec are forbidden.
+		// Server is strictly read-only: internal/scaffold, internal/tagops, and os/exec are forbidden.
 		allowedInternal: []string{
 			"internal/config",
 			"internal/gitmeta",
@@ -125,6 +130,7 @@ var packageLayerPolicies = map[string]layerPolicy{
 			"internal/search",
 			"internal/server",
 			"internal/site",
+			"internal/tagops",
 			"internal/cortex",
 		},
 		allowedThirdParty: nil,

@@ -11,18 +11,25 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// ParseFrontmatter splits optional YAML frontmatter delimited by --- at the start of raw.
-// Returns (frontmatterMap, body, bodyStartLine1Based, error).
-// When no frontmatter is present, returns (nil, string(raw), 1, nil).
-func ParseFrontmatter(raw []byte) (map[string]any, string, int, error) {
-	// Strip optional UTF-8 BOM.
-	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
-
-	// Must begin with "---" followed by LF or CRLF.
-	rest, ok := trimOpeningDelimiter(raw)
-	if !ok {
-		return nil, string(raw), 1, nil
+// SplitFrontmatterBounds locates optional YAML frontmatter delimited by --- at the start of raw
+// without modifying raw.
+// When hasFM is true:
+//   - raw[fmStart:fmEnd] is the exact YAML frontmatter payload between delimiters
+//   - raw[bodyStart:] is the document body
+//   - bodyLineOffset is the 1-based file line number where body begins
+//
+// When hasFM is false, raw[bodyStart:] skips any leading UTF-8 BOM and bodyLineOffset is 1.
+func SplitFrontmatterBounds(raw []byte) (fmStart, fmEnd, bodyStart, bodyLineOffset int, hasFM bool) {
+	baseOffset := 0
+	if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) {
+		baseOffset = 3
 	}
+
+	rest, openLen, ok := matchOpeningDelimiter(raw[baseOffset:])
+	if !ok {
+		return 0, 0, baseOffset, 1, false
+	}
+	fmStart = baseOffset + openLen
 
 	// Scan line by line for closing "---" or "...".
 	lineNum := 2
@@ -33,35 +40,14 @@ func ParseFrontmatter(raw []byte) (map[string]any, string, int, error) {
 		var nextPos int
 		if nl == -1 {
 			line = rest[pos:]
-			nextPos = len(rest) + 1
+			nextPos = len(rest)
 		} else {
 			line = rest[pos : pos+nl]
 			nextPos = pos + nl + 1
 		}
 		trimmed := bytes.TrimRight(line, "\r \t")
 		if bytes.Equal(trimmed, []byte("---")) || bytes.Equal(trimmed, []byte("...")) {
-			fmBytes := rest[:pos]
-			var body string
-			if nextPos <= len(rest) {
-				body = string(rest[nextPos:])
-			}
-			fm := make(map[string]any)
-			if len(bytes.TrimSpace(fmBytes)) > 0 {
-				if !utf8.Valid(fmBytes) {
-					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: frontmatter contains invalid UTF-8 bytes", ErrInvalidUTF8)}
-				}
-				var root yaml.Node
-				if err := yaml.Unmarshal(fmBytes, &root); err != nil {
-					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidFrontmatter, err)}
-				}
-				if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
-					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: frontmatter must be a YAML mapping", ErrInvalidFrontmatter)}
-				}
-				if err := yaml.Unmarshal(fmBytes, &fm); err != nil {
-					return nil, body, lineNum + 1, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidFrontmatter, err)}
-				}
-			}
-			return fm, body, lineNum + 1, nil
+			return fmStart, fmStart + pos, fmStart + nextPos, lineNum + 1, true
 		}
 		if nl == -1 {
 			break
@@ -71,12 +57,42 @@ func ParseFrontmatter(raw []byte) (map[string]any, string, int, error) {
 	}
 
 	// Unclosed "---" is treated as normal Markdown content (e.g. thematic break).
-	return nil, string(raw), 1, nil
+	return 0, 0, baseOffset, 1, false
 }
 
-func trimOpeningDelimiter(raw []byte) ([]byte, bool) {
+// ParseFrontmatter splits optional YAML frontmatter delimited by --- at the start of raw.
+// Returns (frontmatterMap, body, bodyStartLine1Based, error).
+// When no frontmatter is present, returns (nil, string(raw), 1, nil).
+func ParseFrontmatter(raw []byte) (map[string]any, string, int, error) {
+	fmStart, fmEnd, bodyStart, bodyLineOffset, hasFM := SplitFrontmatterBounds(raw)
+	if !hasFM {
+		return nil, string(raw[bodyStart:]), 1, nil
+	}
+
+	fmBytes := raw[fmStart:fmEnd]
+	body := string(raw[bodyStart:])
+	fm := make(map[string]any)
+	if len(bytes.TrimSpace(fmBytes)) > 0 {
+		if !utf8.Valid(fmBytes) {
+			return nil, body, bodyLineOffset, &Error{Err: fmt.Errorf("%w: frontmatter contains invalid UTF-8 bytes", ErrInvalidUTF8)}
+		}
+		var root yaml.Node
+		if err := yaml.Unmarshal(fmBytes, &root); err != nil {
+			return nil, body, bodyLineOffset, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidFrontmatter, err)}
+		}
+		if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+			return nil, body, bodyLineOffset, &Error{Err: fmt.Errorf("%w: frontmatter must be a YAML mapping", ErrInvalidFrontmatter)}
+		}
+		if err := yaml.Unmarshal(fmBytes, &fm); err != nil {
+			return nil, body, bodyLineOffset, &Error{Err: fmt.Errorf("%w: %w", ErrInvalidFrontmatter, err)}
+		}
+	}
+	return fm, body, bodyLineOffset, nil
+}
+
+func matchOpeningDelimiter(raw []byte) ([]byte, int, bool) {
 	if !bytes.HasPrefix(raw, []byte("---")) {
-		return nil, false
+		return nil, 0, false
 	}
 	rest := raw[3:]
 	// Allow trailing spaces/tabs before newline on opening delimiter line.
@@ -88,9 +104,10 @@ func trimOpeningDelimiter(raw []byte) ([]byte, bool) {
 		i++
 	}
 	if i < len(rest) && rest[i] == '\n' {
-		return rest[i+1:], true
+		consumed := 3 + i + 1
+		return raw[consumed:], consumed, true
 	}
-	return nil, false
+	return nil, 0, false
 }
 
 // CoerceScalar converts a YAML v3 scalar value into a trimmed string representation.

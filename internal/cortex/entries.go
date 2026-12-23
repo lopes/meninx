@@ -29,6 +29,140 @@ type EntryIssue struct {
 	Message string
 }
 
+// EntryInlineTagLine identifies the exact 1-based line and raw byte range of an
+// entry's inline_tags_prefix metadata line within a document body.
+type EntryInlineTagLine struct {
+	EntryDate string
+	Line      int    // 1-based file line number
+	StartByte int    // byte offset in body
+	EndByte   int    // byte offset in body (excluding trailing \r\n or \n)
+	LineEnd   int    // byte offset in body immediately after trailing \n (or len(body) if EOF)
+	RawLine   string // line contents excluding trailing \r\n or \n
+	LineBreak string // "\r\n", "\n", or ""
+	Tags      []string
+}
+
+// FindEntryInlineTagLines locates every matched inline_tags_prefix line in body
+// using the exact same heading and fenced-code-block rules as ParseEntries.
+func FindEntryInlineTagLines(body string, bodyLineOffset int, rules config.EntryRules) []EntryInlineTagLine {
+	if !rules.Enabled() || rules.InlineTagsPrefix == "" || body == "" {
+		return nil
+	}
+	headingRe, err := regexp.Compile(rules.HeadingPattern)
+	if err != nil {
+		return nil
+	}
+	lineOffset := 0
+	if bodyLineOffset > 1 {
+		lineOffset = bodyLineOffset - 1
+	}
+	dateGroup := 1
+	if rules.DateGroup != nil {
+		dateGroup = *rules.DateGroup
+	}
+
+	var out []EntryInlineTagLine
+	var fenceChar byte
+	var fenceLen int
+	inEntry := false
+	awaitingFirstNonEmpty := false
+	curDate := ""
+
+	pos := 0
+	lineIdx := 0
+	for pos < len(body) {
+		lineStart := pos
+		nl := strings.IndexByte(body[pos:], '\n')
+		var rawWithCR, lineBreak string
+		var lineEnd int
+		if nl == -1 {
+			rawWithCR = body[pos:]
+			lineEnd = len(body)
+		} else {
+			rawWithCR = body[pos : pos+nl]
+			lineEnd = pos + nl + 1
+			lineBreak = "\n"
+		}
+		rawLine := rawWithCR
+		if strings.HasSuffix(rawLine, "\r") {
+			rawLine = rawLine[:len(rawLine)-1]
+			lineBreak = "\r" + lineBreak
+		}
+		endByte := lineStart + len(rawLine)
+		lineNum := lineIdx + 1 + lineOffset
+
+		isFenceLine := false
+		if ch, n, isFence := parseCodeFence(rawLine); isFence {
+			isFenceLine = true
+			if fenceLen == 0 {
+				fenceChar = ch
+				fenceLen = n
+			} else if ch == fenceChar && n >= fenceLen && isClosingFence(rawLine, ch, n) {
+				fenceChar = 0
+				fenceLen = 0
+			}
+		}
+
+		if !isFenceLine && fenceLen == 0 {
+			if level, normalized, isHeading := parseATXHeading(rawLine); isHeading {
+				if level == 2 {
+					if m := headingRe.FindStringSubmatch(normalized); m != nil {
+						curDate = ""
+						if dateGroup > 0 && dateGroup < len(m) {
+							curDate = strings.TrimSpace(m[dateGroup])
+						}
+						inEntry = true
+						awaitingFirstNonEmpty = true
+					} else {
+						inEntry = false
+						awaitingFirstNonEmpty = false
+					}
+					pos = lineEnd
+					lineIdx++
+					continue
+				} else if level == 1 {
+					inEntry = false
+					awaitingFirstNonEmpty = false
+					pos = lineEnd
+					lineIdx++
+					continue
+				}
+			}
+		}
+
+		if inEntry && awaitingFirstNonEmpty {
+			trimmed := strings.TrimSpace(rawLine)
+			if trimmed != "" {
+				awaitingFirstNonEmpty = false
+				if strings.HasPrefix(trimmed, rules.InlineTagsPrefix) {
+					rest := strings.TrimSpace(strings.TrimPrefix(trimmed, rules.InlineTagsPrefix))
+					var tags []string
+					for _, part := range strings.Split(rest, ",") {
+						if t := strings.TrimSpace(part); t != "" {
+							tags = append(tags, t)
+						}
+					}
+					out = append(out, EntryInlineTagLine{
+						EntryDate: curDate,
+						Line:      lineNum,
+						StartByte: lineStart,
+						EndByte:   endByte,
+						LineEnd:   lineEnd,
+						RawLine:   rawLine,
+						LineBreak: lineBreak,
+						Tags:      tags,
+					})
+				}
+			}
+		}
+
+		pos = lineEnd
+		lineIdx++
+	}
+
+	return out
+}
+
 // ParseEntries splits body into dated entries per EntryRules and returns both entries and issues.
 // bodyLineOffset is the 1-based file line number where body begins (values <= 1 default to 1).
 func ParseEntries(

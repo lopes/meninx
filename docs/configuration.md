@@ -64,8 +64,15 @@ Mutually exclusive file admission policy. `.git` and `.git/**` are always exclud
 
 | Field | Type | Default | Semantics |
 | :--- | :--- | :--- | :--- |
-| `delimiter` | `string` | `":"` | Separator for hierarchical tag domains (e.g., `systems:queues` with `":"`, or `systems/queues` with `"/"`). Used by `--tag`, `tag:` search queries, tag trees, and domain stats. |
-| `inline_hashtags` | `bool` | `false` | When `true`, also extracts `#tag` tokens from prose outside code blocks, inline code, raw HTML, and images. |
+| `delimiter` | `string` | `":"` | Separator for hierarchical tag domains (e.g., `systems:queues` with `":"`, or `systems/queues` with `"/"`). Used by `--tag`, `tag:` search queries, `meninx tag --prefix`, tag trees, and domain stats. |
+| `inline_hashtags` | `bool` | `false` | When `true`, also extracts `#tag` tokens from prose outside code blocks, inline code, raw HTML, and images. (`meninx tag` never auto-patches prose `#hashtags`; it emits `file:line` manual-review warnings instead.) |
+
+`meninx tag rename <old> <new>` and `meninx tag remove <tag>` (with optional `--prefix`, `-c`, `--diff`, `--force`, `--json`) plan read-only, byte-preserving patches across YAML frontmatter `tags:` and configured journal `entries.inline_tags_prefix` lines, gate on newly introduced rule errors, and report `config_drift` advisories for stale `allowed_values`, `workflow_tags`, `pattern`, and `orphans.exempt_tags` entries without ever modifying `config.yaml`:
+
+```bash
+meninx tag rename --prefix systems infra                  # read-only preview + rule/drift checks
+meninx tag rename --prefix systems infra --diff | git apply  # apply from cortex root (or `patch -p1`)
+```
 
 ---
 

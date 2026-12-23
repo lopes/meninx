@@ -801,25 +801,78 @@ func (v *Cortex) loadDocument(t docTask) (*Document, error) {
 	if err != nil {
 		return nil, &Error{Path: t.relPath, Err: fmt.Errorf("%w: %w", ErrRead, err)}
 	}
+	return parseDocumentBytes(
+		v.Config,
+		t.col,
+		t.relPath,
+		t.relToCol,
+		t.relSlug,
+		t.slug,
+		t.bundleDir,
+		t.bundleFiles,
+		info.ModTime(),
+		info.Size(),
+		raw,
+	)
+}
+
+// ReindexDocument re-parses an existing Document from proposed raw bytes purely in memory
+// (zero filesystem access), preserving collection, path, and bundle metadata.
+func ReindexDocument(cfg *config.Config, orig *Document, newRaw []byte) (*Document, error) {
+	if cfg == nil || orig == nil {
+		return nil, fmt.Errorf("reindex document: nil config or document")
+	}
+	col := cfg.Collections[orig.Collection]
+	if col == nil {
+		return nil, fmt.Errorf("reindex document %q: unknown collection %q", orig.RelPath, orig.Collection)
+	}
+	return parseDocumentBytes(
+		cfg,
+		col,
+		orig.RelPath,
+		orig.RelToCollection,
+		orig.RelSlug,
+		orig.Slug,
+		orig.BundleDir,
+		orig.BundleFiles,
+		orig.ModTime,
+		int64(len(newRaw)),
+		newRaw,
+	)
+}
+
+func parseDocumentBytes(
+	cfg *config.Config,
+	col *config.CollectionConfig,
+	relPath string,
+	relToCol string,
+	relSlug string,
+	slug string,
+	bundleDir string,
+	bundleFiles []BundleFile,
+	modTime time.Time,
+	size int64,
+	raw []byte,
+) (*Document, error) {
 	if !utf8.Valid(raw) {
-		return nil, &Error{Path: t.relPath, Err: fmt.Errorf("%w: document contains invalid UTF-8 bytes", ErrInvalidUTF8)}
+		return nil, &Error{Path: relPath, Err: fmt.Errorf("%w: document contains invalid UTF-8 bytes", ErrInvalidUTF8)}
 	}
 
-	effRules := t.col.EffectiveRules(t.relToCol)
+	effRules := col.EffectiveRules(relToCol)
 	fm, body, bodyLineOffset, fmErr := ParseFrontmatter(raw)
 
-	astInfo := ExtractMarkdownAST(body, bodyLineOffset, effRules.Markers.Track, v.Config.Tags.InlineHashtags)
+	astInfo := ExtractMarkdownAST(body, bodyLineOffset, effRules.Markers.Track, cfg.Tags.InlineHashtags)
 
 	doc := &Document{
-		Collection:      t.col.Name,
-		RelPath:         t.relPath,
-		RelToCollection: t.relToCol,
-		RelSlug:         t.relSlug,
-		Slug:            t.slug,
-		BundleDir:       t.bundleDir,
-		BundleFiles:     t.bundleFiles,
-		ModTime:         info.ModTime(),
-		Size:            info.Size(),
+		Collection:      col.Name,
+		RelPath:         relPath,
+		RelToCollection: relToCol,
+		RelSlug:         relSlug,
+		Slug:            slug,
+		BundleDir:       bundleDir,
+		BundleFiles:     bundleFiles,
+		ModTime:         modTime,
+		Size:            size,
 		RawContent:      raw,
 		HasFrontmatter:  fm != nil,
 		Frontmatter:     fm,
@@ -831,11 +884,11 @@ func (v *Cortex) loadDocument(t docTask) (*Document, error) {
 		Markers:         astInfo.Markers,
 		WordCount:       CountProseWords(body, effRules.WordCount.ExcludeSections),
 		EffectiveRules:  effRules,
-		MatchesOverride: t.col.MatchesAnyOverride(t.relToCol),
+		MatchesOverride: col.MatchesAnyOverride(relToCol),
 	}
 
-	if t.col.CountListSection != "" {
-		doc.ListSectionCount = astInfo.SectionListItems[strings.TrimSpace(t.col.CountListSection)]
+	if col.CountListSection != "" {
+		doc.ListSectionCount = astInfo.SectionListItems[strings.TrimSpace(col.CountListSection)]
 	}
 
 	// Title: frontmatter title > first H1 > slug.
@@ -849,7 +902,7 @@ func (v *Cortex) loadDocument(t docTask) (*Document, error) {
 			}
 		}
 		if doc.Title == "" {
-			doc.Title = t.slug
+			doc.Title = slug
 		}
 	}
 	if desc, ok := CoerceScalar(fm["description"]); ok {
@@ -939,9 +992,9 @@ func (v *Cortex) loadDocument(t docTask) (*Document, error) {
 	if effRules.Entries.Enabled() {
 		period, _ := CoerceScalar(fm["period"])
 		if period == "" {
-			period = t.slug
+			period = slug
 		}
-		doc.Entries, doc.EntryIssues = ParseEntries(body, bodyLineOffset, period, t.col.Name, t.relPath, effRules.Entries, effRules.Markers.Track, v.Config.Tags.InlineHashtags, effRules.Links.IgnorePrefixes)
+		doc.Entries, doc.EntryIssues = ParseEntries(body, bodyLineOffset, period, col.Name, relPath, effRules.Entries, effRules.Markers.Track, cfg.Tags.InlineHashtags, effRules.Links.IgnorePrefixes)
 	}
 
 	return doc, nil

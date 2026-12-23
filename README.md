@@ -137,6 +137,7 @@ Every command supports `--config <path>`, collection-scoped commands support `-c
 | `meninx inspect <path\|slug>` | Deep single-document inspection (frontmatter, links, headings, diagnostics, assets) | `--json` |
 | `meninx config` | Introspect active cortex config, scope, serve/build settings, collections, and rules | `-c`, `--json` |
 | `meninx new <collection> [target]` | Exclusive-create Markdown scaffold (`O_CREATE\|O_EXCL`) | `--dry-run`, `--json` |
+| `meninx tag <rename\|remove>` | Read-only bulk tag refactor planner (unified diff for `git apply` or JSON plan) | `-c`, `--prefix`, `--diff`, `--force`, `--json` |
 | `meninx version` | Print binary version | `--json` |
 
 ---

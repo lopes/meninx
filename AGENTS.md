@@ -12,7 +12,7 @@ Authoritative design philosophy and reference: [MANIFESTO.md](MANIFESTO.md) and 
    - `github.com/fsnotify/fsnotify`
    Do not add any other external Go module without explicit approval (enforced by [arch_test.go](arch_test.go)).
 3. **Strictly non-extensible:** Closed typed YAML rule catalog and fixed built-in site HTML only—no plugins, user HTML templates, shortcodes, scripting, webhooks, or custom rule DSLs.
-4. **Strictly non-mutating on existing cortex files:** `serve`, `search`, `list`, `stats`, `check`, `inspect`, `config`, and `graph` are read-only. `new` uses `O_CREATE|O_EXCL` and never overwrites or appends to existing files. `build` writes exclusively inside its validated `out_dir` target while keeping all cortex source files read-only.
+4. **Strictly non-mutating on existing cortex files:** `serve`, `search`, `list`, `stats`, `check`, `inspect`, `config`, `graph`, and `tag` are read-only (`tag` emits unified diffs / JSON plans for `git apply` without modifying disk). `new` uses `O_CREATE|O_EXCL` and never overwrites or appends to existing files. `build` writes exclusively inside its validated `out_dir` target while keeping all cortex source files read-only.
 5. **Ephemeral, offline HTML workspace (`serve` & `serve --site`):** Loopback `127.0.0.1` default, `GET`/`HEAD` (+ SSE in workspace mode) only, strict offline CSP (`default-src 'self'`, `script-src 'self'`), `filepath.EvalSymlinks` confinement to cortex root, vendored `//go:embed` frontend assets, zero generated HTML on disk.
 6. **Synthetic fixtures only:** All tests, fixtures, and documentation must use synthetic RFC 5737 / `example.com` / dummy slugs. Never copy private cortex content or workstation paths into this repository (enforced by [hygiene_test.go](hygiene_test.go)).
 
@@ -20,7 +20,7 @@ Authoritative design philosophy and reference: [MANIFESTO.md](MANIFESTO.md) and 
 
 ## 2. Package Map & Inward Layer Boundaries
 
-Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strictly inward; no core package may import `net/http` or `internal/server`, and `internal/server` may never import `internal/scaffold`.
+Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strictly inward; no core package may import `net/http` or `internal/server`, and `internal/server` may never import `internal/scaffold` or `internal/tagops`.
 
 | Path | Layer & Responsibility | Allowed Imports |
 | :--- | :--- | :--- |
@@ -34,16 +34,17 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
 | [`internal/render/`](internal/render/) | **Markdown Renderer:** Goldmark pipeline (GFM, Unicode GitHub-style heading IDs, Typographer-aware alerts, TOC, direct Chroma CSS-class renderer, Mermaid, KaTeX passthrough, conditional `HasMath`/`HasMermaid`, `allow_unsafe_html`). | `internal/cortex`, pure stdlib (no `os`, `os/exec`, `net/http`), `goldmark`, `chroma/v2`. |
 | [`internal/rules/`](internal/rules/) | **Rule Engine:** Closed declarative rule evaluator, `--staged` / collection filtering, diagnostics. | `internal/config`, `internal/cortex`, `internal/graph`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
 | [`internal/insights/`](internal/insights/) | **Cortex Insights:** Pure shared analytics (hubs, orphans, weak links, attention docs, word/link histograms, tag domains, collection summaries) consumed identically by CLI and HTTP server. | `internal/config`, `internal/cortex`, `internal/graph`, `internal/rules`, pure stdlib (no `os`, `os/exec`, `net/http`). Zero third-party imports. |
+| [`internal/tagops/`](internal/tagops/) | **Read-Only Tag Refactor Planner:** Byte-preserving YAML frontmatter `tags:` and journal `entries.inline_tags_prefix` diff planner (`rename`/`remove`, `--prefix`, merge-dedup), in-memory pre-flight rule gating, `config.yaml` drift advisories, manual prose `#hashtag` warnings, Myers unified diff, typed `*tagops.Error`. | `internal/{config,cortex,graph,rules}`, `go.yaml.in/yaml/v3`, pure stdlib (no `os`, `os/exec`, `net/http`). |
 | [`internal/site/`](internal/site/) | **Static Site Builder:** Opt-in allowlist assembly, unconditional private/draft link isolation, route/tag collision detection, asset & BYO stylesheet/font copying, conditional self-hosted KaTeX/Mermaid, deterministic RSS 2.0 & sitemap, fixed semantic HTML templates, safe write-then-prune disk writer, typed `*site.Error`. | `internal/{config,cortex,graph,render}`, `web`, stdlib (no `net/http`, `os/exec`). Zero third-party imports. |
-| [`internal/server/`](internal/server/) | **Offline HTTP Workspace & Site Preview:** Loopback HTTP workspace (`Server`), lightweight RAM-only static site preview (`SiteServer` for `serve --site`), JSON APIs, confined user CSS & local image serving, `fsnotify` reload. | `internal/{config,cortex,gitmeta,graph,insights,render,rules,search,site}`, `web`, stdlib (no `os/exec`), `fsnotify`. **Never imports `internal/scaffold`.** |
-| [`cmd/meninx/`](cmd/meninx/) | **CLI Entrypoint:** Flag parsing, command dispatch, deterministic exit codes, `--json` error envelope (`{"ok": false, ...}`). | `internal/{config,cortex,gitmeta,graph,insights,rules,scaffold,search,server,site}`, stdlib (no `net/http`). Zero third-party imports. |
+| [`internal/server/`](internal/server/) | **Offline HTTP Workspace & Site Preview:** Loopback HTTP workspace (`Server`), lightweight RAM-only static site preview (`SiteServer` for `serve --site`), JSON APIs, confined user CSS & local image serving, `fsnotify` reload. | `internal/{config,cortex,gitmeta,graph,insights,render,rules,search,site}`, `web`, stdlib (no `os/exec`), `fsnotify`. **Never imports `internal/scaffold` or `internal/tagops`.** |
+| [`cmd/meninx/`](cmd/meninx/) | **CLI Entrypoint:** Flag parsing, command dispatch, deterministic exit codes, `--json` error envelope (`{"ok": false, ...}`). | `internal/{config,cortex,gitmeta,graph,insights,rules,scaffold,search,server,site,tagops}`, stdlib (no `net/http`). Zero third-party imports. |
 
 ---
 
 ## 3. Golden Rules
 
 1. **Never Crash on Hostile Input + Strict `--json` Error Contract:**
-   - Malformed/non-mapping YAML, invalid UTF-8 bytes, symlink escapes, private link leaks, route collisions, and missing paths must return typed domain errors (`*config.Error`, `*cortex.Error`, `*scaffold.Error`, `*site.Error`)—never unhandled panics.
+   - Malformed/non-mapping YAML, invalid UTF-8 bytes, symlink escapes, private link leaks, route collisions, and missing paths must return typed domain errors (`*config.Error`, `*cortex.Error`, `*scaffold.Error`, `*site.Error`, `*tagops.Error`)—never unhandled panics.
    - Whenever `--json` (or `graph --format json`) is active, every failure exit path must emit valid JSON on `stdout` (`{"ok": false, "command": "...", "error": "..."}`) before exiting deterministically (`1` for rule/scaffold/build/runtime failures, `2` for flag/config/usage/load errors).
    - Prove every parser or CLI hardening fix with a table-driven test in [cmd/meninx/adversarial_test.go](cmd/meninx/adversarial_test.go).
 2. **Strict Test-Driven Development (`Red -> Green -> Refactor`):**
@@ -55,6 +56,7 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
      - `meninx stats [-c <col>] [--tags] [--links] [--insights] --json` — Cortex health summary, hubs, orphans, weak links, outliers, histograms, and tag domains (shared via `internal/insights`).
      - `meninx list [-c <col>] [--tag ...] [--min-links N] [--max-links N] [--limit N] [--draft|--orphan|--has-errors|--has-warnings|--has-markers] [--entries] --json` — Filterable, sortable inventory.
      - `meninx build [--out <dir>] [--clean] [--drafts] [--base-url <url>] --json` — Build configured public collections & standalone pages into a deterministic static site.
+     - `meninx tag <rename <old> <new>|remove <tag>> [--prefix] [-c <col>] [--diff] [--force] [--json]` — Read-only bulk tag refactoring planner emitting unified diffs (`| git apply`) or JSON plans with pre-flight rule validation and `config.yaml` drift advisories.
      - `meninx search <query> [--entries] [--regex] --json` · `meninx graph --format json` · `meninx check [--staged] --json` · `meninx new <col> [target] [--dry-run] --json`.
 4. **Minimalist Dependency Gate:**
    - Solve problems with the Go standard library first. Never add a module to `go.mod` without explicit maintainer approval; [arch_test.go](arch_test.go) fails `go test` on any unapproved direct dependency or third-party import.

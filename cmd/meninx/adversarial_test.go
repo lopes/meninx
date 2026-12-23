@@ -565,7 +565,7 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 	})
 
 	t.Run("subcommand --help exits 0", func(t *testing.T) {
-		for _, sub := range []string{"check", "list", "stats", "search", "graph", "inspect", "config", "new", "build", "serve"} {
+		for _, sub := range []string{"check", "list", "stats", "search", "graph", "inspect", "config", "new", "build", "serve", "tag"} {
 			var out, errBuf bytes.Buffer
 			code := run([]string{sub, "--help"}, &out, &errBuf, root)
 			if code != 0 {
@@ -637,6 +637,94 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 		errBuf.Reset()
 		if code := run([]string{"serve", "--site", "--dry-run"}, &out, &errBuf, buildRoot); code != 1 {
 			t.Fatalf("serve --site on private link leak exited %d, want 1", code)
+		}
+	})
+
+	t.Run("tag adversarial flags, validation gating, and JSON envelopes", func(t *testing.T) {
+		badTagCases := []struct {
+			name       string
+			args       []string
+			wantCode   int
+			wantSubstr string
+		}{
+			{name: "missing_action", args: []string{"tag", "--json"}, wantCode: 2, wantSubstr: "usage"},
+			{name: "unknown_action", args: []string{"tag", "merge", "a", "b", "--json"}, wantCode: 2, wantSubstr: "unknown tag action"},
+			{name: "rename_missing_new", args: []string{"tag", "rename", "eng:queues", "--json"}, wantCode: 2, wantSubstr: "usage"},
+			{name: "remove_extra_arg", args: []string{"tag", "remove", "eng:queues", "extra", "--json"}, wantCode: 2, wantSubstr: "usage"},
+			{name: "diff_and_json_conflict", args: []string{"tag", "rename", "eng:queues", "eng:new", "--diff", "--json"}, wantCode: 2, wantSubstr: "--diff and --json"},
+			{name: "unknown_collection", args: []string{"tag", "rename", "eng:queues", "eng:new", "-c", "ghost", "--json"}, wantCode: 2, wantSubstr: "unknown collection"},
+			{name: "identical_tags", args: []string{"tag", "rename", "eng:queues", "eng:queues", "--json"}, wantCode: 2, wantSubstr: "identical"},
+			{name: "dangling_delimiter_prefix", args: []string{"tag", "rename", "--prefix", ":", "eng", "--json"}, wantCode: 2, wantSubstr: "empty"},
+			{name: "invalid_utf8_arg", args: []string{"tag", "rename", string([]byte{0xff, 0xfe}), "eng:new", "--json"}, wantCode: 2, wantSubstr: "UTF-8"},
+			{name: "preflight_rule_violation_blocked", args: []string{"tag", "rename", "eng:queues", "bad:queues", "--json"}, wantCode: 1, wantSubstr: "rule error"},
+			{name: "remove_last_required_tag_blocked", args: []string{"tag", "remove", "eng:queues", "-c", "notes", "--json"}, wantCode: 1, wantSubstr: "rule error"},
+		}
+		for _, tc := range badTagCases {
+			t.Run(tc.name, func(t *testing.T) {
+				var out, errBuf bytes.Buffer
+				code := run(tc.args, &out, &errBuf, root)
+				env := assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, tc.wantCode, tc.wantSubstr)
+				if env.Command != "tag" {
+					t.Fatalf("expected command=tag, got %+v", env)
+				}
+			})
+		}
+
+		// Pre-flight failure in --diff mode MUST emit 0 bytes on stdout and exit 1!
+		var out, errBuf bytes.Buffer
+		code := run([]string{"tag", "rename", "eng:queues", "bad:queues", "--diff"}, &out, &errBuf, root)
+		if code != 1 {
+			t.Fatalf("expected exit 1 on blocked --diff, got %d (stderr=%s)", code, errBuf.String())
+		}
+		if out.Len() != 0 {
+			t.Fatalf("blocked --diff must emit 0 bytes on stdout, got:\n%s", out.String())
+		}
+		if !strings.Contains(errBuf.String(), "--force") {
+			t.Fatalf("expected --force hint on stderr, got:\n%s", errBuf.String())
+		}
+
+		// Same refactor with --force --diff emits pure patch on stdout and exits 0!
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"tag", "rename", "eng:queues", "bad:queues", "--diff", "--force"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("expected exit 0 with --force --diff, got %d (stderr=%s)", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "diff --git a/notes/alpha-note.md") {
+			t.Fatalf("expected unified diff on stdout with --force, got:\n%s", out.String())
+		}
+		if !strings.Contains(errBuf.String(), "ERROR [tags]") {
+			t.Fatalf("expected rule diagnostic warning on stderr with --force, got:\n%s", errBuf.String())
+		}
+
+		// Subcommand help works for rename and remove actions too.
+		for _, helpArgs := range [][]string{
+			{"tag", "rename", "--help"},
+			{"tag", "remove", "--help"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if c := run(helpArgs, &out, &errBuf, root); c != 0 {
+				t.Fatalf("%v exited %d, want 0 (stderr=%s)", helpArgs, c, errBuf.String())
+			}
+		}
+
+		// Symlink escaping cortex root is excluded by cortex.Load confinement.
+		outside := t.TempDir()
+		if err := os.WriteFile(filepath.Join(outside, "escape.md"), []byte("---\ntitle: Escape\ntags: [eng:queues]\n---\nSecret.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, "escape.md"), filepath.Join(root, "notes", "escaped-note.md")); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"tag", "rename", "eng:queues", "eng:safe", "--diff"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("expected exit 0 with confined symlink, got %d (stderr=%s)", code, errBuf.String())
+		}
+		if strings.Contains(out.String(), "escaped-note.md") {
+			t.Fatalf("escaped symlink must never appear in tag diff:\n%s", out.String())
 		}
 	})
 }

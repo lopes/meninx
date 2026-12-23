@@ -798,3 +798,122 @@ func TestCLIBuildAndServeSiteEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+func TestCLITagRefactorE2E(t *testing.T) {
+	root := makeSyntheticCLICortex(t)
+
+	// Record original bytes of alpha-note.md to prove read-only commands never mutate disk.
+	alphaPath := filepath.Join(root, "notes", "alpha-note.md")
+	origAlpha, err := os.ReadFile(alphaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("default preview summary does not mutate disk", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"tag", "rename", "eng:queues", "eng:pipelines"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("tag rename exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "notes/alpha-note.md") ||
+			!strings.Contains(out.String(), "notes/beta-note.md") ||
+			!strings.Contains(out.String(), "journal/2026-12.md") ||
+			!strings.Contains(out.String(), "eng:queues -> eng:pipelines") {
+			t.Fatalf("unexpected preview output:\n%s", out.String())
+		}
+		afterAlpha, err := os.ReadFile(alphaPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(origAlpha, afterAlpha) {
+			t.Fatalf("meninx tag mutated files on disk!")
+		}
+	})
+
+	t.Run("--json returns complete structured plan with diff", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"tag", "rename", "eng:queues", "eng:pipelines", "-c", "notes", "--json"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("tag rename --json exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var payload struct {
+			OK           bool   `json:"ok"`
+			Operation    string `json:"operation"`
+			Collection   string `json:"collection"`
+			FilesChanged int    `json:"files_changed"`
+			TagsChanged  int    `json:"tags_changed"`
+			Diff         string `json:"diff"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+		}
+		if !payload.OK || payload.Operation != "rename" || payload.Collection != "notes" || payload.FilesChanged != 2 || payload.TagsChanged != 2 {
+			t.Fatalf("unexpected JSON plan: %+v", payload)
+		}
+		if !strings.Contains(payload.Diff, "diff --git a/notes/alpha-note.md b/notes/alpha-note.md") {
+			t.Fatalf("missing diff in JSON payload:\n%s", payload.Diff)
+		}
+		if strings.Contains(payload.Diff, "journal/2026-12.md") {
+			t.Fatalf("-c notes leaked journal file into diff:\n%s", payload.Diff)
+		}
+	})
+
+	t.Run("--diff pipes cleanly into git apply and passes meninx check", func(t *testing.T) {
+		// Initialize git repo for git apply verification.
+		runGit := func(args ...string) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = root
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+			}
+		}
+		runGit("init", "-q")
+		runGit("config", "user.email", "test@example.com")
+		runGit("config", "user.name", "Synthetic Test")
+		runGit("add", ".")
+		runGit("commit", "-q", "--no-gpg-sign", "-m", "baseline")
+
+		var out, errBuf bytes.Buffer
+		code := run([]string{"tag", "rename", "--prefix", "eng", "sec", "--diff"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("tag rename --prefix --diff exited %d: stderr=%s", code, errBuf.String())
+		}
+		if out.Len() == 0 {
+			t.Fatalf("expected non-empty unified diff")
+		}
+
+		applyCmd := exec.Command("git", "apply", "-")
+		applyCmd.Dir = root
+		applyCmd.Stdin = bytes.NewReader(out.Bytes())
+		if applyOut, err := applyCmd.CombinedOutput(); err != nil {
+			t.Fatalf("git apply failed: %v\n%s\ndiff:\n%s", err, string(applyOut), out.String())
+		}
+
+		// After applying valid eng -> sec rename, meninx check must pass with 0 errors!
+		out.Reset()
+		errBuf.Reset()
+		checkCode := run([]string{"check", "--json"}, &out, &errBuf, root)
+		if checkCode != 0 {
+			t.Fatalf("meninx check failed after applying patch (code=%d):\n%s\n%s", checkCode, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("remove tag with -- and no-op returns exit 0", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"tag", "remove", "--json", "--", "-nonexistent-tag"}, &out, &errBuf, root)
+		if code != 0 {
+			t.Fatalf("no-op tag remove exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var payload struct {
+			OK           bool   `json:"ok"`
+			FilesChanged int    `json:"files_changed"`
+			Diff         string `json:"diff"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
+		}
+		if !payload.OK || payload.FilesChanged != 0 || payload.Diff != "" {
+			t.Fatalf("unexpected no-op payload: %+v", payload)
+		}
+	})
+}

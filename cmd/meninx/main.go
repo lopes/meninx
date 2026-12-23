@@ -99,6 +99,8 @@ func run(args []string, stdout, stderr io.Writer, workDir string) int {
 		return runConfig(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "new":
 		return runNew(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
+	case "tag":
+		return runTag(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "build":
 		return runBuild(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "serve":
@@ -194,6 +196,7 @@ Commands:
   inspect    Deep single-document inspection (metadata, links, headings, rules)
   config     Introspect active cortex configuration, collections, and rules
   new        Scaffold a new document via exclusive create (O_CREATE|O_EXCL)
+  tag        Plan read-only bulk tag refactors (rename/remove) as unified diffs or JSON
   build      Build configured public collections into a deterministic static site
   serve      Start ephemeral offline workspace (or --site static preview) on 127.0.0.1
   version    Print version
