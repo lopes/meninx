@@ -112,21 +112,22 @@ type siteAssets struct {
 }
 
 type sitePlan struct {
-	Title         string
-	Description   string
-	Author        string
-	Language      string
-	BaseURL       string
-	Image         string
-	Favicon       string
-	Logo          string
-	Footer        string
-	CFBeaconToken string
-	PageSize      int
-	HasMath       bool
-	HasMermaid    bool
-	Posts         []*builtPost
-	Pages         []*builtPage
-	Tags          []*tagArchive
-	Assets        siteAssets
+	Title            string
+	Description      string
+	Author           string
+	Language         string
+	BaseURL          string
+	Image            string
+	Favicon          string
+	Logo             string
+	Footer           string
+	CFBeaconToken    string
+	CFBeaconEndpoint string
+	PageSize         int
+	HasMath          bool
+	HasMermaid       bool
+	Posts            []*builtPost
+	Pages            []*builtPage
+	Tags             []*tagArchive
+	Assets           siteAssets
 }

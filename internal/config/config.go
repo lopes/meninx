@@ -185,10 +185,14 @@ type BuildAnalyticsConfig struct {
 
 // CloudflareAnalyticsConfig configures Cloudflare Web Analytics manual beacon injection.
 type CloudflareAnalyticsConfig struct {
-	Token string `yaml:"token" json:"token"`
+	Token    string `yaml:"token" json:"token"`
+	Endpoint string `yaml:"endpoint" json:"endpoint,omitempty"`
 }
 
-var reCFBeaconToken = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
+var (
+	reCFBeaconToken        = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
+	reCFBeaconRelativePath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]{1,128}$`)
+)
 
 // CloudflareBeaconToken returns the validated Cloudflare Web Analytics beacon token, or "".
 func (b *BuildConfig) CloudflareBeaconToken() string {
@@ -196,6 +200,40 @@ func (b *BuildConfig) CloudflareBeaconToken() string {
 		return ""
 	}
 	return b.Analytics.Cloudflare.Token
+}
+
+// CloudflareBeaconEndpoint returns the optional validated Cloudflare RUM send endpoint, or "".
+func (b *BuildConfig) CloudflareBeaconEndpoint() string {
+	if b == nil || b.Analytics == nil || b.Analytics.Cloudflare == nil {
+		return ""
+	}
+	return b.Analytics.Cloudflare.Endpoint
+}
+
+func validateCFBeaconEndpoint(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("build.analytics.cloudflare.endpoint must not contain control characters")
+		}
+	}
+	if strings.ContainsAny(trimmed, " \t'\"\\<>") {
+		return "", fmt.Errorf("build.analytics.cloudflare.endpoint contains disallowed characters")
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		if strings.HasPrefix(trimmed, "//") || strings.Contains(trimmed, "..") || !reCFBeaconRelativePath.MatchString(trimmed) {
+			return "", fmt.Errorf("build.analytics.cloudflare.endpoint %q must be a clean root-relative path (e.g. /cdn-cgi/rum) or https:// URL", raw)
+		}
+		return trimmed, nil
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || strings.ToLower(u.Scheme) != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return "", fmt.Errorf("build.analytics.cloudflare.endpoint %q must be a clean root-relative path (e.g. /cdn-cgi/rum) or https:// URL", raw)
+	}
+	return trimmed, nil
 }
 
 // BuildPageConfig maps a document from an existing collection to a standalone public URL.
@@ -1056,6 +1094,12 @@ func (c *Config) validateBuild() error {
 				return fmt.Errorf("build.analytics.cloudflare.token must be 8-128 ASCII alphanumeric, underscore, or hyphen characters")
 			}
 			b.Analytics.Cloudflare.Token = tok
+
+			ep, err := validateCFBeaconEndpoint(b.Analytics.Cloudflare.Endpoint)
+			if err != nil {
+				return err
+			}
+			b.Analytics.Cloudflare.Endpoint = ep
 		}
 		if b.Analytics.Cloudflare == nil {
 			b.Analytics = nil

@@ -1655,4 +1655,18 @@ build:
 			t.Fatalf("%s unexpectedly included analytics beacon under DisableAnalytics=true", key)
 		}
 	}
+
+	// Optional same-origin endpoint (e.g. /cdn-cgi/rum for Cloudflare-proxied zones) emits send.to JSON cleanly.
+	cfgWithEndpoint := cfgYAML + "      endpoint: \"/cdn-cgi/rum\"\n"
+	wantEndpointTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `","send":{"to":"/cdn-cgi/rum"}}'></script>`
+	_, epArt, err := buildCortex(t, root, cfgWithEndpoint, Options{})
+	if err != nil {
+		t.Fatalf("Build(endpoint) failed: %v", err)
+	}
+	if !strings.Contains(string(epArt.Files["index.html"]), wantEndpointTag) {
+		t.Fatalf("index.html missing expected send.to beacon tag %q:\n%s", wantEndpointTag, string(epArt.Files["index.html"]))
+	}
+	if strings.Contains(string(epArt.Files["404.html"]), "data-cf-beacon") {
+		t.Fatalf("404.html leaked beacon when endpoint configured")
+	}
 }
