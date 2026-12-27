@@ -14,7 +14,7 @@ All contributions must preserve these core design contracts (mechanically enforc
 
 ## Development Workflow
 
-Requires Go 1.25+:
+Requires Go 1.27+:
 
 ```bash
 git config core.hooksPath .githooks   # enable offline pre-commit gate

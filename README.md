@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="go.mod"><img src="https://img.shields.io/badge/Go-%3E%3D1.25-00ADD8.svg" alt="Go Version"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-%3E%3D1.27-00ADD8.svg" alt="Go Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
   <a href="Makefile"><img src="https://img.shields.io/badge/CGO__ENABLED-0-057dbc.svg" alt="Static Binary: CGO_ENABLED=0"></a>
   <a href="https://github.com/lopes/meninx/actions/workflows/ci.yml"><img src="https://github.com/lopes/meninx/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -52,7 +52,7 @@ curl -fsSL "https://github.com/lopes/meninx/releases/download/v${VERSION}/meninx
 meninx --version
 ```
 
-**From source (Go 1.25+, `CGO_ENABLED=0`):**
+**From source (Go 1.27+, `CGO_ENABLED=0`):**
 
 ```bash
 CGO_ENABLED=0 go install github.com/lopes/meninx/cmd/meninx@latest
