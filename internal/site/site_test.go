@@ -1585,3 +1585,74 @@ build: { collections: ["posts"], base_url: "https://example.com/" }
 		}
 	})
 }
+
+func TestBuildAnalyticsCloudflareBeaconAnd404Exclusion(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/alpha/index.md", "---\ntitle: Alpha\ndate: 2026-01-10\ntags: [security]\n---\nAlpha body.\n")
+	writeFixture(t, root, "posts/beta/index.md", "---\ntitle: Beta\ndate: 2026-01-11\ntags: [security]\n---\nBeta body.\n")
+	writeFixture(t, root, "pages/about.md", "---\ntitle: About\n---\nAbout body.\n")
+
+	const token = "SYNTHETIC_TEST_CF_TOKEN_000001"
+	cfgYAML := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**", "pages/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    url_prefix: "/log/"
+  pages:
+    path: "pages"
+    layout: "flat"
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  page_size: 1
+  pages:
+    - { collection: "pages", slug: "about", url: "/about/", nav: "About" }
+  analytics:
+    cloudflare:
+      token: "` + token + `"
+`
+
+	wantTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `"}'></script>`
+
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	// Emitted on every normal HTML page (home, pagination, posts, standalone pages, tag archives).
+	for _, key := range []string{
+		"index.html",
+		"page/2/index.html",
+		"log/alpha/index.html",
+		"log/beta/index.html",
+		"about/index.html",
+		"tags/security/index.html",
+	} {
+		htmlStr := string(art.Files[key])
+		if !strings.Contains(htmlStr, wantTag) {
+			t.Errorf("%s missing expected Cloudflare beacon tag %q:\n%s", key, wantTag, htmlStr)
+		}
+	}
+
+	// Strictly omitted on 404.html to prevent crawler 404 noise from polluting RUM.
+	notFoundHTML := string(art.Files["404.html"])
+	if strings.Contains(notFoundHTML, "cloudflareinsights.com") || strings.Contains(notFoundHTML, "data-cf-beacon") {
+		t.Fatalf("404.html must never include Cloudflare Web Analytics beacon:\n%s", notFoundHTML)
+	}
+
+	// Suppressed everywhere when Options.DisableAnalytics is true (used by offline `serve --site`).
+	_, offlineArt, err := buildCortex(t, root, cfgYAML, Options{DisableAnalytics: true})
+	if err != nil {
+		t.Fatalf("Build(DisableAnalytics) failed: %v", err)
+	}
+	for key, body := range offlineArt.Files {
+		if strings.HasSuffix(key, ".html") && (strings.Contains(string(body), "cloudflareinsights.com") || strings.Contains(string(body), "data-cf-beacon")) {
+			t.Fatalf("%s unexpectedly included analytics beacon under DisableAnalytics=true", key)
+		}
+	}
+}

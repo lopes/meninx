@@ -32,8 +32,9 @@ func (e *Error) Unwrap() error {
 
 // Options configures a single in-memory static site build.
 type Options struct {
-	IncludeDrafts bool
-	BaseURL       string // Optional override of cfg.Build.BaseURL (validated origin-only)
+	IncludeDrafts    bool
+	BaseURL          string // Optional override of cfg.Build.BaseURL (validated origin-only)
+	DisableAnalytics bool   // Suppress external analytics beacons (e.g., offline `serve --site`)
 }
 
 // BuildStats captures deterministic build metrics for CLI text and --json reporting.
@@ -111,20 +112,21 @@ type siteAssets struct {
 }
 
 type sitePlan struct {
-	Title       string
-	Description string
-	Author      string
-	Language    string
-	BaseURL     string
-	Image       string
-	Favicon     string
-	Logo        string
-	Footer      string
-	PageSize    int
-	HasMath     bool
-	HasMermaid  bool
-	Posts       []*builtPost
-	Pages       []*builtPage
-	Tags        []*tagArchive
-	Assets      siteAssets
+	Title         string
+	Description   string
+	Author        string
+	Language      string
+	BaseURL       string
+	Image         string
+	Favicon       string
+	Logo          string
+	Footer        string
+	CFBeaconToken string
+	PageSize      int
+	HasMath       bool
+	HasMermaid    bool
+	Posts         []*builtPost
+	Pages         []*builtPage
+	Tags          []*tagArchive
+	Assets        siteAssets
 }

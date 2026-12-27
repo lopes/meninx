@@ -529,8 +529,12 @@ func runConfig(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 	}
 	fmt.Fprintln(stdout)
 	if out.Build != nil {
-		fmt.Fprintf(stdout, "Build:  collections=%s base_url=%s out_dir=%s\n",
+		fmt.Fprintf(stdout, "Build:  collections=%s base_url=%s out_dir=%s",
 			strings.Join(out.Build.Collections, ","), out.Build.BaseURL, out.Build.OutDir)
+		if out.Build.CloudflareBeaconToken() != "" {
+			fmt.Fprint(stdout, " analytics=cloudflare")
+		}
+		fmt.Fprintln(stdout)
 	}
 	fmt.Fprintf(stdout, "\n%-14s %-12s %-20s %-30s %s\n", "COLLECTION", "LAYOUT", "PATH", "REQUIRED FRONTMATTER", "FLAGS")
 	for _, c := range out.Collections {

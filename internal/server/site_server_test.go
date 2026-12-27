@@ -271,3 +271,36 @@ func TestSiteServerWatcherAtomicSwapAndErrorResilience(t *testing.T) {
 		t.Fatalf("expected previous valid Artifact to remain live after failed rebuild, got %d", rec.Code)
 	}
 }
+
+func TestSiteServerSuppressesExternalAnalyticsForOfflineCSP(t *testing.T) {
+	root := t.TempDir()
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections:
+  posts: { path: "posts", layout: "flat" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  analytics:
+    cloudflare:
+      token: "SYNTHETIC_TEST_CF_TOKEN_000001"
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	writeSrvFile(t, root, "posts/hello.md", "---\ntitle: Hello\ndate: 2026-02-01\n---\nBody.\n")
+
+	srv, err := NewSite(cfg, SiteOptions{BaseURL: "http://127.0.0.1:1313/"})
+	if err != nil {
+		t.Fatalf("NewSite: %v", err)
+	}
+	h := srv.Handler()
+	for _, reqPath := range []string{"/", "/posts/hello/", "/does-not-exist/"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, reqPath))
+		if strings.Contains(rec.Body.String(), "cloudflareinsights.com") || strings.Contains(rec.Body.String(), "data-cf-beacon") {
+			t.Fatalf("SiteServer GET %s leaked external analytics script under offline CSP:\n%s", reqPath, rec.Body.String())
+		}
+	}
+}

@@ -33,6 +33,9 @@ build:
     - { collection: "pages", slug: "about", url: "/about/", nav: "About" }
   links:
     - { label: "GitHub", url: "https://github.com/example" }
+  analytics:
+    cloudflare:
+      token: "SYNTHETIC_TEST_CF_TOKEN_000001" # optional; omitted from 404.html and `serve --site`
 ```
 
 ### Commands
@@ -47,7 +50,7 @@ meninx build --clean --json
 meninx build --out /tmp/preview-site --base-url https://staging.example.com/ --clean
 ```
 
-`meninx serve --site` serves the exact untouched output bytes of `site.Build` from memory (zero SSE or HTML injection), handles 301 trailing-slash redirects and `404.html`, watches cortex/stylesheet/static changes via `fsnotify` (keeping the last good build on transient errors), and applies strict offline CSP headers.
+`meninx serve --site` serves the in-memory output of `site.Build` (zero disk writes, zero SSE or HTML injection, external `build.analytics` beacons suppressed), handles 301 trailing-slash redirects and `404.html`, watches cortex/stylesheet/static changes via `fsnotify` (keeping the last good build on transient errors), and applies strict offline CSP headers (`script-src 'self'`).
 
 ---
 
@@ -73,7 +76,7 @@ Sharing one repository for private notes and public posts requires mechanical gu
 | `/tags/<slug>/index.html`, `/tags/<slug>/page/<N>/index.html` | Paginated tag archives built from topic tags only (excluding `workflow_tags`), sorted by count descending then slug ascending. |
 | `/index.xml` | Deterministic RSS 2.0 feed (`lastBuildDate` derived from the latest post date — zero wall-clock timestamps). |
 | `/sitemap.xml` | XML Sitemap 0.9 covering `/`, all posts, standalone pages, and tag archives. |
-| `/404.html` | Clean 404 page omitting canonical/OG meta tags. |
+| `/404.html` | Clean 404 page omitting canonical/OG meta tags and analytics beacons. |
 | `/styles/...`, `/assets/...` | Stylesheets, sibling fonts, `theme-init.js`, `site.js`, and **conditional** self-hosted KaTeX/Mermaid emitted only when published pages actually use math or diagrams (and loaded strictly on those pages). HTML-referenced CSS and JS URLs receive `?v=<sha256[:8]>` cache busting. |
 
 ---

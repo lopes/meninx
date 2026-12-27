@@ -113,6 +113,7 @@ Controls the ephemeral offline workspace (`meninx serve`).
 | `static_dir` | `string` | `""` | Optional cortex-relative directory copied verbatim into the site root (cannot be `"."`). |
 | `pages` | `[]object` | `[]` | Standalone pages mapped from existing collections not in `build.collections`. Each item: `{ collection, slug, url, nav }`. `slug` is optional for `single_file` collections; `url` must start with `/` and cannot collide with reserved routes (`/`, `/index.html`, `/index.xml`, `/sitemap.xml`, `/404.html`, `/tags/`, `/page/`, `/styles/`, `/assets/`). Setting `nav` adds the page to header and footer navigation. |
 | `links` | `[]object` | `[]` | External header links: `{ label, url }` (`http://`, `https://`, or `mailto:`). |
+| `analytics` | object | *(omitted)* | Optional static-site analytics providers emitted on non-404 pages during `meninx build` and suppressed in offline `meninx serve --site`. Currently supports `cloudflare: { token: "<8-128 ASCII alphanumeric/_/- token>" }`, which emits Cloudflare Web Analytics' deferred `beacon.min.js` script on normal pages and omits it from `/404.html`. |
 
 ---
 
@@ -328,6 +329,9 @@ build:
     - { collection: "pages", slug: "about", url: "/about/", nav: "About" }
   links:
     - { label: "GitHub", url: "https://github.com/example" }
+  analytics:
+    cloudflare:
+      token: "SYNTHETIC_TEST_CF_TOKEN_000001"
 ```
 
 ### Recipe 2: Minimal Zettelkasten (Permissive Wikilinks & Inline Tags)
