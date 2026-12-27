@@ -21,6 +21,6 @@ body:
     id: version
     attributes:
       label: Version & platform
-      placeholder: "meninx v0.2.1, linux/amd64, Go 1.25"
+      placeholder: "meninx v0.2.1, linux/amd64, Go 1.27"
     validations:
       required: true

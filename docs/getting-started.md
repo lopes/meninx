@@ -6,7 +6,7 @@ This guide walks you from a plain folder of Markdown files to a structured **cor
 
 ## Install
 
-Download a pre-built static binary (`CGO_ENABLED=0`) from [GitHub Releases](https://github.com/lopes/meninx/releases), or install from source with Go 1.25+:
+Download a pre-built static binary (`CGO_ENABLED=0`) from [GitHub Releases](https://github.com/lopes/meninx/releases), or install from source with Go 1.27+:
 
 ```bash
 CGO_ENABLED=0 go install github.com/lopes/meninx/cmd/meninx@latest
