@@ -36,6 +36,7 @@ build:
   analytics:
     cloudflare:
       token: "SYNTHETIC_TEST_CF_TOKEN_000001" # optional; omitted from 404.html and `serve --site`
+      endpoint: "/cdn-cgi/rum" # optional; use "/cdn-cgi/rum" on Cloudflare-proxied zones
 ```
 
 ### Commands

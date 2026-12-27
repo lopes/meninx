@@ -1180,7 +1180,7 @@ scope: { mode: block, patterns: [] }
 collections: { posts: { path: "posts", layout: "flat" } }
 `
 
-	t.Run("valid token trimmed and exposed", func(t *testing.T) {
+	t.Run("valid token and endpoint trimmed and exposed", func(t *testing.T) {
 		cfg, err := Parse([]byte(base+`
 build:
   collections: ["posts"]
@@ -1188,12 +1188,32 @@ build:
   analytics:
     cloudflare:
       token: "  SYNTHETIC_TEST_CF_TOKEN_000001  "
+      endpoint: "  /cdn-cgi/rum  "
 `), t.TempDir())
 		if err != nil {
 			t.Fatalf("Parse failed: %v", err)
 		}
 		if got := cfg.Build.CloudflareBeaconToken(); got != "SYNTHETIC_TEST_CF_TOKEN_000001" {
 			t.Fatalf("CloudflareBeaconToken() = %q, want SYNTHETIC_TEST_CF_TOKEN_000001", got)
+		}
+		if got := cfg.Build.CloudflareBeaconEndpoint(); got != "/cdn-cgi/rum" {
+			t.Fatalf("CloudflareBeaconEndpoint() = %q, want /cdn-cgi/rum", got)
+		}
+
+		httpsCfg, err := Parse([]byte(base+`
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  analytics:
+    cloudflare:
+      token: "SYNTHETIC_TEST_CF_TOKEN_000001"
+      endpoint: "https://rum.example.com/cdn-cgi/rum"
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("Parse https endpoint failed: %v", err)
+		}
+		if got := httpsCfg.Build.CloudflareBeaconEndpoint(); got != "https://rum.example.com/cdn-cgi/rum" {
+			t.Fatalf("CloudflareBeaconEndpoint() = %q", got)
 		}
 	})
 
@@ -1251,6 +1271,31 @@ build:
 			name:    "unknown analytics provider rejected",
 			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    google:\n      id: \"G-TEST\"\n",
 			wantErr: "google",
+		},
+		{
+			name:    "endpoint protocol-relative rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"//evil.example/rum\"\n",
+			wantErr: "endpoint",
+		},
+		{
+			name:    "endpoint traversal rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"/cdn-cgi/../rum\"\n",
+			wantErr: "endpoint",
+		},
+		{
+			name:    "endpoint javascript scheme rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"javascript:alert(1)\"\n",
+			wantErr: "endpoint",
+		},
+		{
+			name:    "endpoint http scheme rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"http://rum.example.com/cdn-cgi/rum\"\n",
+			wantErr: "endpoint",
+		},
+		{
+			name:    "endpoint quote breakout rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"/rum\\\"}'></script>\"\n",
+			wantErr: "disallowed",
 		},
 	}
 

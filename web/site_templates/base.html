@@ -95,7 +95,7 @@
   {{- end}}
   <script defer src="{{.SiteJSURL}}"></script>
   {{- if and (not .Is404) .CFBeaconToken}}
-  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"{{.CFBeaconToken}}"}'></script>
+  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"{{.CFBeaconToken}}"{{- if .CFBeaconEndpoint}},"send":{"to":"{{.CFBeaconEndpoint}}"}{{- end}}}'></script>
   {{- end}}
 </body>
 </html>

@@ -4,6 +4,13 @@ All notable changes to **meninx** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-27
+
+### Added
+
+- **Cloudflare Web Analytics Custom Endpoint (`build.analytics.cloudflare.endpoint`):**
+  - Added optional `build.analytics.cloudflare.endpoint` (strictly validated root-relative path such as `"/cdn-cgi/rum"` or `https://` URL) emitting `"send":{"to":"..."}` inside `data-cf-beacon`. Required for Cloudflare-proxied (orange-cloud) zones whose RUM tokens are bound to same-origin `/cdn-cgi/rum` rather than `https://cloudflareinsights.com/cdn-cgi/rum`.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

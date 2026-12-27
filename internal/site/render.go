@@ -54,35 +54,36 @@ type navItem struct {
 }
 
 type baseTemplateData struct {
-	Lang          string
-	SiteTitle     string
-	PageTitle     string
-	Description   string
-	Author        string
-	CanonicalURL  string
-	RSSURL        string
-	Favicon       string
-	Logo          string
-	Footer        string
-	OGTitle       string
-	OGType        string
-	OGImage       string
-	PublishedISO  string
-	IsHome        bool
-	Is404         bool
-	CurrentURL    string
-	NavPages      []navItem
-	NavLinks      []navItem
-	Stylesheets   []string
-	ThemeInitURL  string
-	SiteJSURL     string
-	HasMath       bool
-	HasMermaid    bool
-	KaTeXCSSURL   string
-	KaTeXJSURL    string
-	KaTeXAutoURL  string
-	MermaidJSURL  string
-	CFBeaconToken string
+	Lang             string
+	SiteTitle        string
+	PageTitle        string
+	Description      string
+	Author           string
+	CanonicalURL     string
+	RSSURL           string
+	Favicon          string
+	Logo             string
+	Footer           string
+	OGTitle          string
+	OGType           string
+	OGImage          string
+	PublishedISO     string
+	IsHome           bool
+	Is404            bool
+	CurrentURL       string
+	NavPages         []navItem
+	NavLinks         []navItem
+	Stylesheets      []string
+	ThemeInitURL     string
+	SiteJSURL        string
+	HasMath          bool
+	HasMermaid       bool
+	KaTeXCSSURL      string
+	KaTeXJSURL       string
+	KaTeXAutoURL     string
+	MermaidJSURL     string
+	CFBeaconToken    string
+	CFBeaconEndpoint string
 }
 
 type cardView struct {
@@ -194,40 +195,42 @@ func renderAllHTML(cfg *config.Config, plan *sitePlan, addFile func(relOut strin
 		if lang == "" {
 			lang = plan.Language
 		}
-		var cfBeacon string
+		var cfBeacon, cfEndpoint string
 		if !is404 {
 			cfBeacon = plan.CFBeaconToken
+			cfEndpoint = plan.CFBeaconEndpoint
 		}
 		return baseTemplateData{
-			Lang:          lang,
-			SiteTitle:     plan.Title,
-			PageTitle:     pageTitle,
-			Description:   desc,
-			Author:        plan.Author,
-			CanonicalURL:  canonicalURL,
-			RSSURL:        rssURL,
-			Favicon:       plan.Favicon,
-			Logo:          plan.Logo,
-			Footer:        plan.Footer,
-			OGTitle:       ogTitle,
-			OGType:        ogType,
-			OGImage:       ogImage,
-			PublishedISO:  publishedISO,
-			IsHome:        isHome,
-			Is404:         is404,
-			CurrentURL:    currentURL,
-			NavPages:      navPages,
-			NavLinks:      navLinks,
-			Stylesheets:   plan.Assets.StylesheetURLs,
-			ThemeInitURL:  plan.Assets.ThemeInitURL,
-			SiteJSURL:     plan.Assets.SiteJSURL,
-			HasMath:       hasMath,
-			HasMermaid:    hasMermaid,
-			KaTeXCSSURL:   plan.Assets.KaTeXCSSURL,
-			KaTeXJSURL:    plan.Assets.KaTeXJSURL,
-			KaTeXAutoURL:  plan.Assets.KaTeXAutoURL,
-			MermaidJSURL:  plan.Assets.MermaidJSURL,
-			CFBeaconToken: cfBeacon,
+			Lang:             lang,
+			SiteTitle:        plan.Title,
+			PageTitle:        pageTitle,
+			Description:      desc,
+			Author:           plan.Author,
+			CanonicalURL:     canonicalURL,
+			RSSURL:           rssURL,
+			Favicon:          plan.Favicon,
+			Logo:             plan.Logo,
+			Footer:           plan.Footer,
+			OGTitle:          ogTitle,
+			OGType:           ogType,
+			OGImage:          ogImage,
+			PublishedISO:     publishedISO,
+			IsHome:           isHome,
+			Is404:            is404,
+			CurrentURL:       currentURL,
+			NavPages:         navPages,
+			NavLinks:         navLinks,
+			Stylesheets:      plan.Assets.StylesheetURLs,
+			ThemeInitURL:     plan.Assets.ThemeInitURL,
+			SiteJSURL:        plan.Assets.SiteJSURL,
+			HasMath:          hasMath,
+			HasMermaid:       hasMermaid,
+			KaTeXCSSURL:      plan.Assets.KaTeXCSSURL,
+			KaTeXJSURL:       plan.Assets.KaTeXJSURL,
+			KaTeXAutoURL:     plan.Assets.KaTeXAutoURL,
+			MermaidJSURL:     plan.Assets.MermaidJSURL,
+			CFBeaconToken:    cfBeacon,
+			CFBeaconEndpoint: cfEndpoint,
 		}
 	}
 
