@@ -1172,3 +1172,97 @@ collections: { notes: { path: "notes", layout: "flat" } }
 		}
 	}
 }
+
+func TestBuildAnalyticsCloudflareValidation(t *testing.T) {
+	base := `
+version: 1
+scope: { mode: block, patterns: [] }
+collections: { posts: { path: "posts", layout: "flat" } }
+`
+
+	t.Run("valid token trimmed and exposed", func(t *testing.T) {
+		cfg, err := Parse([]byte(base+`
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  analytics:
+    cloudflare:
+      token: "  SYNTHETIC_TEST_CF_TOKEN_000001  "
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("Parse failed: %v", err)
+		}
+		if got := cfg.Build.CloudflareBeaconToken(); got != "SYNTHETIC_TEST_CF_TOKEN_000001" {
+			t.Fatalf("CloudflareBeaconToken() = %q, want SYNTHETIC_TEST_CF_TOKEN_000001", got)
+		}
+	})
+
+	t.Run("empty analytics block normalizes to nil", func(t *testing.T) {
+		cfg, err := Parse([]byte(base+`
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  analytics: {}
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("Parse failed: %v", err)
+		}
+		if cfg.Build.Analytics != nil || cfg.Build.CloudflareBeaconToken() != "" {
+			t.Fatalf("expected nil Analytics for empty block, got %+v", cfg.Build.Analytics)
+		}
+	})
+
+	badCases := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{
+			name:    "missing token",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare: {}\n",
+			wantErr: "token is required",
+		},
+		{
+			name:    "whitespace token",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"   \"\n",
+			wantErr: "token is required",
+		},
+		{
+			name:    "too short token",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"short\"\n",
+			wantErr: "8-128",
+		},
+		{
+			name:    "too long token",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"" + strings.Repeat("a", 129) + "\"\n",
+			wantErr: "8-128",
+		},
+		{
+			name:    "script breakout characters",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"abcdef01\\\"}'></script><script>alert(1)</script>\"\n",
+			wantErr: "8-128",
+		},
+		{
+			name:    "embedded whitespace",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC TOKEN 000001\"\n",
+			wantErr: "8-128",
+		},
+		{
+			name:    "unknown analytics provider rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    google:\n      id: \"G-TEST\"\n",
+			wantErr: "google",
+		},
+	}
+
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(base+tc.yaml), t.TempDir())
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.wantErr)) {
+				t.Fatalf("error %q did not contain %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}

@@ -4,6 +4,14 @@ All notable changes to **meninx** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Cloudflare Web Analytics Build Option (`internal/config`, `internal/site`, `web/site_templates/base.html`, `internal/server`):**
+  - Added optional typed `build.analytics.cloudflare.token` configuration (`KnownFields(true)` + strict `[A-Za-z0-9_-]{8,128}` validation, surfaced in `meninx config` / `--json`).
+  - Emits Cloudflare Web Analytics' deferred `beacon.min.js` script on all published HTML pages during `meninx build` while strictly omitting it from `/404.html` (preventing crawler 404 traffic from polluting RUM) and suppressing it in offline `meninx serve --site` (preserving strict `script-src 'self'` CSP).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

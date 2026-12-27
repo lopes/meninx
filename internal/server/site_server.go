@@ -88,8 +88,9 @@ func (s *SiteServer) Reload() error {
 	}
 	g := graph.Build(v)
 	art, err := site.Build(s.cfg, v, g, site.Options{
-		IncludeDrafts: s.opts.IncludeDrafts,
-		BaseURL:       s.opts.BaseURL,
+		IncludeDrafts:    s.opts.IncludeDrafts,
+		BaseURL:          s.opts.BaseURL,
+		DisableAnalytics: true,
 	})
 	if err != nil {
 		return err

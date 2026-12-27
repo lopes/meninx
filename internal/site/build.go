@@ -51,17 +51,23 @@ func Build(cfg *config.Config, v *cortex.Cortex, g *graph.Graph, opts Options) (
 		}
 	}
 
+	var cfBeaconToken string
+	if !opts.DisableAnalytics {
+		cfBeaconToken = cfg.Build.CloudflareBeaconToken()
+	}
+
 	plan := &sitePlan{
-		Title:       title,
-		Description: cfg.Build.Description,
-		Author:      cfg.Build.Author,
-		Language:    cfg.Build.Language,
-		BaseURL:     baseURL,
-		Image:       cfg.Build.Image,
-		Favicon:     cfg.Build.Favicon,
-		Logo:        cfg.Build.Logo,
-		Footer:      cfg.Build.Footer,
-		PageSize:    cfg.Build.EffectivePageSize(),
+		Title:         title,
+		Description:   cfg.Build.Description,
+		Author:        cfg.Build.Author,
+		Language:      cfg.Build.Language,
+		BaseURL:       baseURL,
+		Image:         cfg.Build.Image,
+		Favicon:       cfg.Build.Favicon,
+		Logo:          cfg.Build.Logo,
+		Footer:        cfg.Build.Footer,
+		CFBeaconToken: cfBeaconToken,
+		PageSize:      cfg.Build.EffectivePageSize(),
 	}
 
 	// 1. Collect feed posts from allowlisted collections (excluding drafts unless IncludeDrafts).

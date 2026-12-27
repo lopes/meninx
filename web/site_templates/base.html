@@ -94,6 +94,9 @@
   <script defer src="{{.MermaidJSURL}}"></script>
   {{- end}}
   <script defer src="{{.SiteJSURL}}"></script>
+  {{- if and (not .Is404) .CFBeaconToken}}
+  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"{{.CFBeaconToken}}"}'></script>
+  {{- end}}
 </body>
 </html>
 {{end}}

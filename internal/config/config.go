@@ -158,22 +158,44 @@ func (s ServeConfig) StylesheetPaths() []string {
 
 // BuildConfig configures strictly opt-in static site publishing (`meninx build` / `serve --site`).
 type BuildConfig struct {
-	Collections []string          `yaml:"collections" json:"collections"`
-	BaseURL     string            `yaml:"base_url" json:"base_url"`
-	OutDir      string            `yaml:"out_dir" json:"out_dir"`
-	Title       string            `yaml:"title" json:"title,omitempty"`
-	Description string            `yaml:"description" json:"description,omitempty"`
-	Author      string            `yaml:"author" json:"author,omitempty"`
-	Language    string            `yaml:"language" json:"language"`
-	Image       string            `yaml:"image" json:"image,omitempty"`
-	Favicon     string            `yaml:"favicon" json:"favicon,omitempty"`
-	Logo        string            `yaml:"logo" json:"logo,omitempty"`
-	Footer      string            `yaml:"footer" json:"footer,omitempty"`
-	PageSize    *int              `yaml:"page_size" json:"page_size"`
-	Stylesheets *[]string         `yaml:"stylesheets" json:"stylesheets,omitempty"`
-	StaticDir   string            `yaml:"static_dir" json:"static_dir,omitempty"`
-	Pages       []BuildPageConfig `yaml:"pages" json:"pages,omitempty"`
-	Links       []BuildNavLink    `yaml:"links" json:"links,omitempty"`
+	Collections []string              `yaml:"collections" json:"collections"`
+	BaseURL     string                `yaml:"base_url" json:"base_url"`
+	OutDir      string                `yaml:"out_dir" json:"out_dir"`
+	Title       string                `yaml:"title" json:"title,omitempty"`
+	Description string                `yaml:"description" json:"description,omitempty"`
+	Author      string                `yaml:"author" json:"author,omitempty"`
+	Language    string                `yaml:"language" json:"language"`
+	Image       string                `yaml:"image" json:"image,omitempty"`
+	Favicon     string                `yaml:"favicon" json:"favicon,omitempty"`
+	Logo        string                `yaml:"logo" json:"logo,omitempty"`
+	Footer      string                `yaml:"footer" json:"footer,omitempty"`
+	PageSize    *int                  `yaml:"page_size" json:"page_size"`
+	Stylesheets *[]string             `yaml:"stylesheets" json:"stylesheets,omitempty"`
+	StaticDir   string                `yaml:"static_dir" json:"static_dir,omitempty"`
+	Pages       []BuildPageConfig     `yaml:"pages" json:"pages,omitempty"`
+	Links       []BuildNavLink        `yaml:"links" json:"links,omitempty"`
+	Analytics   *BuildAnalyticsConfig `yaml:"analytics" json:"analytics,omitempty"`
+}
+
+// BuildAnalyticsConfig configures optional privacy-preserving web analytics providers
+// emitted on non-404 pages during `meninx build` (suppressed in offline `serve --site`).
+type BuildAnalyticsConfig struct {
+	Cloudflare *CloudflareAnalyticsConfig `yaml:"cloudflare" json:"cloudflare,omitempty"`
+}
+
+// CloudflareAnalyticsConfig configures Cloudflare Web Analytics manual beacon injection.
+type CloudflareAnalyticsConfig struct {
+	Token string `yaml:"token" json:"token"`
+}
+
+var reCFBeaconToken = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
+
+// CloudflareBeaconToken returns the validated Cloudflare Web Analytics beacon token, or "".
+func (b *BuildConfig) CloudflareBeaconToken() string {
+	if b == nil || b.Analytics == nil || b.Analytics.Cloudflare == nil {
+		return ""
+	}
+	return b.Analytics.Cloudflare.Token
 }
 
 // BuildPageConfig maps a document from an existing collection to a standalone public URL.
@@ -1021,6 +1043,22 @@ func (c *Config) validateBuild() error {
 			}
 		default:
 			return fmt.Errorf("build.links[%d].url %q must use http, https, or mailto scheme", i, l.URL)
+		}
+	}
+
+	if b.Analytics != nil {
+		if b.Analytics.Cloudflare != nil {
+			tok := strings.TrimSpace(b.Analytics.Cloudflare.Token)
+			if tok == "" {
+				return fmt.Errorf("build.analytics.cloudflare.token is required")
+			}
+			if !reCFBeaconToken.MatchString(tok) {
+				return fmt.Errorf("build.analytics.cloudflare.token must be 8-128 ASCII alphanumeric, underscore, or hyphen characters")
+			}
+			b.Analytics.Cloudflare.Token = tok
+		}
+		if b.Analytics.Cloudflare == nil {
+			b.Analytics = nil
 		}
 	}
 
