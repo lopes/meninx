@@ -409,8 +409,18 @@ func (s *Server) renderExplorer(w http.ResponseWriter, r *http.Request, colFilte
 		for _, t := range doc.TopicTags {
 			tagCounts[t]++
 		}
+		var wfSet map[string]bool
+		if len(doc.Entries) > 0 && len(doc.EffectiveRules.Tags.WorkflowTags) > 0 {
+			wfSet = make(map[string]bool, len(doc.EffectiveRules.Tags.WorkflowTags))
+			for _, wt := range doc.EffectiveRules.Tags.WorkflowTags {
+				wfSet[wt] = true
+			}
+		}
 		for _, e := range doc.Entries {
 			for _, t := range e.Tags {
+				if wfSet[t] {
+					continue
+				}
 				tagCounts[t]++
 			}
 		}

@@ -177,11 +177,39 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 				t.Fatalf("workflow tag status:draft must be excluded from stats --tags")
 			}
 		}
-		if len(payload.Tags) == 0 || payload.Tags[0].Tag != "eng:queues" || payload.Tags[0].Count != 2 {
-			t.Fatalf("expected eng:queues (2) first, got %+v", payload.Tags)
+		if len(payload.Tags) == 0 || payload.Tags[0].Tag != "eng:queues" || payload.Tags[0].Count != 3 {
+			t.Fatalf("expected eng:queues (3, including journal entry) first, got %+v", payload.Tags)
+		}
+		foundEntryOnlyTag := false
+		for _, tc := range payload.Tags {
+			if tc.Tag == "lab" && tc.Count == 1 {
+				foundEntryOnlyTag = true
+			}
+		}
+		if !foundEntryOnlyTag {
+			t.Fatalf("expected dated-entry tag lab (1) in stats --tags, got %+v", payload.Tags)
 		}
 		if len(payload.Links) == 0 || payload.Links[0].File != "notes/alpha-note.md" {
 			t.Fatalf("expected notes/alpha-note.md top linked, got %+v", payload.Links)
+		}
+
+		// Collection-scoped stats -c posts: 1 doc with 1 inbound link from notes/alpha-note.md and 0 outbound -> avg_links must be 1.0 (not 0.0).
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"stats", "-c", "posts", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("stats -c posts exited %d: stderr=%s", code, errBuf.String())
+		}
+		var scopedPayload struct {
+			Summary struct {
+				Docs     int     `json:"docs"`
+				AvgLinks float64 `json:"avg_links"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &scopedPayload); err != nil {
+			t.Fatalf("invalid scoped stats JSON: %v\n%s", err, out.String())
+		}
+		if scopedPayload.Summary.Docs != 1 || scopedPayload.Summary.AvgLinks != 1.0 {
+			t.Fatalf("scoped stats -c posts avg_links = %.2f (docs=%d), want 1.00", scopedPayload.Summary.AvgLinks, scopedPayload.Summary.Docs)
 		}
 	})
 

@@ -232,7 +232,7 @@ func Compute(v *cortex.Cortex, g *graph.Graph, rep *rules.Report, colFilter stri
 			allAttention = append(allAttention, row)
 		}
 
-		for _, t := range doc.TopicTags {
+		tallyTag := func(t string) {
 			tagCounts[t]++
 			if delim != "" {
 				if idx := strings.Index(t, delim); idx > 0 {
@@ -242,6 +242,9 @@ func Compute(v *cortex.Cortex, g *graph.Graph, rep *rules.Report, colFilter stri
 					domainCounts[t]++
 				}
 			}
+		}
+		for _, t := range doc.TopicTags {
+			tallyTag(t)
 		}
 		for i := range linkBuckets {
 			if deg >= linkBuckets[i].min && deg <= linkBuckets[i].max {
@@ -255,9 +258,22 @@ func Compute(v *cortex.Cortex, g *graph.Graph, rep *rules.Report, colFilter stri
 				break
 			}
 		}
+		var wfSet map[string]bool
+		if len(doc.Entries) > 0 && len(doc.EffectiveRules.Tags.WorkflowTags) > 0 {
+			wfSet = make(map[string]bool, len(doc.EffectiveRules.Tags.WorkflowTags))
+			for _, wt := range doc.EffectiveRules.Tags.WorkflowTags {
+				wfSet[wt] = true
+			}
+		}
 		for _, e := range doc.Entries {
 			if len(e.Date) >= 7 {
 				entryMonths[e.Date[:7]]++
+			}
+			for _, t := range e.Tags {
+				if wfSet[t] {
+					continue
+				}
+				tallyTag(t)
 			}
 		}
 	}

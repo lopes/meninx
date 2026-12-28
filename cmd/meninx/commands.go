@@ -546,9 +546,9 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	rep := rules.Evaluate(v, g)
 	ins := insights.Compute(v, g, rep, collection)
 
-	// Keep edges/avg_links backward-compatible: when scoped to a collection, edges counts
-	// outgoing edges from that collection (matching prior stats CLI semantics), while
-	// avg_links matches insights.AvgDegree for full-cortex and edge-based avg when scoped.
+	// Keep edges backward-compatible (outgoing edges from scoped collection when filtered),
+	// while avg_links uses insights.AvgDegree (mean total inbound+outbound links per doc)
+	// so `meninx stats -c <col>` matches `/api/stats?c=<col>` and `links[].total`.
 	includedPaths := make(map[string]bool)
 	var linkStats []linkStat
 	for _, colName := range cfg.CollectionOrder {
@@ -575,11 +575,7 @@ func runStats(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 			edgeCount++
 		}
 	}
-	avgLinks := 0.0
-	if ins.Summary.Docs > 0 {
-		avgLinks = float64(edgeCount*2) / float64(ins.Summary.Docs)
-		avgLinks = float64(int(avgLinks*100+0.5)) / 100
-	}
+	avgLinks := ins.Summary.AvgDegree
 
 	out := statsOutput{
 		Summary: statsSummary{
