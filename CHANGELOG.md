@@ -4,6 +4,40 @@ All notable changes to **meninx** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-28
+
+### Added
+
+- **Explicit Draft Tags (`rules.tags.draft_tags`) (`internal/config`, `internal/cortex`, `internal/tagops`):** Added typed `rules.tags.draft_tags` (union-merged across overrides and checked for `config_drift` in `meninx tag`) so tag-based draft status is explicitly configured per collection instead of coupled to `workflow_tags` or hardcoded strings.
+- **Analytics Opt-Out Flag & Config Surfacing (`cmd/meninx`, `internal/site`):** Exposed `--no-analytics` on `meninx build` (wiring `site.Options.DisableAnalytics` and surfacing `analytics_disabled` in `--json` output) for staging/PR preview builds, and surfaced `endpoint=<ep>` in `meninx config` plain-text output.
+- **CLI & Build Ergonomics (`cmd/meninx`, `internal/cortex`, `Makefile`):**
+  - Added `runtime/debug.ReadBuildInfo()` fallback (module version and VCS revision) to `meninx version` and injected `-X main.version=...` via `git describe` in `Makefile` so `go install` and `make install` report accurate versions instead of `0.1.0-dev`.
+  - Added `--json` support to `meninx serve --dry-run` (workspace and `--site`, with strict JSON error envelopes).
+  - Exposed `line` on `cortex.Entry` JSON (`meninx list --entries --json` and `meninx search --entries --json`).
+- **Glob Directory-Prefix Matcher (`internal/config`):** Added linear `config.MatchGlobDirPrefix` and `Config.ScopeMayAdmitDir` to determine accurately whether a directory can contain scope-admitted descendants under `scope.mode: allow`.
+
+### Changed
+
+- **Decoupled `workflow_tags` from Draft Detection [Breaking Pre-1.0 Config]:** `rules.tags.workflow_tags` now solely excludes tags from topic-tag rules, `stats --tags`, and public tag archives without marking documents as drafts, and the hardcoded `"status:draft"` fallback in `internal/cortex` has been removed. Existing configs that rely on tag-based draft detection must explicitly configure `rules.tags.draft_tags` (for example, `draft_tags: ["status:draft"]` alongside `workflow_tags`).
+- **Preserved YAML Timestamp Time-of-Day (`internal/cortex`):** `CoerceScalar` now preserves non-zero time-of-day and non-UTC timezone offsets on unquoted YAML `time.Time` values as RFC3339 (`time.RFC3339Nano`) while keeping date-only values formatted as `YYYY-MM-DD`, preserving same-day post ordering and RSS `<pubDate>` precision.
+- **Analytics & Production CSP Documentation (`docs/publishing.md`, `docs/configuration.md`, `README.md`, `MANIFESTO.md`):** Documented required production `Content-Security-Policy` headers (`script-src` and `connect-src`) for `beacon.min.js` with `/cdn-cgi/rum` vs default endpoints, disabling Cloudflare dashboard auto-injection, and clarified opt-in static analytics in `README.md` and `MANIFESTO.md`.
+
+### Fixed
+
+- **Cloudflare Web Analytics Static MPA Tracking & Endpoint Validation (`web/site_templates/base.html`, `internal/config`):** Emitted `"spa":false` inside `data-cf-beacon` so Chromium's Navigation API does not double-count in-page `#heading` TOC anchor clicks, and tightened `validateCFBeaconEndpoint` to reject Unicode whitespace/control characters and empty or out-of-range IPv4/IPv6 ports.
+- **Nested-Route `build.favicon` & `build.logo` 404s (`internal/site`):** Normalized clean relative `build.favicon` and `build.logo` references (preserving query/fragment suffixes, `/`-rooted paths, and `http(s)://` URLs) to root-relative paths so nested routes (`/posts/<slug>/`, `/tags/<tag>/`, `/page/<N>/`) resolve cleanly.
+- **`fsnotify` Live-Reload Watchers (`internal/server`, `internal/config`):**
+  - Evicted removed/renamed directories (and watched children) from `watchedDirs` and added recursive directory watching for nested `mkdir -p` creation in both `Server` and `SiteServer`.
+  - Fixed `shouldWatchDir` glob prefix matching via `ScopeMayAdmitDir` (and `LayoutTree` allow-scope coverage) so `scope.mode: allow` patterns with non-leading wildcards or filename constraints (such as `posts/**/index.md`, `posts/*/index.md`, and `docs/*/sub/**`) remain live-reloaded while out-of-scope directories (`.cache/site`, `node_modules`) are skipped.
+  - Re-watched deleted-and-recreated `flat` collection roots, `single_file` parent directories, and `serve.stylesheets` directories under watched parents.
+- **Scoped `stats` `avg_links` & Dated-Entry Tags (`cmd/meninx`, `internal/insights`, `internal/server`):** Aligned collection-scoped `meninx stats -c <col>` `avg_links` with `insights.AvgDegree` (matching `/api/stats?c=<col>`), and included dated-entry tags (excluding `workflow_tags`) consistently across `insights` and the Explorer sidebar.
+- **Confined Symlinked `tree` Collections (`internal/cortex`):** Passed `colCanon` in `scanTree` while enforcing canonical-path `ScopeAdmits` checks so in-cortex symlinked `tree` collections index properly without leaking layout issues for scope-blocked targets.
+- **Workspace JS Storage Resilience (`web/static/app.js`):** Guarded `meninx-autofollow` `localStorage` calls with `try/catch` and an in-memory fallback for blocked or read-only storage so restricted browsers do not abort `app.js`.
+
+### Removed
+
+- **Hardcoded Personal Quarterly Calendar (`TemplateVars.TargetWindow`) [Breaking Pre-1.0 Template]:** Removed `TargetWindow` and `quarterlyTargetWindow` from `internal/scaffold` (and `docs/configuration.md`) to uphold zero personal/cortex-specific assumptions in Go code. Templates needing quarter-specific text should use Go `text/template` conditionals on `{{.Quarter}}` and `{{.Year}}`.
+
 ## [0.4.1] - 2026-12-27
 
 ### Added

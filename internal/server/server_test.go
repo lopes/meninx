@@ -810,6 +810,235 @@ collections:
 	waitForEvent("/doc/docs/nested/level2/leaf/deep-doc")
 }
 
+func TestWatcherAllowScopeWildcardPatterns(t *testing.T) {
+	cases := []struct {
+		name        string
+		cfgYAML     string
+		initialFile string
+		initialBody string
+		createDir   string
+		writeFile   string
+		writeBody   string
+		wantURL     string
+	}{
+		{
+			name: "bundle with posts/**/index.md",
+			cfgYAML: `
+version: 1
+scope: { mode: allow, patterns: ["posts/**/index.md"] }
+collections:
+  posts: { path: "posts", layout: "bundle" }
+`,
+			initialFile: "posts/alpha/index.md",
+			initialBody: "---\ntitle: Alpha\n---\nInitial.\n",
+			createDir:   "posts/beta",
+			writeFile:   "posts/beta/index.md",
+			writeBody:   "---\ntitle: Beta\n---\nNew post.\n",
+			wantURL:     "/doc/posts/beta",
+		},
+		{
+			name: "bundle with posts/*/index.md",
+			cfgYAML: `
+version: 1
+scope: { mode: allow, patterns: ["posts/*/index.md"] }
+collections:
+  posts: { path: "posts", layout: "bundle" }
+`,
+			initialFile: "posts/alpha/index.md",
+			initialBody: "---\ntitle: Alpha\n---\nInitial.\n",
+			createDir:   "posts/gamma",
+			writeFile:   "posts/gamma/index.md",
+			writeBody:   "---\ntitle: Gamma\n---\nNew post.\n",
+			wantURL:     "/doc/posts/gamma",
+		},
+		{
+			name: "tree with docs/*/sub/**",
+			cfgYAML: `
+version: 1
+scope: { mode: allow, patterns: ["docs/*/sub/**"] }
+collections:
+  docs: { path: "docs", layout: "tree" }
+`,
+			initialFile: "docs/team-a/sub/intro.md",
+			initialBody: "---\ntitle: Intro\n---\nInitial.\n",
+			createDir:   "docs/team-b/sub/nested",
+			writeFile:   "docs/team-b/sub/nested/guide.md",
+			writeBody:   "---\ntitle: Guide\n---\nNested guide.\n",
+			wantURL:     "/doc/docs/team-b/sub/nested/guide",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeSrvFile(t, root, tc.initialFile, tc.initialBody)
+
+			cfg, err := config.Parse([]byte(tc.cfgYAML), root)
+			if err != nil {
+				t.Fatalf("config.Parse: %v", err)
+			}
+			srv, err := New(cfg)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if err := srv.StartWatcher(ctx); err != nil {
+				t.Fatalf("StartWatcher: %v", err)
+			}
+
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+
+			sseCtx, sseCancel := context.WithTimeout(ctx, 10*time.Second)
+			defer sseCancel()
+			sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/events", nil)
+			sseResp, err := http.DefaultClient.Do(sseReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sseResp.Body.Close()
+
+			eventCh := make(chan string, 16)
+			go func() {
+				sc := bufio.NewScanner(sseResp.Body)
+				for sc.Scan() {
+					line := sc.Text()
+					if strings.HasPrefix(line, "data:") {
+						eventCh <- line
+					}
+				}
+			}()
+
+			waitForEvent := func(substr string) {
+				t.Helper()
+				deadline := time.After(3 * time.Second)
+				for {
+					select {
+					case ev := <-eventCh:
+						if strings.Contains(ev, substr) {
+							return
+						}
+					case <-deadline:
+						t.Fatalf("timed out waiting for SSE reload containing %q", substr)
+					}
+				}
+			}
+
+			time.Sleep(80 * time.Millisecond)
+
+			// 1. Editing existing file inside initial watched directory triggers reload.
+			writeSrvFile(t, root, tc.initialFile, tc.initialBody+"\nEdited.\n")
+			waitForEvent(tc.initialFile)
+
+			// 2. Creating new directory matching wildcard pattern and writing inside triggers reload.
+			if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(tc.createDir)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(150 * time.Millisecond)
+			writeSrvFile(t, root, tc.writeFile, tc.writeBody)
+			waitForEvent(tc.wantURL)
+		})
+	}
+}
+
+func TestWatcherEvictsAndRewatchesFlatCollectionAndStylesheetDirs(t *testing.T) {
+	root := t.TempDir()
+	writeSrvFile(t, root, "inbox.md", "---\ntitle: Inbox\n---\n## Queue\n- Item\n")
+	writeSrvFile(t, root, "notes/alpha.md", "---\ntitle: Alpha\n---\nInitial.\n")
+	writeSrvFile(t, root, "styles/custom.css", "body { color: #111; }\n")
+
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["inbox.md", "notes/**"] }
+serve:
+  stylesheets: ["styles/custom.css"]
+collections:
+  inbox: { path: "inbox.md", layout: "single_file" }
+  notes: { path: "notes", layout: "flat" }
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.StartWatcher(ctx); err != nil {
+		t.Fatalf("StartWatcher: %v", err)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	sseCtx, sseCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/events", nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	eventCh := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "data:") {
+				eventCh <- line
+			}
+		}
+	}()
+
+	waitForEvent := func(substr string) {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case ev := <-eventCh:
+				if strings.Contains(ev, substr) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for SSE reload containing %q", substr)
+			}
+		}
+	}
+
+	time.Sleep(80 * time.Millisecond)
+
+	// 1. Delete and recreate flat collection root under watched cortex root -> subsequent write triggers reload.
+	notesDir := filepath.Join(root, "notes")
+	if err := os.RemoveAll(notesDir); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := os.MkdirAll(notesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	writeSrvFile(t, root, "notes/reborn.md", "---\ntitle: Reborn\n---\nBack.\n")
+	waitForEvent("/doc/notes/reborn")
+
+	// 2. Delete and recreate serve.stylesheets dir (even though outside scope.patterns) -> subsequent edit triggers reload.
+	stylesDir := filepath.Join(root, "styles")
+	if err := os.RemoveAll(stylesDir); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := os.MkdirAll(stylesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	writeSrvFile(t, root, "styles/custom.css", "body { color: #222; }\n")
+	waitForEvent("styles/custom.css")
+}
+
 func TestPerformanceColdCheck1000SyntheticNotesUnder50ms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping 1000-doc perf test in short mode")
