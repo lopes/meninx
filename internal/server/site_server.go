@@ -175,7 +175,7 @@ func (s *SiteServer) serveArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.HasSuffix(rawPath, "/") {
-		key := strings.TrimPrefix(path.Clean(rawPath), "/") + "/index.html"
+		key := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(rawPath, "/")), "/") + "/index.html"
 		if data, ok := art.Files[key]; ok {
 			writeArtifactBytes(w, r, http.StatusOK, key, data)
 			return
@@ -184,7 +184,7 @@ func (s *SiteServer) serveArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cleaned := path.Clean(rawPath)
+	cleaned := path.Clean("/" + strings.TrimPrefix(rawPath, "/"))
 	key := strings.TrimPrefix(cleaned, "/")
 	if data, ok := art.Files[key]; ok {
 		writeArtifactBytes(w, r, http.StatusOK, key, data)

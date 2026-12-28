@@ -148,15 +148,8 @@
     }
   });
 
-  function buildHighlightMatcher(rawQuery, isRegex) {
-    if (!rawQuery) return null;
-    if (isRegex) {
-      try {
-        return new RegExp(rawQuery, 'g');
-      } catch (_) {
-        return null;
-      }
-    }
+  function extractLiteralTerms(rawQuery) {
+    if (!rawQuery) return [];
     var seen = Object.create(null);
     var terms = [];
     rawQuery.split(/\s+/).forEach(function (tok) {
@@ -170,47 +163,60 @@
         var key = part.toLowerCase();
         if (key && !seen[key]) {
           seen[key] = true;
-          terms.push(part);
+          terms.push(key);
         }
       });
     });
-    if (terms.length === 0) return null;
     terms.sort(function (a, b) { return b.length - a.length; });
-    var escaped = terms.map(function (t) {
-      return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    });
-    try {
-      return new RegExp(escaped.join('|'), 'gi');
-    } catch (_) {
-      return null;
-    }
+    return terms;
   }
 
-  function appendHighlightedText(parent, text, matcher) {
+  function findLiteralSpans(text, lowerTerms) {
+    if (!text || !lowerTerms || lowerTerms.length === 0) return null;
+    var low = text.toLowerCase();
+    if (low.length !== text.length) return null;
+    var spans = [];
+    var pos = 0;
+    while (pos < low.length && spans.length < 200) {
+      var bestIdx = -1;
+      var bestLen = 0;
+      for (var i = 0; i < lowerTerms.length; i++) {
+        var term = lowerTerms[i];
+        var idx = low.indexOf(term, pos);
+        if (idx === -1) continue;
+        if (bestIdx === -1 || idx < bestIdx || (idx === bestIdx && term.length > bestLen)) {
+          bestIdx = idx;
+          bestLen = term.length;
+        }
+      }
+      if (bestIdx === -1) break;
+      spans.push([bestIdx, bestIdx + bestLen]);
+      pos = bestIdx + bestLen;
+    }
+    return spans;
+  }
+
+  function appendHighlightedSpans(parent, text, spans) {
     if (!text) return;
-    if (!matcher) {
+    if (!spans || spans.length === 0) {
       parent.textContent = text;
       return;
     }
-    matcher.lastIndex = 0;
     var lastIdx = 0;
-    var match;
-    var safety = 0;
-    while ((match = matcher.exec(text)) !== null && safety++ < 200) {
-      var hit = match[0];
-      if (!hit) {
-        if (matcher.lastIndex >= text.length) break;
-        matcher.lastIndex++;
-        continue;
-      }
-      if (match.index > lastIdx) {
-        parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+    for (var i = 0; i < spans.length && i < 200; i++) {
+      var pair = spans[i];
+      if (!pair || pair.length !== 2) continue;
+      var start = pair[0];
+      var end = pair[1];
+      if (start < lastIdx || end <= start || end > text.length) continue;
+      if (start > lastIdx) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx, start)));
       }
       var mark = document.createElement('mark');
       mark.className = 'meninx-search-mark';
-      mark.textContent = hit;
+      mark.textContent = text.slice(start, end);
       parent.appendChild(mark);
-      lastIdx = match.index + hit.length;
+      lastIdx = end;
     }
     if (lastIdx < text.length) {
       parent.appendChild(document.createTextNode(text.slice(lastIdx)));
@@ -228,7 +234,7 @@
       resultsEl.appendChild(empty);
       return;
     }
-    var matcher = buildHighlightMatcher(rawQuery, isRegex);
+    var literalTerms = isRegex ? null : extractLiteralTerms(rawQuery);
     items.forEach(function (item) {
       var a = document.createElement('a');
       a.className = 'meninx-search-item';
@@ -250,7 +256,8 @@
       if (item.snippet) {
         var snip = document.createElement('div');
         snip.className = 'meninx-search-snippet';
-        appendHighlightedText(snip, item.snippet, matcher);
+        var spans = isRegex ? item.highlights : findLiteralSpans(item.snippet, literalTerms);
+        appendHighlightedSpans(snip, item.snippet, spans);
         a.appendChild(snip);
       }
       resultsEl.appendChild(a);

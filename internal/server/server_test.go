@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/lopes/meninx/internal/config"
 	"github.com/lopes/meninx/internal/cortex"
@@ -369,11 +370,13 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 		t.Fatalf("deprecated Charts nav tab must not appear in topbar")
 	}
 
-	// Legacy query filters on / redirect cleanly to /all, and /charts redirects to / or /c/<col>.
+	// Legacy query filters on / redirect cleanly to /all (stripping unrecognized params),
+	// and /charts redirects to / or /c/<col>.
 	for path, wantLoc := range map[string]string{
-		"/?filter=orphan": "/all?filter=orphan",
-		"/charts":         "/",
-		"/charts?c=notes": "/c/notes",
+		"/?filter=orphan":              "/all?filter=orphan",
+		"/?filter=orphan&unknown=drop": "/all?filter=orphan",
+		"/charts":                      "/",
+		"/charts?c=notes":              "/c/notes",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, path))
@@ -1367,12 +1370,56 @@ Late synthetic entry.
 		t.Fatalf("app.js still hardcodes #meninx-article-body for KaTeX rendering")
 	}
 
-	// 2. Cmd+K search snippet highlighting uses DOM createElement('mark') + textContent with zero innerHTML.
+	// 2. Cmd+K search snippet highlighting uses DOM createElement('mark') + textContent with zero innerHTML and zero dynamic RegExp.
 	if !strings.Contains(jsSrc, `createElement('mark')`) {
 		t.Fatalf("app.js must highlight Cmd+K search snippets using document.createElement('mark')")
 	}
 	if strings.Contains(jsSrc, `innerHTML`) || strings.Contains(jsSrc, `outerHTML`) || strings.Contains(jsSrc, `insertAdjacentHTML`) {
 		t.Fatalf("app.js must never use innerHTML/outerHTML/insertAdjacentHTML")
+	}
+	if strings.Contains(jsSrc, `RegExp(`) {
+		t.Fatalf("app.js must not construct dynamic RegExp() from search input (ReDoS prevention)")
+	}
+
+	// Verify /api/search?regex=1 returns RE2 UTF-16 highlight spans cleanly (including multi-byte Unicode).
+	writeSrvFile(t, root, "notes/unicode-regex.md", "---\ntitle: Unicode Café\ntags: [eng:go]\n---\nCafé 🚀 backpressure test.\n")
+	if err := srv.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	reRec := httptest.NewRecorder()
+	h.ServeHTTP(reRec, newLocalRequest(http.MethodGet, "/api/search?q=(?i)backpressure&regex=1&c=notes"))
+	if reRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/search regex = %d, want 200", reRec.Code)
+	}
+	var reResp struct {
+		Results []struct {
+			File       string   `json:"file"`
+			Snippet    string   `json:"snippet"`
+			Highlights [][2]int `json:"highlights"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(reRec.Body.Bytes(), &reResp); err != nil {
+		t.Fatal(err)
+	}
+	foundUni := false
+	for _, it := range reResp.Results {
+		if it.File != "notes/unicode-regex.md" {
+			continue
+		}
+		foundUni = true
+		if len(it.Highlights) != 1 {
+			t.Fatalf("expected 1 regex highlight span on unicode-regex.md, got %+v (snippet=%q)", it.Highlights, it.Snippet)
+		}
+		// Verify UTF-16 span slices to "backpressure" exactly.
+		u16 := utf16.Encode([]rune(it.Snippet))
+		span := it.Highlights[0]
+		got := string(utf16.Decode(u16[span[0]:span[1]]))
+		if got != "backpressure" {
+			t.Fatalf("UTF-16 highlight slice = %q, want %q (span=%v snippet=%q)", got, "backpressure", span, it.Snippet)
+		}
+	}
+	if !foundUni {
+		t.Fatalf("missing notes/unicode-regex.md in regex /api/search results: %+v", reResp.Results)
 	}
 
 	// 3. Entries-enabled collection explorer renders since/until date inputs and filters entries accurately.
