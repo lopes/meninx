@@ -328,15 +328,16 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleChartsRedirect(w http.ResponseWriter, r *http.Request) {
 	colFilter := strings.TrimSpace(r.URL.Query().Get("c"))
 	if colFilter != "" {
-		col, ok := s.cfg.Collections[colFilter]
-		if !ok {
-			http.NotFound(w, r)
-			return
+		for _, name := range s.cfg.CollectionOrder {
+			if name == colFilter {
+				redirectLocalPath(w, "/c/"+name, nil, http.StatusFound)
+				return
+			}
 		}
-		http.Redirect(w, r, "/c/"+url.PathEscape(col.Name), http.StatusFound)
+		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusFound)
+	redirectLocalPath(w, "/", nil, http.StatusFound)
 }
 
 func (s *Server) handleExplorerAll(w http.ResponseWriter, r *http.Request) {

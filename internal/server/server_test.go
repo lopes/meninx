@@ -384,10 +384,12 @@ func TestServerViewsAPIsTargetResolutionAndLiveReload(t *testing.T) {
 			t.Fatalf("GET %s = (%d, %q), want (302, %q)", path, rec.Code, rec.Header().Get("Location"), wantLoc)
 		}
 	}
-	badChartsRec := httptest.NewRecorder()
-	h.ServeHTTP(badChartsRec, newLocalRequest(http.MethodGet, "/charts?c=does-not-exist"))
-	if badChartsRec.Code != http.StatusNotFound {
-		t.Fatalf("GET /charts?c=does-not-exist = %d, want 404", badChartsRec.Code)
+	for _, bad := range []string{"/charts?c=does-not-exist", "/charts?c=//evil.example"} {
+		badChartsRec := httptest.NewRecorder()
+		h.ServeHTTP(badChartsRec, newLocalRequest(http.MethodGet, bad))
+		if badChartsRec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404", bad, badChartsRec.Code)
+		}
 	}
 
 	// Full-cortex Explorer (/all) Summary widget renders clickable links for triage and navigation.
