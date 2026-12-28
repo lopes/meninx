@@ -23,7 +23,7 @@
 
 In anatomy, a **meninx** is the thin protective membrane around the **cortex**. Here, your plain-text Markdown repository is your **cortex**, and **meninx** is the opinionated, 100% offline layer around it.
 
-Keep your editor (`hx`, `nvim`, or anything that edits UTF-8 text), keep Git for history, and read in your browser. Meninx indexes your notes in RAM, enforces declarative YAML rules, maps backlinks and graphs, ranks BM25/regex search, exposes every view as deterministic `--json` for AI models, and — when you opt in — compiles designated public collections into a zero-CDN static site with hard private-link isolation.
+Keep your editor (`hx`, `nvim`, or anything that edits UTF-8 text), keep Git for history, and read in your browser. Meninx indexes your notes in RAM, enforces declarative YAML rules, maps backlinks and graphs, ranks BM25/regex search, exposes every view as deterministic `--json` for AI models, and — when you opt in — compiles designated public collections into a self-hosted static site (zero external CDNs unless you opt into `build.analytics`) with hard private-link isolation.
 
 No plugins. No HTML template language. No mutating existing notes. Read the full philosophy and origin story in **[MANIFESTO.md](MANIFESTO.md)**.
 
@@ -90,7 +90,7 @@ Every browser view and metric has an identical CLI + `--json` counterpart with d
 Any LLM or coding harness can orient itself via `meninx config --json`, inspect metadata and backlinks via `meninx inspect <slug> --json`, audit health via `meninx stats --insights --json`, and validate edits via `meninx check --staged --json`. See **[docs/ai-workflows.md](docs/ai-workflows.md)** for patterns and a drop-in `AGENTS.md` snippet for your cortex.
 
 ### 3. Optional Static Site Publishing (`build` & `serve --site`)
-Add an opt-in `build:` allowlist to turn designated public collections and standalone pages into a deterministic, zero-CDN static site (RSS 2.0, sitemap, tag archives, pagination, conditional self-hosted KaTeX/Mermaid, `?v=<hash8>` cache busting, and Bring-Your-Own CSS + sibling fonts) while keeping private collections strictly isolated:
+Add an opt-in `build:` allowlist to turn designated public collections and standalone pages into a deterministic, self-hosted static site (RSS 2.0, sitemap, tag archives, pagination, conditional self-hosted KaTeX/Mermaid, `?v=<hash8>` cache busting, Bring-Your-Own CSS + sibling fonts, and optional opt-in Cloudflare Web Analytics) while keeping private collections strictly isolated:
 
 ```yaml
 version: 1
@@ -127,8 +127,8 @@ Every command supports `--config <path>`, collection-scoped commands support `-c
 
 | Command | Purpose | Key Flags |
 | :--- | :--- | :--- |
-| `meninx serve [file\|dir]` | Ephemeral offline HTML workspace (or `--site` RAM-only public preview) on `127.0.0.1` | `--site`, `--drafts`, `--host`, `--port 1313`, `--open`, `--dry-run` |
-| `meninx build` | Build allowlisted public collections & pages into a deterministic static site | `--out`, `--clean`, `--drafts`, `--base-url`, `--json` |
+| `meninx serve [file\|dir]` | Ephemeral offline HTML workspace (or `--site` RAM-only public preview) on `127.0.0.1` | `--site`, `--drafts`, `--host`, `--port 1313`, `--open`, `--dry-run`, `--json` |
+| `meninx build` | Build allowlisted public collections & pages into a deterministic static site | `--out`, `--clean`, `--drafts`, `--no-analytics`, `--base-url`, `--json` |
 | `meninx check` | Validate closed YAML rules (exit `0` clean, `1` errors, `2` config/usage) | `-c`, `--staged`, `--json` |
 | `meninx list` | Filterable, sortable document or dated-entry inventory | `-c`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-warnings`, `--has-markers`, `--min-links`, `--max-links`, `--limit`, `--sort`, `--json` |
 | `meninx stats` | Quantitative cortex dashboard (counts, drafts, orphans, tags, links, insights) | `-c`, `--tags`, `--links`, `--insights`, `--json` |

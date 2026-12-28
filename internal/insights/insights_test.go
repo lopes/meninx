@@ -91,3 +91,68 @@ collections:
 		t.Fatalf("unexpected scoped report: %+v", scoped)
 	}
 }
+
+func TestComputeIncludesDatedEntryTagsExcludingWorkflowTags(t *testing.T) {
+	root := t.TempDir()
+	cfgYAML := `version: 1
+scope:
+  mode: allow
+  patterns: ["journal/**"]
+tags:
+  delimiter: ":"
+collections:
+  journal:
+    path: "journal"
+    layout: "flat"
+    rules:
+      tags:
+        workflow_tags: ["status:draft"]
+      entries:
+        heading_pattern: "^## (20\\d{2}-\\d{2}-\\d{2})(?: — (.+))?$"
+        inline_tags_prefix: "tags:"
+`
+	cfg, err := config.Parse([]byte(cfgYAML), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	writeTestDoc(t, root, "journal/2026-04.md", `---
+title: April Journal
+period: 2026-04
+---
+
+## 2026-04-01 — First
+tags: ops:oncall, status:draft
+
+Body one.
+
+## 2026-04-02 — Second
+tags: ops:oncall, solo-entry-tag
+
+Body two.
+`)
+	v, err := cortex.Load(cfg)
+	if err != nil {
+		t.Fatalf("cortex.Load: %v", err)
+	}
+	g := graph.Build(v)
+	rep := rules.Evaluate(v, g)
+
+	got := Compute(v, g, rep, "")
+	tagMap := make(map[string]int, len(got.Tags))
+	for _, tc := range got.Tags {
+		tagMap[tc.Tag] = tc.Count
+	}
+	if tagMap["ops:oncall"] != 2 || tagMap["solo-entry-tag"] != 1 {
+		t.Fatalf("expected dated entry tags in insights.Tags, got %+v", got.Tags)
+	}
+	if _, leaked := tagMap["status:draft"]; leaked {
+		t.Fatalf("workflow tag status:draft leaked into insights.Tags: %+v", got.Tags)
+	}
+	domMap := make(map[string]int, len(got.Domains))
+	for _, d := range got.Domains {
+		domMap[d.Tag] = d.Count
+	}
+	if domMap["ops"] != 2 || domMap["solo-entry-tag"] != 1 {
+		t.Fatalf("expected dated entry domains in insights.Domains, got %+v", got.Domains)
+	}
+}

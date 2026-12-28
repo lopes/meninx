@@ -7,12 +7,54 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/lopes/meninx/internal/config"
 )
 
-var version = "0.1.0-dev"
+const defaultVersion = "0.1.0-dev"
+
+var version = defaultVersion
+
+func currentVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	return resolveVersion(version, bi, ok)
+}
+
+func resolveVersion(raw string, bi *debug.BuildInfo, ok bool) string {
+	if raw != "" && raw != defaultVersion {
+		return raw
+	}
+	if ok && bi != nil {
+		if v := strings.TrimSpace(bi.Main.Version); v != "" && v != "(devel)" {
+			return v
+		}
+		var rev string
+		var dirty bool
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value
+			case "vcs.modified":
+				dirty = s.Value == "true"
+			}
+		}
+		if rev != "" {
+			if len(rev) > 7 {
+				rev = rev[:7]
+			}
+			if dirty {
+				return defaultVersion + "+" + rev + "-dirty"
+			}
+			return defaultVersion + "+" + rev
+		}
+	}
+	if raw != "" {
+		return raw
+	}
+	return defaultVersion
+}
 
 type cliErrorJSON struct {
 	OK      bool   `json:"ok"`
@@ -65,10 +107,11 @@ func run(args []string, stdout, stderr io.Writer, workDir string) int {
 			return 0
 		}
 		if a == "-v" || a == "--version" || a == "version" {
+			v := currentVersion()
 			if globalJSON || hasJSONFlag(args[i+1:]) {
-				_ = writeJSON(stdout, map[string]any{"version": version})
+				_ = writeJSON(stdout, map[string]any{"version": v})
 			} else {
-				fmt.Fprintf(stdout, "meninx %s\n", version)
+				fmt.Fprintf(stdout, "meninx %s\n", v)
 			}
 			return 0
 		}
@@ -104,7 +147,7 @@ func run(args []string, stdout, stderr io.Writer, workDir string) int {
 	case "build":
 		return runBuild(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	case "serve":
-		return runServe(subArgs, globalConfig, stdout, stderr, workDir)
+		return runServe(subArgs, globalConfig, globalJSON, stdout, stderr, workDir)
 	default:
 		if globalJSON || hasJSONFlag(subArgs) {
 			emitCLIError(stdout, stderr, true, "", fmt.Sprintf("unknown command %q", subcmd))

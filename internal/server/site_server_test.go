@@ -304,3 +304,58 @@ build:
 		}
 	}
 }
+
+func TestSiteServerWatcherEvictsDeletedDirAndWatchesNestedMkdirP(t *testing.T) {
+	cfg, root := makeSyntheticSiteCortex(t)
+	srv, err := NewSite(cfg, SiteOptions{BaseURL: "http://127.0.0.1:1313/"})
+	if err != nil {
+		t.Fatalf("NewSite: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.StartWatcher(ctx, nil); err != nil {
+		t.Fatalf("StartWatcher: %v", err)
+	}
+
+	h := srv.Handler()
+	waitForBody := func(reqPath, want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, newLocalRequest(http.MethodGet, reqPath))
+			if rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), want) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s to contain %q (last code=%d body=%q)", reqPath, want, rec.Code, rec.Body.String())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	time.Sleep(80 * time.Millisecond)
+
+	// 1. Delete and recreate watched bundle dir -> subsequent edits still trigger live rebuild.
+	bundleDir := filepath.Join(root, "posts", "demo-post")
+	if err := os.RemoveAll(bundleDir); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := os.MkdirAll(bundleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	writeSrvFile(t, root, "posts/demo-post/index.md", "---\ntitle: Demo Post\ndate: 2026-02-01\ntags: [security]\n---\nRecreated bundle body.\n")
+	waitForBody("/log/demo-post/", "Recreated bundle body.")
+
+	// 2. Nested mkdir -p under static_dir -> subsequent file write is served live.
+	nestedStatic := filepath.Join(root, "static", "nested", "deep")
+	if err := os.MkdirAll(nestedStatic, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	writeSrvFile(t, root, "static/nested/deep/ping.txt", "nested-static-ok")
+	waitForBody("/nested/deep/ping.txt", "nested-static-ok")
+}

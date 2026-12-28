@@ -660,10 +660,11 @@ func (v *Cortex) scanBundle(col *config.CollectionConfig) error {
 
 func (v *Cortex) scanTree(col *config.CollectionConfig) error {
 	colRoot := filepath.Join(v.Config.CortexRoot, filepath.FromSlash(col.Path))
-	if _, ok := v.isConfined(colRoot); !ok {
+	colCanon, ok := v.isConfined(colRoot)
+	if !ok {
 		return nil
 	}
-	if _, err := os.Stat(colRoot); err != nil {
+	if _, err := os.Stat(colCanon); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
@@ -672,18 +673,24 @@ func (v *Cortex) scanTree(col *config.CollectionConfig) error {
 
 	childCols := v.Config.ChildCollections(col.Name)
 
-	return filepath.WalkDir(colRoot, func(p string, d fs.DirEntry, walkErr error) error {
+	return filepath.WalkDir(colCanon, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if p == colRoot {
+		if p == colCanon {
 			return nil
 		}
-		relFromCortex, err := filepath.Rel(v.Config.CortexRoot, p)
+		relToColFS, err := filepath.Rel(colCanon, p)
 		if err != nil {
 			return err
 		}
-		relPath := filepath.ToSlash(relFromCortex)
+		relToCol := filepath.ToSlash(relToColFS)
+		relPath := joinRel(col.Path, relToCol)
+		canonRelFS, err := filepath.Rel(v.canonRoot, p)
+		if err != nil {
+			return err
+		}
+		canonRel := filepath.ToSlash(canonRelFS)
 
 		if d.IsDir() {
 			if d.Name() == ".git" {
@@ -694,24 +701,19 @@ func (v *Cortex) scanTree(col *config.CollectionConfig) error {
 					return filepath.SkipDir
 				}
 			}
-			if v.Config.Scope.Mode == config.ScopeBlock && !v.Config.ScopeAdmits(relPath+"/_probe.md") {
+			if v.Config.Scope.Mode == config.ScopeBlock &&
+				(!v.Config.ScopeAdmits(relPath+"/_probe.md") || !v.Config.ScopeAdmits(canonRel+"/_probe.md")) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 
-		if !v.Config.ScopeAdmits(relPath) {
+		if !v.Config.ScopeAdmits(relPath) || !v.Config.ScopeAdmits(canonRel) {
 			return nil
 		}
 		if owner := v.Config.OwnerCollection(relPath); owner == nil || owner.Name != col.Name {
 			return nil
 		}
-
-		relToCol, err := filepath.Rel(colRoot, p)
-		if err != nil {
-			return err
-		}
-		relToCol = filepath.ToSlash(relToCol)
 
 		ext := strings.ToLower(path.Ext(d.Name()))
 		if slices.Contains(col.ForbiddenExtensions, ext) {
@@ -952,7 +954,7 @@ func parseDocumentBytes(
 		}
 	}
 
-	// Draft detection: draft_field (or default "draft") OR status:draft / workflow_tags.
+	// Draft detection: draft_field (or default "draft") OR configured rules.tags.draft_tags.
 	draftField := effRules.Frontmatter.DraftField
 	if draftField == "" {
 		draftField = "draft"
@@ -960,9 +962,13 @@ func parseDocumentBytes(
 	if IsTruthyDraft(fm[draftField]) {
 		doc.IsDraft = true
 	}
-	if !doc.IsDraft {
+	if !doc.IsDraft && len(effRules.Tags.DraftTags) > 0 {
+		draftSet := make(map[string]bool, len(effRules.Tags.DraftTags))
+		for _, dt := range effRules.Tags.DraftTags {
+			draftSet[dt] = true
+		}
 		for _, tag := range allTags {
-			if tag == "status:draft" || wfSet[tag] {
+			if draftSet[tag] {
 				doc.IsDraft = true
 				break
 			}

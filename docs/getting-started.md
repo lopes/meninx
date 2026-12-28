@@ -87,6 +87,7 @@ collections:
       tags:
         pattern: "^(systems|security|reading):[a-z0-9]+(-[a-z0-9]+)*$"
         workflow_tags: ["status:draft"]
+        draft_tags: ["status:draft"]
         min: 1
         max: 3
       word_count:

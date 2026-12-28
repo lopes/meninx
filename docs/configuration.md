@@ -67,7 +67,7 @@ Mutually exclusive file admission policy. `.git` and `.git/**` are always exclud
 | `delimiter` | `string` | `":"` | Separator for hierarchical tag domains (e.g., `systems:queues` with `":"`, or `systems/queues` with `"/"`). Used by `--tag`, `tag:` search queries, `meninx tag --prefix`, tag trees, and domain stats. |
 | `inline_hashtags` | `bool` | `false` | When `true`, also extracts `#tag` tokens from prose outside code blocks, inline code, raw HTML, and images. (`meninx tag` never auto-patches prose `#hashtags`; it emits `file:line` manual-review warnings instead.) |
 
-`meninx tag rename <old> <new>` and `meninx tag remove <tag>` (with optional `--prefix`, `-c`, `--diff`, `--force`, `--json`) plan read-only, byte-preserving patches across YAML frontmatter `tags:` and configured journal `entries.inline_tags_prefix` lines, gate on newly introduced rule errors, and report `config_drift` advisories for stale `allowed_values`, `workflow_tags`, `pattern`, and `orphans.exempt_tags` entries without ever modifying `config.yaml`:
+`meninx tag rename <old> <new>` and `meninx tag remove <tag>` (with optional `--prefix`, `-c`, `--diff`, `--force`, `--json`) plan read-only, byte-preserving patches across YAML frontmatter `tags:` and configured journal `entries.inline_tags_prefix` lines, gate on newly introduced rule errors, and report `config_drift` advisories for stale `allowed_values`, `workflow_tags`, `draft_tags`, `pattern`, and `orphans.exempt_tags` entries without ever modifying `config.yaml`:
 
 ```bash
 meninx tag rename --prefix systems infra                  # read-only preview + rule/drift checks
@@ -113,7 +113,7 @@ Controls the ephemeral offline workspace (`meninx serve`).
 | `static_dir` | `string` | `""` | Optional cortex-relative directory copied verbatim into the site root (cannot be `"."`). |
 | `pages` | `[]object` | `[]` | Standalone pages mapped from existing collections not in `build.collections`. Each item: `{ collection, slug, url, nav }`. `slug` is optional for `single_file` collections; `url` must start with `/` and cannot collide with reserved routes (`/`, `/index.html`, `/index.xml`, `/sitemap.xml`, `/404.html`, `/tags/`, `/page/`, `/styles/`, `/assets/`). Setting `nav` adds the page to header and footer navigation. |
 | `links` | `[]object` | `[]` | External header links: `{ label, url }` (`http://`, `https://`, or `mailto:`). |
-| `analytics` | object | *(omitted)* | Optional static-site analytics providers emitted on non-404 pages during `meninx build` and suppressed in offline `meninx serve --site`. Currently supports `cloudflare: { token: "<8-128 ASCII alphanumeric/_/- token>", endpoint: "/cdn-cgi/rum" }`, emitting Cloudflare Web Analytics' deferred `beacon.min.js` script on normal pages and omitting it from `/404.html`. Set `endpoint: "/cdn-cgi/rum"` for Cloudflare-proxied zones (same-origin RUM ingestion without CORS preflight); omit `endpoint` for unproxied/external hosts. |
+| `analytics` | object | *(omitted)* | Optional static-site analytics providers emitted on non-404 pages during `meninx build` and suppressed in offline `meninx serve --site` and `meninx build --no-analytics`. Currently supports `cloudflare: { token: "<8-128 ASCII alphanumeric/_/- token>", endpoint: "/cdn-cgi/rum" }`, emitting Cloudflare Web Analytics' deferred `beacon.min.js` script with `"spa": false` (preventing Chromium's Navigation API from double-counting in-page `#heading` TOC anchor clicks) and omitting it from `/404.html`. Set `endpoint: "/cdn-cgi/rum"` for Cloudflare-proxied zones (same-origin RUM ingestion without CORS preflight); omit `endpoint` for unproxied/external hosts. See [docs/publishing.md](publishing.md#cloudflare-web-analytics--csp) for required production CSP headers. |
 
 ---
 
@@ -161,7 +161,7 @@ When one collection lives inside another (for example, `docs/adr` inside `docs`)
 
 - **`template`:** First matching override with a non-empty `template` wins (else falls back to `collection.template`).
 - **`rules`:** All matching overrides merge in declaration order on top of `collection.rules`:
-  - **Unioned slices:** `ignore`, `frontmatter.required`, `tags.workflow_tags`, `word_count.exclude_sections`, `headings.*`, `links.ignore_prefixes`, `assets.required`, `orphans.exempt_tags`, `markers.track`.
+  - **Unioned slices:** `ignore`, `frontmatter.required`, `tags.workflow_tags`, `tags.draft_tags`, `word_count.exclude_sections`, `headings.*`, `links.ignore_prefixes`, `assets.required`, `orphans.exempt_tags`, `markers.track`.
   - **Key-merged maps (later override wins per key):** `frontmatter.max_length`, `frontmatter.equals`, `frontmatter.match_slug_groups`.
   - **Replaced when set:** All scalar/pointer fields plus `tags.allowed_values`, `links.allowed_targets`, `assets.match_extensions`, `assets.allowed_extensions`, `assets.draft_skip`.
 
@@ -187,8 +187,8 @@ Even without rules, the scanner recognizes these YAML (`---`) frontmatter keys: 
 | Rule | Fields | Exact Semantics |
 | :--- | :--- | :--- |
 | **`slug`** | `pattern`, `max_length` | Validates filename stem (or bundle dir name) against Go RE2 regex and UTF-8 rune limit. Regex capture groups remain available to `frontmatter.match_slug_groups` even if `"slug"` is ignored. |
-| **`frontmatter`** | `required`, `max_length`, `equals`, `match_slug`, `match_slug_groups`, `draft_field`, `ignore_field` | Parses YAML `---` blocks via `yaml/v3` (coercing `int`, `float`, `bool`, and `time.Time` as `YYYY-MM-DD`). `match_slug` asserts `field == slug`; `match_slug_groups` maps field names to 1-based capture groups from `slug.pattern`. `draft_field` defaults to `"draft"` (`true`/`"true"`/`"yes"`/`"1"`). Documents carrying `"status:draft"` or any tag in `tags.workflow_tags` are also marked as drafts. |
-| **`tags`** | `pattern`, `allowed_values`, `workflow_tags`, `min`, `max` | Evaluates **topic tags** only (all tags minus `workflow_tags`). `workflow_tags` are excluded from `min`/`max` counts and `stats --tags`. |
+| **`frontmatter`** | `required`, `max_length`, `equals`, `match_slug`, `match_slug_groups`, `draft_field`, `ignore_field` | Parses YAML `---` blocks via `yaml/v3` (coercing `int`, `float`, `bool`, and `time.Time` as `YYYY-MM-DD` for date-only values or RFC3339 when time-of-day or timezone offset is present). `match_slug` asserts `field == slug`; `match_slug_groups` maps field names to 1-based capture groups from `slug.pattern`. `draft_field` defaults to `"draft"` (`true`/`"true"`/`"yes"`/`"1"`). For tag-based draft detection, configure `tags.draft_tags`. |
+| **`tags`** | `pattern`, `allowed_values`, `workflow_tags`, `draft_tags`, `min`, `max` | Evaluates **topic tags** only (all tags minus `workflow_tags`). `workflow_tags` are excluded from `min`/`max` counts, `stats --tags`, and `build` tag archives without marking documents as drafts. Any tag listed in `draft_tags` marks the document as a draft (list it in both `workflow_tags` and `draft_tags` to also exclude it from topic tags). |
 | **`word_count`** | `min`, `max`, `target_max`, `exclude_sections` | Whitespace-delimited word count over the document body after stripping frontmatter and any heading section matching `exclude_sections` (e.g., `"## Sources"`, skipped until the next heading of equal/higher level or EOF). `min`/`max` emit `error`; `target_max` emits `warning`. |
 | **`headings`** | `required`, `required_patterns`, `forbidden`, `forbidden_patterns` | Evaluated against Goldmark AST headings normalized as `## Heading Text` (never matches `#` inside fenced code blocks). |
 | **`entries`** | `heading_pattern`, `date_group`, `title_group`, `validate_calendar_date`, `require_period_match`, `order`, `subheadings_min_level`, `inline_tags_prefix` | Splits periodic documents on ATX H2 lines matching `heading_pattern` (defaults: `date_group: 1`, `title_group: 2`). When `subheadings_min_level` is omitted, non-matching H2 headings close the active entry cleanly; setting `subheadings_min_level: 3` rejects non-entry H2s. `validate_calendar_date` verifies real `YYYY-MM-DD` dates; `require_period_match` checks entry date matches frontmatter `period` (or slug); `order` enforces `"asc"` or `"desc"`; `inline_tags_prefix` parses comma-separated tags from the first non-empty line under the H2. |
@@ -216,7 +216,6 @@ Even without rules, the scanner recognizes these YAML (`---`) frontmatter keys: 
 | `{{.NextYear}}` | `Year + 1`. |
 | `{{.Month}}` | 2-digit month from `Slug` if matched, else current month. |
 | `{{.Quarter}}` | `"1"`–`"4"` derived from `Slug` (or month), else current quarter. |
-| `{{.TargetWindow}}` | Non-empty for `YYYY-Q[1-4]` slugs (e.g., `~Mar 10-15 (EOQ - 2..3w)`). |
 
 ---
 
@@ -253,7 +252,7 @@ collections:
     rules:
       slug: { pattern: "^[a-z0-9]+(-[a-z0-9]+)+$", max_length: 64 }
       frontmatter: { required: ["title", "tags"], ignore_field: "meninx_ignore", max_length: { title: 64 } }
-      tags: { pattern: "^(systems|security|reading|random):[a-z0-9]+(-[a-z0-9]+)*$", workflow_tags: ["status:draft"], min: 1, max: 3 }
+      tags: { pattern: "^(systems|security|reading|random):[a-z0-9]+(-[a-z0-9]+)*$", workflow_tags: ["status:draft"], draft_tags: ["status:draft"], min: 1, max: 3 }
       word_count: { min: 64, max: 512, target_max: 256, exclude_sections: ["## Sources"] }
       headings: { required: ["## Sources"] }
       links: { style: "markdown_only", allow_parent_traversal: false, allow_self: false, require_md_target: true, allowed_targets: ["notes", "posts"] }

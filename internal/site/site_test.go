@@ -1617,7 +1617,7 @@ build:
       token: "` + token + `"
 `
 
-	wantTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `"}'></script>`
+	wantTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `","spa":false}'></script>`
 
 	_, art, err := buildCortex(t, root, cfgYAML, Options{})
 	if err != nil {
@@ -1656,9 +1656,9 @@ build:
 		}
 	}
 
-	// Optional same-origin endpoint (e.g. /cdn-cgi/rum for Cloudflare-proxied zones) emits send.to JSON cleanly.
+	// Optional same-origin endpoint (e.g. /cdn-cgi/rum for Cloudflare-proxied zones) emits spa:false + send.to JSON cleanly.
 	cfgWithEndpoint := cfgYAML + "      endpoint: \"/cdn-cgi/rum\"\n"
-	wantEndpointTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `","send":{"to":"/cdn-cgi/rum"}}'></script>`
+	wantEndpointTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `","spa":false,"send":{"to":"/cdn-cgi/rum"}}'></script>`
 	_, epArt, err := buildCortex(t, root, cfgWithEndpoint, Options{})
 	if err != nil {
 		t.Fatalf("Build(endpoint) failed: %v", err)
@@ -1668,5 +1668,161 @@ build:
 	}
 	if strings.Contains(string(epArt.Files["404.html"]), "data-cf-beacon") {
 		t.Fatalf("404.html leaked beacon when endpoint configured")
+	}
+}
+
+func TestBuildNormalizesRelativeFaviconAndLogo(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/alpha/index.md", "---\ntitle: Alpha\ndate: 2026-01-10\ntags: [security]\n---\nAlpha body.\n")
+	writeFixture(t, root, "posts/beta/index.md", "---\ntitle: Beta\ndate: 2026-01-11\ntags: [security]\n---\nBeta body.\n")
+	writeFixture(t, root, "pages/about.md", "---\ntitle: About\n---\nAbout body.\n")
+
+	cfgYAML := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**", "pages/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    url_prefix: "/posts/"
+  pages:
+    path: "pages"
+    layout: "flat"
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  page_size: 1
+  favicon: "images/favicon.svg?v=2"
+  logo: "./images/logo.svg"
+  pages:
+    - { collection: "pages", slug: "about", url: "/about/", nav: "About" }
+`
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	wantFavicon := `<link rel="icon" href="/images/favicon.svg?v=2">`
+	wantLogo := `<img class="site-brand-logo" src="/images/logo.svg" alt="" aria-hidden="true">`
+	for _, key := range []string{
+		"index.html",
+		"page/2/index.html",
+		"posts/alpha/index.html",
+		"tags/security/index.html",
+		"about/index.html",
+		"404.html",
+	} {
+		htmlStr := string(art.Files[key])
+		if !strings.Contains(htmlStr, wantFavicon) {
+			t.Errorf("%s missing root-relative favicon %q:\n%s", key, wantFavicon, htmlStr)
+		}
+		if !strings.Contains(htmlStr, wantLogo) {
+			t.Errorf("%s missing root-relative logo %q:\n%s", key, wantLogo, htmlStr)
+		}
+	}
+
+	// External http(s):// and already root-relative refs must remain untouched.
+	cfgExt := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  favicon: "https://cdn.example.com/favicon.ico"
+  logo: "/static/brand.svg"
+`
+	_, extArt, err := buildCortex(t, root, cfgExt, Options{})
+	if err != nil {
+		t.Fatalf("Build(external) failed: %v", err)
+	}
+	postHTML := string(extArt.Files["posts/alpha/index.html"])
+	if !strings.Contains(postHTML, `<link rel="icon" href="https://cdn.example.com/favicon.ico">`) {
+		t.Fatalf("external favicon mangled:\n%s", postHTML)
+	}
+	if !strings.Contains(postHTML, `<img class="site-brand-logo" src="/static/brand.svg"`) {
+		t.Fatalf("root-relative logo mangled:\n%s", postHTML)
+	}
+}
+
+func TestBuildWorkflowTagDoesNotUnpublishAndDraftTagExcludes(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/evergreen/index.md", "---\ntitle: Evergreen\ndate: 2026-02-01\ntags: [security, status:evergreen]\n---\nPublished evergreen post.\n")
+	writeFixture(t, root, "posts/wip/index.md", "---\ntitle: WIP\ndate: 2026-02-02\ntags: [security, status:wip]\n---\nDraft post.\n")
+
+	cfgYAML := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    rules:
+      tags:
+        workflow_tags: ["status:evergreen", "status:wip"]
+        draft_tags: ["status:wip"]
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+`
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	if art.Stats.Posts != 1 {
+		t.Fatalf("expected 1 published post (evergreen), got %d", art.Stats.Posts)
+	}
+	if _, ok := art.Files["posts/evergreen/index.html"]; !ok {
+		t.Fatalf("evergreen post with non-draft workflow tag was unexpectedly unpublished")
+	}
+	if _, ok := art.Files["posts/wip/index.html"]; ok {
+		t.Fatalf("wip post with draft_tags entry must be excluded without --drafts")
+	}
+	if _, ok := art.Files["tags/status-evergreen/index.html"]; ok {
+		t.Fatalf("workflow tag must still be excluded from public tag archives")
+	}
+}
+
+func TestBuildPreservesSameDayUnquotedYAMLTimestampOrderAndRSSPubDate(t *testing.T) {
+	root := t.TempDir()
+	// Unquoted YAML RFC3339 timestamps on the same day: "early" < "late" chronologically,
+	// even though "early" sorts before "late" alphabetically.
+	writeFixture(t, root, "posts/early/index.md", "---\ntitle: Morning Post\ndate: 2026-04-10T08:15:00Z\ntags: [eng]\n---\nMorning.\n")
+	writeFixture(t, root, "posts/late/index.md", "---\ntitle: Evening Post\ndate: 2026-04-10T21:45:00Z\ntags: [eng]\n---\nEvening.\n")
+
+	cfgYAML := `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections:
+  posts: { path: "posts", layout: "bundle" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+`
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	homeHTML := string(art.Files["index.html"])
+	lateIdx := strings.Index(homeHTML, "Evening Post")
+	earlyIdx := strings.Index(homeHTML, "Morning Post")
+	if lateIdx < 0 || earlyIdx < 0 || lateIdx >= earlyIdx {
+		t.Fatalf("expected Evening Post before Morning Post on home feed (lateIdx=%d earlyIdx=%d)", lateIdx, earlyIdx)
+	}
+
+	rss := string(art.Files["index.xml"])
+	if !strings.Contains(rss, "<pubDate>Fri, 10 Apr 2026 21:45:00 +0000</pubDate>") ||
+		!strings.Contains(rss, "<pubDate>Fri, 10 Apr 2026 08:15:00 +0000</pubDate>") {
+		t.Fatalf("RSS pubDate lost time-of-day precision:\n%s", rss)
 	}
 }

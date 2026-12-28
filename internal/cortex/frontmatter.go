@@ -134,7 +134,11 @@ func CoerceScalar(v any) (string, bool) {
 	case bool:
 		return strconv.FormatBool(val), true
 	case time.Time:
-		return val.Format("2006-01-02"), true
+		_, offset := val.Zone()
+		if val.Hour() == 0 && val.Minute() == 0 && val.Second() == 0 && val.Nanosecond() == 0 && offset == 0 {
+			return val.Format("2006-01-02"), true
+		}
+		return val.Format(time.RFC3339Nano), true
 	default:
 		return "", false
 	}

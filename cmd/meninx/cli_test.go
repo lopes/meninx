@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,7 @@ collections:
       tags:
         pattern: "^(eng|sec):[a-z0-9]+(-[a-z0-9]+)*$"
         workflow_tags: ["status:draft"]
+        draft_tags: ["status:draft"]
         min: 1
       links:
         style: "markdown_only"
@@ -176,11 +178,39 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 				t.Fatalf("workflow tag status:draft must be excluded from stats --tags")
 			}
 		}
-		if len(payload.Tags) == 0 || payload.Tags[0].Tag != "eng:queues" || payload.Tags[0].Count != 2 {
-			t.Fatalf("expected eng:queues (2) first, got %+v", payload.Tags)
+		if len(payload.Tags) == 0 || payload.Tags[0].Tag != "eng:queues" || payload.Tags[0].Count != 3 {
+			t.Fatalf("expected eng:queues (3, including journal entry) first, got %+v", payload.Tags)
+		}
+		foundEntryOnlyTag := false
+		for _, tc := range payload.Tags {
+			if tc.Tag == "lab" && tc.Count == 1 {
+				foundEntryOnlyTag = true
+			}
+		}
+		if !foundEntryOnlyTag {
+			t.Fatalf("expected dated-entry tag lab (1) in stats --tags, got %+v", payload.Tags)
 		}
 		if len(payload.Links) == 0 || payload.Links[0].File != "notes/alpha-note.md" {
 			t.Fatalf("expected notes/alpha-note.md top linked, got %+v", payload.Links)
+		}
+
+		// Collection-scoped stats -c posts: 1 doc with 1 inbound link from notes/alpha-note.md and 0 outbound -> avg_links must be 1.0 (not 0.0).
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"stats", "-c", "posts", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("stats -c posts exited %d: stderr=%s", code, errBuf.String())
+		}
+		var scopedPayload struct {
+			Summary struct {
+				Docs     int     `json:"docs"`
+				AvgLinks float64 `json:"avg_links"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &scopedPayload); err != nil {
+			t.Fatalf("invalid scoped stats JSON: %v\n%s", err, out.String())
+		}
+		if scopedPayload.Summary.Docs != 1 || scopedPayload.Summary.AvgLinks != 1.0 {
+			t.Fatalf("scoped stats -c posts avg_links = %.2f (docs=%d), want 1.00", scopedPayload.Summary.AvgLinks, scopedPayload.Summary.Docs)
 		}
 	})
 
@@ -199,12 +229,31 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 			Markers    []string `json:"markers"`
 			Links      []string `json:"links"`
 			Body       string   `json:"body"`
+			Line       int      `json:"line"`
 		}
 		if err := json.Unmarshal(out.Bytes(), &entries); err != nil {
 			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
 		}
-		if len(entries) != 1 || entries[0].Date != "2026-12-01" || entries[0].Collection != "journal" {
+		if len(entries) != 1 || entries[0].Date != "2026-12-01" || entries[0].Collection != "journal" || entries[0].Line != 6 {
 			t.Fatalf("unexpected entries: %+v", entries)
+		}
+
+		// search --entries --json must also expose line.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"search", "backpressure", "--entries", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("search --entries exited %d: stderr=%s", code, errBuf.String())
+		}
+		var searchEntries []struct {
+			File string `json:"file"`
+			Date string `json:"date"`
+			Line int    `json:"line"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &searchEntries); err != nil {
+			t.Fatalf("invalid search --entries JSON: %v\n%s", err, out.String())
+		}
+		if len(searchEntries) != 1 || searchEntries[0].Line != 6 {
+			t.Fatalf("expected search --entries line=6, got %+v", searchEntries)
 		}
 	})
 
@@ -796,6 +845,131 @@ func TestCLIBuildAndServeSiteEndToEnd(t *testing.T) {
 		if code != 0 || !strings.Contains(out.String(), "posts: 2") || !strings.Contains(out.String(), "drafts: true") {
 			t.Fatalf("unexpected serve --site --drafts output (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
 		}
+
+		// Leading and trailing --json on serve --dry-run (workspace & --site).
+		for _, args := range [][]string{
+			{"--json", "serve", "--dry-run", "--port", "1416"},
+			{"serve", "--dry-run", "--port", "1416", "--json"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if code := run(args, &out, &errBuf, freshRoot); code != 0 {
+				t.Fatalf("%v exited %d: stdout=%s stderr=%s", args, code, out.String(), errBuf.String())
+			}
+			var payload struct {
+				OK   bool   `json:"ok"`
+				Mode string `json:"mode"`
+				URL  string `json:"url"`
+				Docs int    `json:"docs"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+				t.Fatalf("%v invalid JSON: %v\n%s", args, err, out.String())
+			}
+			if !payload.OK || payload.Mode != "workspace" || payload.URL != "http://127.0.0.1:1416/" || payload.Docs == 0 {
+				t.Fatalf("%v unexpected payload: %+v", args, payload)
+			}
+		}
+
+		for _, args := range [][]string{
+			{"--json", "serve", "--site", "--drafts", "--dry-run", "--port", "1417"},
+			{"serve", "--site", "--drafts", "--dry-run", "--port", "1417", "--json"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if code := run(args, &out, &errBuf, freshRoot); code != 0 {
+				t.Fatalf("%v exited %d: stdout=%s stderr=%s", args, code, out.String(), errBuf.String())
+			}
+			var payload struct {
+				OK     bool   `json:"ok"`
+				Mode   string `json:"mode"`
+				URL    string `json:"url"`
+				Posts  int    `json:"posts"`
+				Pages  int    `json:"pages"`
+				Files  int    `json:"files"`
+				Drafts bool   `json:"drafts"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+				t.Fatalf("%v invalid JSON: %v\n%s", args, err, out.String())
+			}
+			if !payload.OK || payload.Mode != "site" || payload.URL != "http://127.0.0.1:1417/" || payload.Posts != 2 || payload.Pages != 1 || payload.Files == 0 || !payload.Drafts {
+				t.Fatalf("%v unexpected site payload: %+v", args, payload)
+			}
+		}
+	})
+
+	t.Run("build --no-analytics suppresses beacon and config surfaces endpoint", func(t *testing.T) {
+		analyticsRoot := makeSyntheticBuildCortex(t)
+		cfgPath := filepath.Join(analyticsRoot, ".config", "meninx", "config.yaml")
+		origCfg, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withAnalytics := string(origCfg) + `  analytics:
+    cloudflare:
+      token: "SYNTHETIC_TEST_CF_TOKEN_000001"
+      endpoint: "/cdn-cgi/rum"
+`
+		if err := os.WriteFile(cfgPath, []byte(withAnalytics), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// meninx config text output must surface analytics provider and endpoint.
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"config"}, &out, &errBuf, analyticsRoot); code != 0 {
+			t.Fatalf("config exited %d: %s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "analytics=cloudflare endpoint=/cdn-cgi/rum") {
+			t.Fatalf("config text output missing analytics endpoint:\n%s", out.String())
+		}
+
+		// Default build emits beacon with spa:false and send.to.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"build", "--clean", "--json"}, &out, &errBuf, analyticsRoot); code != 0 {
+			t.Fatalf("build exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var defaultPayload struct {
+			OK                bool `json:"ok"`
+			AnalyticsDisabled bool `json:"analytics_disabled"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &defaultPayload); err != nil {
+			t.Fatal(err)
+		}
+		if !defaultPayload.OK || defaultPayload.AnalyticsDisabled {
+			t.Fatalf("unexpected default build payload: %+v", defaultPayload)
+		}
+		indexHTML, err := os.ReadFile(filepath.Join(analyticsRoot, ".cache", "site", "index.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBeacon := `data-cf-beacon='{"token":"SYNTHETIC_TEST_CF_TOKEN_000001","spa":false,"send":{"to":"/cdn-cgi/rum"}}'`
+		if !strings.Contains(string(indexHTML), wantBeacon) {
+			t.Fatalf("default build index.html missing expected beacon %q:\n%s", wantBeacon, string(indexHTML))
+		}
+
+		// build --no-analytics suppresses beacon across all HTML files and reports analytics_disabled in JSON.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"build", "--clean", "--no-analytics", "--json"}, &out, &errBuf, analyticsRoot); code != 0 {
+			t.Fatalf("build --no-analytics exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var noAnalyticsPayload struct {
+			OK                bool `json:"ok"`
+			AnalyticsDisabled bool `json:"analytics_disabled"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &noAnalyticsPayload); err != nil {
+			t.Fatal(err)
+		}
+		if !noAnalyticsPayload.OK || !noAnalyticsPayload.AnalyticsDisabled {
+			t.Fatalf("expected analytics_disabled=true in JSON payload, got %+v", noAnalyticsPayload)
+		}
+		noAnalyticsHTML, err := os.ReadFile(filepath.Join(analyticsRoot, ".cache", "site", "index.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(noAnalyticsHTML), "cloudflareinsights.com") || strings.Contains(string(noAnalyticsHTML), "data-cf-beacon") {
+			t.Fatalf("build --no-analytics leaked beacon into index.html:\n%s", string(noAnalyticsHTML))
+		}
 	})
 }
 
@@ -916,4 +1090,70 @@ func TestCLITagRefactorE2E(t *testing.T) {
 			t.Fatalf("unexpected no-op payload: %+v", payload)
 		}
 	})
+}
+
+func TestResolveVersionFallback(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		bi   *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{
+			name: "ldflags override wins over build info",
+			raw:  "v0.4.2",
+			bi:   &debug.BuildInfo{Main: debug.Module{Version: "v0.4.1"}},
+			ok:   true,
+			want: "v0.4.2",
+		},
+		{
+			name: "go install module version used when version is default",
+			raw:  defaultVersion,
+			bi:   &debug.BuildInfo{Main: debug.Module{Version: "v0.4.1"}},
+			ok:   true,
+			want: "v0.4.1",
+		},
+		{
+			name: "devel build falls back to clean vcs revision",
+			raw:  defaultVersion,
+			bi: &debug.BuildInfo{
+				Main: debug.Module{Version: "(devel)"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "abcdef1234567890"},
+					{Key: "vcs.modified", Value: "false"},
+				},
+			},
+			ok:   true,
+			want: defaultVersion + "+abcdef1",
+		},
+		{
+			name: "devel build marks dirty vcs revision",
+			raw:  defaultVersion,
+			bi: &debug.BuildInfo{
+				Main: debug.Module{Version: "(devel)"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "abcdef1234567890"},
+					{Key: "vcs.modified", Value: "true"},
+				},
+			},
+			ok:   true,
+			want: defaultVersion + "+abcdef1-dirty",
+		},
+		{
+			name: "missing build info falls back to default",
+			raw:  defaultVersion,
+			bi:   nil,
+			ok:   false,
+			want: defaultVersion,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveVersion(tc.raw, tc.bi, tc.ok); got != tc.want {
+				t.Fatalf("resolveVersion() = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

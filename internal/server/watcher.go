@@ -25,7 +25,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 	watchedDirs := make(map[string]bool)
 	addDir := func(dir string) {
 		abs, err := filepath.Abs(dir)
-		if err != nil || watchedDirs[abs] {
+		if err != nil {
 			return
 		}
 		// Reject symlinks and directories resolving outside the cortex root.
@@ -38,7 +38,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 			return
 		}
 		canon, err = filepath.Abs(canon)
-		if err != nil {
+		if err != nil || watchedDirs[canon] {
 			return
 		}
 		rel, err := filepath.Rel(s.canonRoot, canon)
@@ -46,9 +46,125 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 			return
 		}
 		if err := w.Add(canon); err == nil {
-			watchedDirs[abs] = true
 			watchedDirs[canon] = true
 		}
+	}
+
+	evictDir := func(dir string) {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return
+		}
+		prefix := abs + string(filepath.Separator)
+		for k := range watchedDirs {
+			if k == abs || strings.HasPrefix(k, prefix) {
+				_ = w.Remove(k)
+				delete(watchedDirs, k)
+			}
+		}
+	}
+
+	// Watch configured user stylesheets (watch parent dir to handle atomic editor saves).
+	styleSet := make(map[string]bool)
+	for _, cssRel := range s.cfg.Serve.StylesheetPaths() {
+		styleSet[cssRel] = true
+	}
+
+	isRelevant := func(absPath string) (string, bool) {
+		rel, err := filepath.Rel(s.canonRoot, absPath)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			rel, err = filepath.Rel(s.cfg.CortexRoot, absPath)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return "", false
+			}
+		}
+		relSlash := filepath.ToSlash(rel)
+		if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
+			return "", false
+		}
+		if styleSet[relSlash] {
+			return relSlash, true
+		}
+		if s.cfg.ScopeAdmits(relSlash) && s.cfg.OwnerCollection(relSlash) != nil {
+			return relSlash, true
+		}
+		return "", false
+	}
+
+	shouldWatchDir := func(absPath string) bool {
+		rel, err := filepath.Rel(s.canonRoot, absPath)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return false
+		}
+		if rel == "." {
+			return true
+		}
+		relSlash := filepath.ToSlash(rel)
+		if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
+			return false
+		}
+		if s.cfg.Scope.Mode == config.ScopeBlock && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
+			return false
+		}
+		inRecursiveCol := false
+		if owner := s.cfg.OwnerCollection(relSlash + "/_probe.md"); owner != nil &&
+			(owner.Layout == config.LayoutBundle || owner.Layout == config.LayoutTree) {
+			inRecursiveCol = true
+		}
+		if !inRecursiveCol {
+			for _, colName := range s.cfg.CollectionOrder {
+				col := s.cfg.Collections[colName]
+				if col.Layout != config.LayoutBundle && col.Layout != config.LayoutTree {
+					continue
+				}
+				if col.Path == relSlash || strings.HasPrefix(col.Path, relSlash+"/") {
+					inRecursiveCol = true
+					break
+				}
+			}
+		}
+		if !inRecursiveCol {
+			return false
+		}
+		if s.cfg.Scope.Mode == config.ScopeAllow && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
+			for _, pat := range s.cfg.Scope.Patterns {
+				if strings.HasPrefix(pat, relSlash+"/") || strings.HasPrefix(pat, "**") {
+					return true
+				}
+				if slash := strings.IndexByte(pat, '/'); slash >= 0 && strings.ContainsAny(pat[:slash], "*?[") {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	}
+
+	addTree := func(root string) []string {
+		var found []string
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				if !shouldWatchDir(p) {
+					return filepath.SkipDir
+				}
+				addDir(p)
+				return nil
+			}
+			if rel, ok := isRelevant(p); ok {
+				found = append(found, rel)
+			}
+			return nil
+		})
+		return found
 	}
 
 	// Watch collection roots (recursively for bundle/tree), rooted at s.canonRoot so
@@ -64,32 +180,10 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 			addDir(colRoot)
 			continue
 		}
-		_ = filepath.WalkDir(colRoot, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil
-			}
-			if !d.IsDir() {
-				return nil
-			}
-			if d.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			rel, err := filepath.Rel(s.canonRoot, p)
-			if err == nil && rel != "." {
-				relSlash := filepath.ToSlash(rel)
-				if s.cfg.Scope.Mode == config.ScopeBlock && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
-					return filepath.SkipDir
-				}
-			}
-			addDir(p)
-			return nil
-		})
+		addTree(colRoot)
 	}
 
-	// Watch configured user stylesheets (watch parent dir to handle atomic editor saves).
-	styleSet := make(map[string]bool)
 	for _, cssRel := range s.cfg.Serve.StylesheetPaths() {
-		styleSet[cssRel] = true
 		addDir(filepath.Dir(filepath.Join(s.canonRoot, filepath.FromSlash(cssRel))))
 	}
 
@@ -101,25 +195,19 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		var timerC <-chan time.Time
 		pending := make(map[string]bool)
 
-		isRelevant := func(absPath string) (string, bool) {
-			rel, err := filepath.Rel(s.canonRoot, absPath)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				rel, err = filepath.Rel(s.cfg.CortexRoot, absPath)
-				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-					return "", false
+		scheduleDebounce := func() {
+			if timer == nil {
+				timer = time.NewTimer(debounce)
+				timerC = timer.C
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
 				}
+				timer.Reset(debounce)
 			}
-			relSlash := filepath.ToSlash(rel)
-			if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
-				return "", false
-			}
-			if styleSet[relSlash] {
-				return relSlash, true
-			}
-			if s.cfg.ScopeAdmits(relSlash) && s.cfg.OwnerCollection(relSlash) != nil {
-				return relSlash, true
-			}
-			return "", false
 		}
 
 		flush := func() {
@@ -160,10 +248,18 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 				if !ok {
 					return
 				}
+				if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
+					evictDir(ev.Name)
+				}
 				if ev.Has(fsnotify.Create) {
 					if info, err := os.Lstat(ev.Name); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-						if filepath.Base(ev.Name) != ".git" {
-							addDir(ev.Name)
+						if shouldWatchDir(ev.Name) {
+							for _, rel := range addTree(ev.Name) {
+								pending[rel] = true
+							}
+							if len(pending) > 0 {
+								scheduleDebounce()
+							}
 						}
 					}
 				}
@@ -175,18 +271,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 					continue
 				}
 				pending[rel] = true
-				if timer == nil {
-					timer = time.NewTimer(debounce)
-					timerC = timer.C
-				} else {
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-					timer.Reset(debounce)
-				}
+				scheduleDebounce()
 			case <-timerC:
 				timer = nil
 				timerC = nil

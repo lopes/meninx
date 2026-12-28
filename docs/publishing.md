@@ -48,10 +48,25 @@ meninx serve --site --drafts
 
 # Build deterministic static files into build.out_dir (or override with --out)
 meninx build --clean --json
-meninx build --out /tmp/preview-site --base-url https://staging.example.com/ --clean
+meninx build --out /tmp/preview-site --base-url https://staging.example.com/ --no-analytics --clean
 ```
 
 `meninx serve --site` serves the in-memory output of `site.Build` (zero disk writes, zero SSE or HTML injection, external `build.analytics` beacons suppressed), handles 301 trailing-slash redirects and `404.html`, watches cortex/stylesheet/static changes via `fsnotify` (keeping the last good build on transient errors), and applies strict offline CSP headers (`script-src 'self'`).
+
+---
+
+## Cloudflare Web Analytics & CSP
+
+`build.analytics.cloudflare` is strictly opt-in. When configured, `meninx build` emits Cloudflare's deferred `beacon.min.js` script on every published HTML page with `"spa": false` (so Chromium's Navigation API does not double-count in-page `#heading` TOC anchor clicks) while strictly omitting it from `/404.html`, offline `meninx serve --site`, and `meninx build --no-analytics` (recommended for PR previews and staging deployments).
+
+- **Disable Cloudflare Automatic Injection:** Turn off automatic Web Analytics injection in the Cloudflare Dashboard / Pages settings when using `build.analytics.cloudflare`. Leaving automatic injection enabled causes Cloudflare's edge to inject a second script — including onto `/404.html` — defeating Meninx's 404 exclusion.
+- **Required Production `Content-Security-Policy`:** Meninx's local preview server enforces a strict offline CSP (`script-src 'self'; connect-src 'self'`). If you copy that policy to production `_headers` or Cloudflare Transform Rules while `build.analytics.cloudflare` is enabled, browsers will silently block `beacon.min.js`. Allow the script origin and matching RUM ingestion target:
+  - **With `endpoint: "/cdn-cgi/rum"` (Cloudflare-proxied zone):**
+    - `script-src 'self' https://static.cloudflareinsights.com`
+    - `connect-src 'self'`
+  - **With `endpoint` omitted (default external host `https://cloudflareinsights.com/cdn-cgi/rum`):**
+    - `script-src 'self' https://static.cloudflareinsights.com`
+    - `connect-src 'self' https://cloudflareinsights.com`
 
 ---
 

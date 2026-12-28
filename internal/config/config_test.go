@@ -1207,12 +1207,28 @@ build:
   analytics:
     cloudflare:
       token: "SYNTHETIC_TEST_CF_TOKEN_000001"
-      endpoint: "https://rum.example.com/cdn-cgi/rum"
+      endpoint: "https://rum.example.com:8443/cdn-cgi/rum"
 `), t.TempDir())
 		if err != nil {
 			t.Fatalf("Parse https endpoint failed: %v", err)
 		}
-		if got := httpsCfg.Build.CloudflareBeaconEndpoint(); got != "https://rum.example.com/cdn-cgi/rum" {
+		if got := httpsCfg.Build.CloudflareBeaconEndpoint(); got != "https://rum.example.com:8443/cdn-cgi/rum" {
+			t.Fatalf("CloudflareBeaconEndpoint() = %q", got)
+		}
+
+		ipv6Cfg, err := Parse([]byte(base+`
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  analytics:
+    cloudflare:
+      token: "SYNTHETIC_TEST_CF_TOKEN_000001"
+      endpoint: "https://[2001:db8::1]:8443/cdn-cgi/rum"
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("Parse ipv6 https endpoint failed: %v", err)
+		}
+		if got := ipv6Cfg.Build.CloudflareBeaconEndpoint(); got != "https://[2001:db8::1]:8443/cdn-cgi/rum" {
 			t.Fatalf("CloudflareBeaconEndpoint() = %q", got)
 		}
 	})
@@ -1296,6 +1312,41 @@ build:
 			name:    "endpoint quote breakout rejected",
 			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"/rum\\\"}'></script>\"\n",
 			wantErr: "disallowed",
+		},
+		{
+			name:    "endpoint unicode nbsp rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"https://rum.example.com/cdn-cgi/rum\u00a0x\"\n",
+			wantErr: "whitespace",
+		},
+		{
+			name:    "endpoint unicode line separator rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"https://rum.example.com/cdn-cgi/rum\u2028x\"\n",
+			wantErr: "whitespace",
+		},
+		{
+			name:    "endpoint unicode paragraph separator rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"https://rum.example.com/cdn-cgi/rum\u2029x\"\n",
+			wantErr: "whitespace",
+		},
+		{
+			name:    "endpoint port zero rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"https://rum.example.com:0/cdn-cgi/rum\"\n",
+			wantErr: "port",
+		},
+		{
+			name:    "endpoint port out of range rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"https://rum.example.com:99999/cdn-cgi/rum\"\n",
+			wantErr: "port",
+		},
+		{
+			name:    "endpoint empty port rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"https://rum.example.com:/cdn-cgi/rum\"\n",
+			wantErr: "port",
+		},
+		{
+			name:    "endpoint ipv6 port out of range rejected",
+			yaml:    "build:\n  collections: [\"posts\"]\n  base_url: \"https://example.com/\"\n  analytics:\n    cloudflare:\n      token: \"SYNTHETIC_TEST_CF_TOKEN_000001\"\n      endpoint: \"https://[2001:db8::1]:65536/cdn-cgi/rum\"\n",
+			wantErr: "port",
 		},
 	}
 

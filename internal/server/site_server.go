@@ -332,7 +332,7 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 	watchedDirs := make(map[string]bool)
 	addDir := func(dir string) {
 		abs, err := filepath.Abs(dir)
-		if err != nil || watchedDirs[abs] {
+		if err != nil {
 			return
 		}
 		linfo, err := os.Lstat(abs)
@@ -344,7 +344,7 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 			return
 		}
 		canon, err = filepath.Abs(canon)
-		if err != nil {
+		if err != nil || watchedDirs[canon] {
 			return
 		}
 		rel, err := filepath.Rel(s.canonRoot, canon)
@@ -352,22 +352,22 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 			return
 		}
 		if err := w.Add(canon); err == nil {
-			watchedDirs[abs] = true
 			watchedDirs[canon] = true
 		}
 	}
 
-	addTree := func(root string) {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || !d.IsDir() {
-				return nil
+	evictDir := func(dir string) {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return
+		}
+		prefix := abs + string(filepath.Separator)
+		for k := range watchedDirs {
+			if k == abs || strings.HasPrefix(k, prefix) {
+				_ = w.Remove(k)
+				delete(watchedDirs, k)
 			}
-			if d.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			addDir(p)
-			return nil
-		})
+		}
 	}
 
 	// Collect unique public collections (feed + standalone pages).
@@ -379,36 +379,11 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 		watchedCols[pg.Collection] = true
 	}
 
-	for colName := range watchedCols {
-		col := s.cfg.Collections[colName]
-		if col == nil {
-			continue
-		}
-		if col.Layout == config.LayoutSingleFile {
-			addDir(filepath.Dir(filepath.Join(s.canonRoot, filepath.FromSlash(col.Path))))
-			continue
-		}
-		colRoot := filepath.Join(s.canonRoot, filepath.FromSlash(col.Path))
-		if col.Layout == config.LayoutFlat {
-			addDir(colRoot)
-			continue
-		}
-		addTree(colRoot)
-	}
-
-	// Watch build.stylesheets directories (recursively for sibling fonts).
 	var styleDirs []string
 	for _, cssRel := range s.cfg.Build.StylesheetPaths() {
-		dirRel := path.Dir(cssRel)
-		styleDirs = append(styleDirs, dirRel)
-		addTree(filepath.Join(s.canonRoot, filepath.FromSlash(dirRel)))
+		styleDirs = append(styleDirs, path.Dir(cssRel))
 	}
-
-	// Watch build.static_dir recursively.
 	staticDirRel := s.cfg.Build.StaticDir
-	if staticDirRel != "" {
-		addTree(filepath.Join(s.canonRoot, filepath.FromSlash(staticDirRel)))
-	}
 
 	isRelevant := func(absPath string) bool {
 		rel, err := filepath.Rel(s.canonRoot, absPath)
@@ -436,12 +411,81 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 		return false
 	}
 
+	addTree := func(root string) bool {
+		foundRelevantFile := false
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				if d.Name() == ".git" {
+					return filepath.SkipDir
+				}
+				addDir(p)
+				return nil
+			}
+			if isRelevant(p) {
+				foundRelevantFile = true
+			}
+			return nil
+		})
+		return foundRelevantFile
+	}
+
+	for colName := range watchedCols {
+		col := s.cfg.Collections[colName]
+		if col == nil {
+			continue
+		}
+		if col.Layout == config.LayoutSingleFile {
+			addDir(filepath.Dir(filepath.Join(s.canonRoot, filepath.FromSlash(col.Path))))
+			continue
+		}
+		colRoot := filepath.Join(s.canonRoot, filepath.FromSlash(col.Path))
+		if col.Layout == config.LayoutFlat {
+			addDir(colRoot)
+			continue
+		}
+		addTree(colRoot)
+	}
+
+	// Watch build.stylesheets directories (recursively for sibling fonts).
+	for _, dirRel := range styleDirs {
+		addTree(filepath.Join(s.canonRoot, filepath.FromSlash(dirRel)))
+	}
+
+	// Watch build.static_dir recursively.
+	if staticDirRel != "" {
+		addTree(filepath.Join(s.canonRoot, filepath.FromSlash(staticDirRel)))
+	}
+
 	go func() {
 		defer w.Close()
 
 		const debounce = 100 * time.Millisecond
 		var timer *time.Timer
 		var timerC <-chan time.Time
+
+		scheduleDebounce := func() {
+			if timer == nil {
+				timer = time.NewTimer(debounce)
+				timerC = timer.C
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(debounce)
+			}
+		}
 
 		for {
 			select {
@@ -454,10 +498,15 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 				if !ok {
 					return
 				}
+				if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
+					evictDir(ev.Name)
+				}
 				if ev.Has(fsnotify.Create) {
 					if info, err := os.Lstat(ev.Name); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 						if filepath.Base(ev.Name) != ".git" && isRelevant(ev.Name) {
-							addDir(ev.Name)
+							if addTree(ev.Name) {
+								scheduleDebounce()
+							}
 						}
 					}
 				}
@@ -467,18 +516,7 @@ func (s *SiteServer) StartWatcher(ctx context.Context, onError func(error)) erro
 				if !isRelevant(ev.Name) {
 					continue
 				}
-				if timer == nil {
-					timer = time.NewTimer(debounce)
-					timerC = timer.C
-				} else {
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-					timer.Reset(debounce)
-				}
+				scheduleDebounce()
 			case <-timerC:
 				timer = nil
 				timerC = nil

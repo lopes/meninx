@@ -63,10 +63,14 @@
     }
   }
 
-  // 2. Auto-follow toggle (persisted in localStorage).
+  // 2. Auto-follow toggle (persisted in localStorage when available).
   var followBtn = document.getElementById('meninx-follow-toggle');
+  var autoFollowState = false;
+  var autoFollowStorageWritable = true;
+  try { autoFollowState = localStorage.getItem('meninx-autofollow') === '1'; } catch (_) { autoFollowStorageWritable = false; }
   var isAutoFollow = function () {
-    return localStorage.getItem('meninx-autofollow') === '1';
+    if (!autoFollowStorageWritable) return autoFollowState;
+    try { return localStorage.getItem('meninx-autofollow') === '1'; } catch (_) { return autoFollowState; }
   };
   var syncFollowBtn = function () {
     if (!followBtn) return;
@@ -78,7 +82,8 @@
   syncFollowBtn();
   if (followBtn) {
     followBtn.addEventListener('click', function () {
-      localStorage.setItem('meninx-autofollow', isAutoFollow() ? '0' : '1');
+      autoFollowState = !isAutoFollow();
+      try { localStorage.setItem('meninx-autofollow', autoFollowState ? '1' : '0'); } catch (_) { autoFollowStorageWritable = false; }
       syncFollowBtn();
     });
   }

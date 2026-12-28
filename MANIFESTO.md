@@ -65,7 +65,7 @@ Local browsing (`meninx serve`) indexes your cortex in RAM, serves on `127.0.0.1
 Private notes, journals, and public posts belong in the same plain-text repository — separated by an explicit boundary, not by two disconnected toolchains. Static publishing (`meninx build`) is strictly opt-in through a `build:` allowlist, and **any link from a published document to a private collection or excluded draft hard-fails the build**.
 
 ### 7. Small, boring, offline
-Meninx compiles to a single static binary (`CGO_ENABLED=0`) with zero runtime network calls, zero external CDNs, loopback binding by default, strict Content-Security-Policy headers, `filepath.EvalSymlinks` confinement, vendored KaTeX and Mermaid, and a locked four-module dependency budget mechanically enforced by tests.
+Meninx compiles to a single static binary (`CGO_ENABLED=0`) with zero runtime network calls, zero external CDNs by default (external beacons in built HTML exist only when you explicitly configure `build.analytics`), loopback binding by default, strict Content-Security-Policy headers, `filepath.EvalSymlinks` confinement, vendored KaTeX and Mermaid, and a locked four-module dependency budget mechanically enforced by tests.
 
 ---
 
@@ -76,7 +76,7 @@ Meninx intentionally says **no** to:
 - **In-browser editing or file mutation:** No WYSIWYG editor, no in-place auto-formatter, no general frontmatter editor or bulk `add-tag`, no prose `#hashtag` or marker rewriter, no auto-editing of `config.yaml`, and no link-rewriting `mv`.
 - **Plugins, user HTML templates, or scripting:** No community extension ecosystem, no Lua/JS hooks, no custom query DSLs, no shortcodes.
 - **Zero-config publishing or vendor deploys:** `build` never runs without an explicit `build:` allowlist and never talks to Cloudflare, GitHub, S3, or external APIs.
-- **Network calls, telemetry, or disk indexes:** Zero runtime HTTP requests, zero analytics, zero persistent index databases in your cortex.
+- **Network calls, tool telemetry, or disk indexes:** Zero runtime HTTP requests from the binary, zero telemetry or phone-home analytics (static site `build.analytics` is strictly opt-in HTML markup emitted only during `meninx build`), and zero persistent index databases in your cortex.
 - **Asset compilers or image pipelines:** Asset rules check filenames and byte sizes only; `build` copies assets verbatim without Sass, Tailwind, JS bundlers, or image resizing.
 
 ---

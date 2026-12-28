@@ -723,6 +723,93 @@ collections:
 	}
 }
 
+func TestWatcherEvictsDeletedDirAndWatchesNestedMkdirP(t *testing.T) {
+	root := t.TempDir()
+	writeSrvFile(t, root, "docs/sub/initial.md", "---\ntitle: Initial\n---\nHello.\n")
+
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["docs/**"] }
+collections:
+  docs: { path: "docs", layout: "tree" }
+`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.StartWatcher(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	sseCtx, sseCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/events", nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	eventCh := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "data:") {
+				eventCh <- line
+			}
+		}
+	}()
+
+	waitForEvent := func(substr string) {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case ev := <-eventCh:
+				if strings.Contains(ev, substr) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for SSE reload containing %q", substr)
+			}
+		}
+	}
+
+	time.Sleep(80 * time.Millisecond)
+
+	// 1. Delete watched directory, recreate it, and write a new file inside.
+	subDir := filepath.Join(root, "docs", "sub")
+	if err := os.RemoveAll(subDir); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	writeSrvFile(t, root, "docs/sub/reborn.md", "---\ntitle: Reborn\n---\nBack again.\n")
+	waitForEvent("/doc/docs/sub/reborn")
+
+	// 2. Create multi-level nested directories via MkdirAll (mkdir -p) and then write a leaf doc.
+	deepDir := filepath.Join(root, "docs", "nested", "level2", "leaf")
+	if err := os.MkdirAll(deepDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	writeSrvFile(t, root, "docs/nested/level2/leaf/deep-doc.md", "---\ntitle: Deep Doc\n---\nNested.\n")
+	waitForEvent("/doc/docs/nested/level2/leaf/deep-doc")
+}
+
 func TestPerformanceColdCheck1000SyntheticNotesUnder50ms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping 1000-doc perf test in short mode")
@@ -1407,4 +1494,29 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 			t.Fatalf("oversized logo = %d, want 403", bigRec.Code)
 		}
 	})
+}
+
+func TestEmbeddedJSGuardsAllLocalStorageAccess(t *testing.T) {
+	cfg, _ := makeSyntheticServerCortex(t, "")
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for _, scriptPath := range []string{"/static/app.js", "/static/charts.js", "/static/theme-init.js"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, scriptPath))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", scriptPath, rec.Code)
+		}
+		for i, line := range strings.Split(rec.Body.String(), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "//") || !strings.Contains(trimmed, "localStorage.") {
+				continue
+			}
+			if !strings.Contains(trimmed, "try {") {
+				t.Errorf("%s:%d has unguarded localStorage access: %s", scriptPath, i+1, trimmed)
+			}
+		}
+	}
 }

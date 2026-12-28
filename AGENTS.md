@@ -55,7 +55,7 @@ Mechanically enforced by [arch_test.go](arch_test.go). Dependencies point strict
      - `meninx inspect <path|slug> --json` — Deep single-document inspection (frontmatter, bounds, headings, inbound/outbound/unresolved links, diagnostics, markers, bundle assets).
      - `meninx stats [-c <col>] [--tags] [--links] [--insights] --json` — Cortex health summary, hubs, orphans, weak links, outliers, histograms, and tag domains (shared via `internal/insights`).
      - `meninx list [-c <col>] [--tag ...] [--min-links N] [--max-links N] [--limit N] [--draft|--orphan|--has-errors|--has-warnings|--has-markers] [--entries] --json` — Filterable, sortable inventory.
-     - `meninx build [--out <dir>] [--clean] [--drafts] [--base-url <url>] --json` — Build configured public collections & standalone pages into a deterministic static site.
+     - `meninx build [--out <dir>] [--clean] [--drafts] [--no-analytics] [--base-url <url>] --json` — Build configured public collections & standalone pages into a deterministic static site.
      - `meninx tag <rename <old> <new>|remove <tag>> [--prefix] [-c <col>] [--diff] [--force] [--json]` — Read-only bulk tag refactoring planner emitting unified diffs (`| git apply`) or JSON plans with pre-flight rule validation and `config.yaml` drift advisories.
      - `meninx search <query> [--entries] [--regex] --json` · `meninx graph --format json` · `meninx check [--staged] --json` · `meninx new <col> [target] [--dry-run] --json`.
 4. **Minimalist Dependency Gate:**
