@@ -66,8 +66,10 @@
   // 2. Auto-follow toggle (persisted in localStorage when available).
   var followBtn = document.getElementById('meninx-follow-toggle');
   var autoFollowState = false;
-  try { autoFollowState = localStorage.getItem('meninx-autofollow') === '1'; } catch (_) {}
+  var autoFollowStorageWritable = true;
+  try { autoFollowState = localStorage.getItem('meninx-autofollow') === '1'; } catch (_) { autoFollowStorageWritable = false; }
   var isAutoFollow = function () {
+    if (!autoFollowStorageWritable) return autoFollowState;
     try { return localStorage.getItem('meninx-autofollow') === '1'; } catch (_) { return autoFollowState; }
   };
   var syncFollowBtn = function () {
@@ -81,7 +83,7 @@
   if (followBtn) {
     followBtn.addEventListener('click', function () {
       autoFollowState = !isAutoFollow();
-      try { localStorage.setItem('meninx-autofollow', autoFollowState ? '1' : '0'); } catch (_) {}
+      try { localStorage.setItem('meninx-autofollow', autoFollowState ? '1' : '0'); } catch (_) { autoFollowStorageWritable = false; }
       syncFollowBtn();
     });
   }

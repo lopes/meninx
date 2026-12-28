@@ -748,4 +748,31 @@ collections:
 	if len(v.ByCollection["escaped"]) != 0 {
 		t.Fatalf("escaping symlinked collection dir must index 0 docs, got %+v", v.ByCollection["escaped"])
 	}
+
+	// Confined symlink pointing to a scope-blocked directory must neither index files nor emit LayoutIssues.
+	writeCortexFile(t, root, "private/docs/bad.qmd", "blocked forbidden ext\n")
+	writeCortexFile(t, root, "private/docs/a/b/c/deep.md", "---\ntitle: Deep Blocked\n---\nBlocked.\n")
+	if err := os.Symlink(filepath.Join(root, "private", "docs"), filepath.Join(root, "blocked-link")); err != nil {
+		t.Fatal(err)
+	}
+	cfgBlocked, err := config.Parse([]byte(`
+version: 1
+scope: { mode: block, patterns: [".git/**", "private/**"] }
+collections:
+  blocked:
+    path: "blocked-link"
+    layout: "tree"
+    max_depth: 1
+    forbidden_extensions: [".qmd"]
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse(blocked): %v", err)
+	}
+	vb, err := Load(cfgBlocked)
+	if err != nil {
+		t.Fatalf("Load(blocked): %v", err)
+	}
+	if len(vb.ByCollection["blocked"]) != 0 || len(vb.LayoutIssues) != 0 {
+		t.Fatalf("scope-blocked symlink target leaked docs=%v issues=%+v", vb.ByCollection["blocked"], vb.LayoutIssues)
+	}
 }

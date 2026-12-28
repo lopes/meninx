@@ -686,6 +686,11 @@ func (v *Cortex) scanTree(col *config.CollectionConfig) error {
 		}
 		relToCol := filepath.ToSlash(relToColFS)
 		relPath := joinRel(col.Path, relToCol)
+		canonRelFS, err := filepath.Rel(v.canonRoot, p)
+		if err != nil {
+			return err
+		}
+		canonRel := filepath.ToSlash(canonRelFS)
 
 		if d.IsDir() {
 			if d.Name() == ".git" {
@@ -696,13 +701,14 @@ func (v *Cortex) scanTree(col *config.CollectionConfig) error {
 					return filepath.SkipDir
 				}
 			}
-			if v.Config.Scope.Mode == config.ScopeBlock && !v.Config.ScopeAdmits(relPath+"/_probe.md") {
+			if v.Config.Scope.Mode == config.ScopeBlock &&
+				(!v.Config.ScopeAdmits(relPath+"/_probe.md") || !v.Config.ScopeAdmits(canonRel+"/_probe.md")) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 
-		if !v.Config.ScopeAdmits(relPath) {
+		if !v.Config.ScopeAdmits(relPath) || !v.Config.ScopeAdmits(canonRel) {
 			return nil
 		}
 		if owner := v.Config.OwnerCollection(relPath); owner == nil || owner.Name != col.Name {

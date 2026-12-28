@@ -91,6 +91,55 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		return "", false
 	}
 
+	shouldWatchDir := func(absPath string) bool {
+		rel, err := filepath.Rel(s.canonRoot, absPath)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return false
+		}
+		if rel == "." {
+			return true
+		}
+		relSlash := filepath.ToSlash(rel)
+		if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
+			return false
+		}
+		if s.cfg.Scope.Mode == config.ScopeBlock && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
+			return false
+		}
+		inRecursiveCol := false
+		if owner := s.cfg.OwnerCollection(relSlash + "/_probe.md"); owner != nil &&
+			(owner.Layout == config.LayoutBundle || owner.Layout == config.LayoutTree) {
+			inRecursiveCol = true
+		}
+		if !inRecursiveCol {
+			for _, colName := range s.cfg.CollectionOrder {
+				col := s.cfg.Collections[colName]
+				if col.Layout != config.LayoutBundle && col.Layout != config.LayoutTree {
+					continue
+				}
+				if col.Path == relSlash || strings.HasPrefix(col.Path, relSlash+"/") {
+					inRecursiveCol = true
+					break
+				}
+			}
+		}
+		if !inRecursiveCol {
+			return false
+		}
+		if s.cfg.Scope.Mode == config.ScopeAllow && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
+			for _, pat := range s.cfg.Scope.Patterns {
+				if strings.HasPrefix(pat, relSlash+"/") || strings.HasPrefix(pat, "**") {
+					return true
+				}
+				if slash := strings.IndexByte(pat, '/'); slash >= 0 && strings.ContainsAny(pat[:slash], "*?[") {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	}
+
 	addTree := func(root string) []string {
 		var found []string
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
@@ -104,15 +153,8 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 				return nil
 			}
 			if d.IsDir() {
-				if d.Name() == ".git" {
+				if !shouldWatchDir(p) {
 					return filepath.SkipDir
-				}
-				rel, err := filepath.Rel(s.canonRoot, p)
-				if err == nil && rel != "." {
-					relSlash := filepath.ToSlash(rel)
-					if s.cfg.Scope.Mode == config.ScopeBlock && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
-						return filepath.SkipDir
-					}
 				}
 				addDir(p)
 				return nil
@@ -211,7 +253,7 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 				}
 				if ev.Has(fsnotify.Create) {
 					if info, err := os.Lstat(ev.Name); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-						if filepath.Base(ev.Name) != ".git" {
+						if shouldWatchDir(ev.Name) {
 							for _, rel := range addTree(ev.Name) {
 								pending[rel] = true
 							}
