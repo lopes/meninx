@@ -1670,3 +1670,84 @@ build:
 		t.Fatalf("404.html leaked beacon when endpoint configured")
 	}
 }
+
+func TestBuildNormalizesRelativeFaviconAndLogo(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/alpha/index.md", "---\ntitle: Alpha\ndate: 2026-01-10\ntags: [security]\n---\nAlpha body.\n")
+	writeFixture(t, root, "posts/beta/index.md", "---\ntitle: Beta\ndate: 2026-01-11\ntags: [security]\n---\nBeta body.\n")
+	writeFixture(t, root, "pages/about.md", "---\ntitle: About\n---\nAbout body.\n")
+
+	cfgYAML := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**", "pages/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    url_prefix: "/posts/"
+  pages:
+    path: "pages"
+    layout: "flat"
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  page_size: 1
+  favicon: "images/favicon.svg?v=2"
+  logo: "./images/logo.svg"
+  pages:
+    - { collection: "pages", slug: "about", url: "/about/", nav: "About" }
+`
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	wantFavicon := `<link rel="icon" href="/images/favicon.svg?v=2">`
+	wantLogo := `<img class="site-brand-logo" src="/images/logo.svg" alt="" aria-hidden="true">`
+	for _, key := range []string{
+		"index.html",
+		"page/2/index.html",
+		"posts/alpha/index.html",
+		"tags/security/index.html",
+		"about/index.html",
+		"404.html",
+	} {
+		htmlStr := string(art.Files[key])
+		if !strings.Contains(htmlStr, wantFavicon) {
+			t.Errorf("%s missing root-relative favicon %q:\n%s", key, wantFavicon, htmlStr)
+		}
+		if !strings.Contains(htmlStr, wantLogo) {
+			t.Errorf("%s missing root-relative logo %q:\n%s", key, wantLogo, htmlStr)
+		}
+	}
+
+	// External http(s):// and already root-relative refs must remain untouched.
+	cfgExt := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+  favicon: "https://cdn.example.com/favicon.ico"
+  logo: "/static/brand.svg"
+`
+	_, extArt, err := buildCortex(t, root, cfgExt, Options{})
+	if err != nil {
+		t.Fatalf("Build(external) failed: %v", err)
+	}
+	postHTML := string(extArt.Files["posts/alpha/index.html"])
+	if !strings.Contains(postHTML, `<link rel="icon" href="https://cdn.example.com/favicon.ico">`) {
+		t.Fatalf("external favicon mangled:\n%s", postHTML)
+	}
+	if !strings.Contains(postHTML, `<img class="site-brand-logo" src="/static/brand.svg"`) {
+		t.Fatalf("root-relative logo mangled:\n%s", postHTML)
+	}
+}

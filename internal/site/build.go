@@ -64,8 +64,8 @@ func Build(cfg *config.Config, v *cortex.Cortex, g *graph.Graph, opts Options) (
 		Language:         cfg.Build.Language,
 		BaseURL:          baseURL,
 		Image:            cfg.Build.Image,
-		Favicon:          cfg.Build.Favicon,
-		Logo:             cfg.Build.Logo,
+		Favicon:          normalizeSiteAssetHref(cfg.Build.Favicon),
+		Logo:             normalizeSiteAssetHref(cfg.Build.Logo),
 		Footer:           cfg.Build.Footer,
 		CFBeaconToken:    cfBeaconToken,
 		CFBeaconEndpoint: cfBeaconEndpoint,
@@ -552,6 +552,28 @@ func validateFrontmatterImage(docPath, raw string) error {
 func hasHTTPScheme(s string) bool {
 	lower := strings.ToLower(s)
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+// normalizeSiteAssetHref normalizes clean relative site-wide asset references (build.favicon,
+// build.logo) to root-relative paths so nested routes (/posts/foo/, /tags/bar/) resolve cleanly,
+// while leaving empty, already root-relative, and http(s):// references unchanged.
+func normalizeSiteAssetHref(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || hasHTTPScheme(trimmed) || strings.HasPrefix(trimmed, "/") {
+		return trimmed
+	}
+	pathPart := trimmed
+	suffix := ""
+	if idx := strings.IndexAny(trimmed, "?#"); idx != -1 {
+		pathPart = trimmed[:idx]
+		suffix = trimmed[idx:]
+	}
+	cleaned := strings.TrimPrefix(path.Clean(pathPart), "./")
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	if cleaned == "" || cleaned == "." {
+		return "/" + suffix
+	}
+	return "/" + cleaned + suffix
 }
 
 func resolveDocImageHref(pubURL, raw, resolvedRel string) string {
