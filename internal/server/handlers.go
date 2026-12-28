@@ -11,11 +11,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/lopes/meninx/internal/config"
 	"github.com/lopes/meninx/internal/cortex"
@@ -256,13 +259,29 @@ func (s *Server) renderDocMarkdown(snap *snapshot, col *config.CollectionConfig,
 	})
 }
 
+func redirectLocalPath(w http.ResponseWriter, cleanPath string, query url.Values, status int) {
+	if !strings.HasPrefix(cleanPath, "/") || strings.HasPrefix(cleanPath, "//") {
+		cleanPath = "/"
+	}
+	u := &url.URL{Path: cleanPath}
+	if len(query) > 0 {
+		u.RawQuery = query.Encode()
+	}
+	w.Header().Set("Location", u.RequestURI())
+	w.WriteHeader(status)
+}
+
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	allowed := url.Values{}
 	for _, key := range []string{"filter", "tag", "sort", "view", "since", "until"} {
-		if strings.TrimSpace(q.Get(key)) != "" {
-			http.Redirect(w, r, "/all?"+r.URL.RawQuery, http.StatusFound)
-			return
+		if val := strings.TrimSpace(q.Get(key)); val != "" {
+			allowed.Set(key, val)
 		}
+	}
+	if len(allowed) > 0 {
+		redirectLocalPath(w, "/all", allowed, http.StatusFound)
+		return
 	}
 
 	snap := s.current()
@@ -309,14 +328,16 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleChartsRedirect(w http.ResponseWriter, r *http.Request) {
 	colFilter := strings.TrimSpace(r.URL.Query().Get("c"))
 	if colFilter != "" {
-		if _, ok := s.cfg.Collections[colFilter]; !ok {
-			http.NotFound(w, r)
-			return
+		for _, name := range s.cfg.CollectionOrder {
+			if name == colFilter {
+				redirectLocalPath(w, "/c/"+name, nil, http.StatusFound)
+				return
+			}
 		}
-		http.Redirect(w, r, "/c/"+url.PathEscape(colFilter), http.StatusFound)
+		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusFound)
+	redirectLocalPath(w, "/", nil, http.StatusFound)
 }
 
 func (s *Server) handleExplorerAll(w http.ResponseWriter, r *http.Request) {
@@ -903,6 +924,14 @@ func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 		Tags       []string `json:"tags"`
 		Score      float64  `json:"score"`
 		Snippet    string   `json:"snippet"`
+		Highlights [][2]int `json:"highlights,omitempty"`
+	}
+
+	var highlightRE *regexp.Regexp
+	if opts.Regex && query != "" {
+		if compiled, err := regexp.Compile(query); err == nil {
+			highlightRE = compiled
+		}
 	}
 
 	if entriesMode {
@@ -926,6 +955,7 @@ func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 				Tags:       h.Entry.Tags,
 				Score:      h.Score,
 				Snippet:    h.Snippet,
+				Highlights: regexHighlightSpansUTF16(h.Snippet, highlightRE),
 			})
 		}
 		writeJSONResponse(w, http.StatusOK, map[string]any{"results": res})
@@ -952,9 +982,52 @@ func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 			Tags:       tags,
 			Score:      h.Score,
 			Snippet:    h.Snippet,
+			Highlights: regexHighlightSpansUTF16(h.Snippet, highlightRE),
 		})
 	}
 	writeJSONResponse(w, http.StatusOK, map[string]any{"results": res})
+}
+
+// regexHighlightSpansUTF16 computes non-empty RE2 match spans in snippet as UTF-16
+// code-unit [start, end] offsets so the browser highlights regex hits without
+// compiling untrusted patterns in JavaScript's backtracking RegExp engine.
+func regexHighlightSpansUTF16(snippet string, re *regexp.Regexp) [][2]int {
+	if snippet == "" || re == nil {
+		return nil
+	}
+	byteLocs := re.FindAllStringIndex(snippet, 200)
+	if len(byteLocs) == 0 {
+		return nil
+	}
+	byteToUTF16 := make([]int, len(snippet)+1)
+	u16 := 0
+	for i, r := range snippet {
+		rLen := utf8.RuneLen(r)
+		if rLen < 1 {
+			rLen = 1
+		}
+		for b := 0; b < rLen && i+b < len(snippet); b++ {
+			byteToUTF16[i+b] = u16
+		}
+		n := utf16.RuneLen(r)
+		if n < 0 {
+			n = 1
+		}
+		u16 += n
+	}
+	byteToUTF16[len(snippet)] = u16
+
+	spans := make([][2]int, 0, len(byteLocs))
+	for _, loc := range byteLocs {
+		if loc[0] < 0 || loc[1] > len(snippet) || loc[1] <= loc[0] {
+			continue
+		}
+		spans = append(spans, [2]int{byteToUTF16[loc[0]], byteToUTF16[loc[1]]})
+	}
+	if len(spans) == 0 {
+		return nil
+	}
+	return spans
 }
 
 func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
