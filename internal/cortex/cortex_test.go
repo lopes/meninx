@@ -688,3 +688,64 @@ collections:
 		t.Fatalf("override-merged draft_tags review:hold must mark doc as draft: %+v", sp)
 	}
 }
+
+func TestCoerceScalarPreservesUnquotedYAMLTimeOfDay(t *testing.T) {
+	raw := []byte("---\ntitle: Timestamps\ndate_only: 2026-03-15\nutc_ts: 2026-03-15T14:30:00Z\noffset_ts: 2026-03-15T09:15:45-03:00\nmidnight_offset: 2026-03-15T00:00:00+02:00\n---\nBody.\n")
+	fm, _, _, err := ParseFrontmatter(raw)
+	if err != nil {
+		t.Fatalf("ParseFrontmatter failed: %v", err)
+	}
+
+	cases := map[string]string{
+		"date_only":       "2026-03-15",
+		"utc_ts":          "2026-03-15T14:30:00Z",
+		"offset_ts":       "2026-03-15T09:15:45-03:00",
+		"midnight_offset": "2026-03-15T00:00:00+02:00",
+	}
+	for k, want := range cases {
+		got, ok := CoerceScalar(fm[k])
+		if !ok || got != want {
+			t.Errorf("CoerceScalar(%q) = (%q, %v), want (%q, true)", k, got, ok, want)
+		}
+	}
+}
+
+func TestScanTreeFollowsConfinedSymlinkedCollectionDir(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeCortexFile(t, root, "shared/docs/sub/guide.md", "---\ntitle: Confined Guide\n---\nBody.\n")
+	if err := os.WriteFile(filepath.Join(outside, "leak.md"), []byte("---\ntitle: Leak\n---\nSecret.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "shared", "docs"), filepath.Join(root, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escaped")); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: block, patterns: [".git/**"] }
+collections:
+  docs:
+    path: "docs"
+    layout: "tree"
+  escaped:
+    path: "escaped"
+    layout: "tree"
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse: %v", err)
+	}
+	v, err := Load(cfg)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if doc := v.ByRelPath["docs/sub/guide.md"]; doc == nil || doc.Title != "Confined Guide" || doc.RelSlug != "sub/guide" {
+		t.Fatalf("expected symlinked tree collection doc docs/sub/guide.md, got %+v (all=%v)", doc, v.ByRelPath)
+	}
+	if len(v.ByCollection["escaped"]) != 0 {
+		t.Fatalf("escaping symlinked collection dir must index 0 docs, got %+v", v.ByCollection["escaped"])
+	}
+}

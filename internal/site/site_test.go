@@ -1791,3 +1791,38 @@ build:
 		t.Fatalf("workflow tag must still be excluded from public tag archives")
 	}
 }
+
+func TestBuildPreservesSameDayUnquotedYAMLTimestampOrderAndRSSPubDate(t *testing.T) {
+	root := t.TempDir()
+	// Unquoted YAML RFC3339 timestamps on the same day: "early" < "late" chronologically,
+	// even though "early" sorts before "late" alphabetically.
+	writeFixture(t, root, "posts/early/index.md", "---\ntitle: Morning Post\ndate: 2026-04-10T08:15:00Z\ntags: [eng]\n---\nMorning.\n")
+	writeFixture(t, root, "posts/late/index.md", "---\ntitle: Evening Post\ndate: 2026-04-10T21:45:00Z\ntags: [eng]\n---\nEvening.\n")
+
+	cfgYAML := `
+version: 1
+scope: { mode: allow, patterns: ["posts/**"] }
+collections:
+  posts: { path: "posts", layout: "bundle" }
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+`
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	homeHTML := string(art.Files["index.html"])
+	lateIdx := strings.Index(homeHTML, "Evening Post")
+	earlyIdx := strings.Index(homeHTML, "Morning Post")
+	if lateIdx < 0 || earlyIdx < 0 || lateIdx >= earlyIdx {
+		t.Fatalf("expected Evening Post before Morning Post on home feed (lateIdx=%d earlyIdx=%d)", lateIdx, earlyIdx)
+	}
+
+	rss := string(art.Files["index.xml"])
+	if !strings.Contains(rss, "<pubDate>Fri, 10 Apr 2026 21:45:00 +0000</pubDate>") ||
+		!strings.Contains(rss, "<pubDate>Fri, 10 Apr 2026 08:15:00 +0000</pubDate>") {
+		t.Fatalf("RSS pubDate lost time-of-day precision:\n%s", rss)
+	}
+}
