@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -91,6 +92,47 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		return "", false
 	}
 
+	exactWatchDirs := make(map[string]bool)
+	ancestorWatchDirs := make(map[string]bool)
+	addAncestors := func(relDir string) {
+		cur := path.Dir(relDir)
+		for cur != "" && cur != "." && cur != "/" {
+			ancestorWatchDirs[cur] = true
+			next := path.Dir(cur)
+			if next == cur {
+				break
+			}
+			cur = next
+		}
+	}
+	for _, colName := range s.cfg.CollectionOrder {
+		col := s.cfg.Collections[colName]
+		switch col.Layout {
+		case config.LayoutSingleFile:
+			dir := path.Dir(col.Path)
+			if dir != "." && dir != "" {
+				exactWatchDirs[dir] = true
+				addAncestors(dir)
+			}
+		case config.LayoutFlat:
+			if col.Path != "." && col.Path != "" {
+				exactWatchDirs[col.Path] = true
+				addAncestors(col.Path)
+			}
+		case config.LayoutBundle, config.LayoutTree:
+			if col.Path != "." && col.Path != "" {
+				addAncestors(col.Path)
+			}
+		}
+	}
+	for _, cssRel := range s.cfg.Serve.StylesheetPaths() {
+		dir := path.Dir(cssRel)
+		if dir != "." && dir != "" {
+			exactWatchDirs[dir] = true
+			addAncestors(dir)
+		}
+	}
+
 	shouldWatchDir := func(absPath string) bool {
 		rel, err := filepath.Rel(s.canonRoot, absPath)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
@@ -103,41 +145,14 @@ func (s *Server) StartWatcher(ctx context.Context) error {
 		if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
 			return false
 		}
-		if s.cfg.Scope.Mode == config.ScopeBlock && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
+		if exactWatchDirs[relSlash] || ancestorWatchDirs[relSlash] {
+			return true
+		}
+		owner := s.cfg.OwnerCollection(relSlash + "/_probe.md")
+		if owner == nil || (owner.Layout != config.LayoutBundle && owner.Layout != config.LayoutTree) {
 			return false
 		}
-		inRecursiveCol := false
-		if owner := s.cfg.OwnerCollection(relSlash + "/_probe.md"); owner != nil &&
-			(owner.Layout == config.LayoutBundle || owner.Layout == config.LayoutTree) {
-			inRecursiveCol = true
-		}
-		if !inRecursiveCol {
-			for _, colName := range s.cfg.CollectionOrder {
-				col := s.cfg.Collections[colName]
-				if col.Layout != config.LayoutBundle && col.Layout != config.LayoutTree {
-					continue
-				}
-				if col.Path == relSlash || strings.HasPrefix(col.Path, relSlash+"/") {
-					inRecursiveCol = true
-					break
-				}
-			}
-		}
-		if !inRecursiveCol {
-			return false
-		}
-		if s.cfg.Scope.Mode == config.ScopeAllow && !s.cfg.ScopeAdmits(relSlash+"/_probe.md") {
-			for _, pat := range s.cfg.Scope.Patterns {
-				if strings.HasPrefix(pat, relSlash+"/") || strings.HasPrefix(pat, "**") {
-					return true
-				}
-				if slash := strings.IndexByte(pat, '/'); slash >= 0 && strings.ContainsAny(pat[:slash], "*?[") {
-					return true
-				}
-			}
-			return false
-		}
-		return true
+		return s.cfg.ScopeMayAdmitDir(relSlash)
 	}
 
 	addTree := func(root string) []string {

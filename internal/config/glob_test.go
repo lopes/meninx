@@ -72,3 +72,60 @@ func TestMatchGlob(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchGlobDirPrefix(t *testing.T) {
+	cases := []struct {
+		pattern string
+		dir     string
+		want    bool
+	}{
+		// Non-leading wildcards and filename constraints
+		{pattern: "posts/**/index.md", dir: "posts", want: true},
+		{pattern: "posts/**/index.md", dir: "posts/alpha", want: true},
+		{pattern: "posts/**/index.md", dir: "posts/alpha/nested", want: true},
+		{pattern: "posts/**/index.md", dir: "other", want: false},
+
+		{pattern: "posts/*/index.md", dir: "posts", want: true},
+		{pattern: "posts/*/index.md", dir: "posts/alpha", want: true},
+		{pattern: "posts/*/index.md", dir: "posts/alpha/nested", want: false},
+
+		{pattern: "docs/*/sub/**", dir: "docs", want: true},
+		{pattern: "docs/*/sub/**", dir: "docs/team-a", want: true},
+		{pattern: "docs/*/sub/**", dir: "docs/team-a/sub", want: true},
+		{pattern: "docs/*/sub/**", dir: "docs/team-a/sub/deep", want: true},
+		{pattern: "docs/*/sub/**", dir: "docs/team-a/other", want: false},
+
+		// Trailing ** and single-level globs
+		{pattern: "posts/**", dir: "posts", want: true},
+		{pattern: "posts/**", dir: "posts/a/b", want: true},
+		{pattern: "posts/**", dir: ".cache/site", want: false},
+		{pattern: "posts/*.md", dir: "posts", want: true},
+		{pattern: "posts/*.md", dir: "posts/sub", want: false},
+
+		// Leading ** and root-level patterns
+		{pattern: "**/*.md", dir: "any/dir", want: true},
+		{pattern: "**", dir: "any/dir", want: true},
+		{pattern: "inbox.md", dir: "inbox.md", want: false},
+		{pattern: "inbox.md", dir: "notes", want: false},
+		{pattern: "posts/**", dir: ".", want: true},
+		{pattern: "", dir: "posts", want: false},
+	}
+
+	for _, tc := range cases {
+		got, err := MatchGlobDirPrefix(tc.pattern, tc.dir)
+		if err != nil {
+			t.Errorf("MatchGlobDirPrefix(%q, %q) unexpected error: %v", tc.pattern, tc.dir, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("MatchGlobDirPrefix(%q, %q) = %v, want %v", tc.pattern, tc.dir, got, tc.want)
+		}
+	}
+
+	for _, bad := range []string{"[unclosed", "a/**/[unclosed", "docs/[a-/sub/**"} {
+		_, err := MatchGlobDirPrefix(bad, "docs/a")
+		if !errors.Is(err, path.ErrBadPattern) {
+			t.Errorf("MatchGlobDirPrefix(%q, ...) err = %v, want path.ErrBadPattern", bad, err)
+		}
+	}
+}

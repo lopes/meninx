@@ -1371,6 +1371,13 @@ func (c *Config) collectionCoveredByAllowScope(col *CollectionConfig) bool {
 		} else {
 			probe = col.Path + "/_probe/" + idx
 		}
+	case LayoutTree:
+		if col.Path == "." {
+			probe = "_probe.md"
+		} else {
+			probe = col.Path + "/_probe.md"
+		}
+		return c.ScopeAdmits(probe) || c.ScopeMayAdmitDir(col.Path)
 	default:
 		if col.Path == "." {
 			probe = "_probe.md"
@@ -1379,6 +1386,27 @@ func (c *Config) collectionCoveredByAllowScope(col *CollectionConfig) bool {
 		}
 	}
 	return c.ScopeAdmits(probe)
+}
+
+// ScopeMayAdmitDir reports whether the directory at dirRel could contain at least one
+// admitted descendant path under the active scope policy.
+func (c *Config) ScopeMayAdmitDir(dirRel string) bool {
+	rel := normalizeCortexPath(dirRel)
+	if rel == ".git" || strings.HasPrefix(rel, ".git/") {
+		return false
+	}
+	if c.Scope.Mode == ScopeAllow {
+		for _, pat := range c.Scope.Patterns {
+			if ok, err := MatchGlobDirPrefix(pat, rel); err == nil && ok {
+				return true
+			}
+		}
+		return false
+	}
+	if rel == "" || rel == "." {
+		return true
+	}
+	return c.ScopeAdmits(rel + "/_probe.md")
 }
 
 // ScopeAdmits checks whether a cortex-relative POSIX path is admitted by scope rules.

@@ -461,6 +461,37 @@ collections:
 		}
 	})
 
+	t.Run("scope allow accepts tree and bundle collections with nested wildcard patterns", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+version: 1
+scope:
+  mode: allow
+  patterns:
+    - "posts/**/index.md"
+    - "docs/*/sub/**"
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+  docs:
+    path: "docs"
+    layout: "tree"
+`), t.TempDir())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, wantTrue := range []string{"posts", "posts/alpha", "docs", "docs/team-a", "docs/team-a/sub", "docs/team-a/sub/deep"} {
+			if !cfg.ScopeMayAdmitDir(wantTrue) {
+				t.Errorf("ScopeMayAdmitDir(%q) = false, want true", wantTrue)
+			}
+		}
+		for _, wantFalse := range []string{".git", ".cache", "node_modules", "docs/team-a/other"} {
+			if cfg.ScopeMayAdmitDir(wantFalse) {
+				t.Errorf("ScopeMayAdmitDir(%q) = true, want false", wantFalse)
+			}
+		}
+	})
+
 	t.Run("rejects invalid regex at load time", func(t *testing.T) {
 		_, err := Parse([]byte(`
 version: 1
