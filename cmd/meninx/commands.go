@@ -1062,18 +1062,19 @@ func runNew(args []string, globalCfg string, globalJSON bool, stdout, stderr io.
 }
 
 type buildJSONOutput struct {
-	OK             bool   `json:"ok"`
-	OutDir         string `json:"out_dir"`
-	BaseURL        string `json:"base_url"`
-	Posts          int    `json:"posts"`
-	Pages          int    `json:"pages"`
-	Tags           int    `json:"tags"`
-	Assets         int    `json:"assets"`
-	FilesWritten   int    `json:"files_written"`
-	HasMath        bool   `json:"has_math"`
-	HasMermaid     bool   `json:"has_mermaid"`
-	DraftsIncluded bool   `json:"drafts_included"`
-	DurationMs     int64  `json:"duration_ms"`
+	OK                bool   `json:"ok"`
+	OutDir            string `json:"out_dir"`
+	BaseURL           string `json:"base_url"`
+	Posts             int    `json:"posts"`
+	Pages             int    `json:"pages"`
+	Tags              int    `json:"tags"`
+	Assets            int    `json:"assets"`
+	FilesWritten      int    `json:"files_written"`
+	HasMath           bool   `json:"has_math"`
+	HasMermaid        bool   `json:"has_mermaid"`
+	DraftsIncluded    bool   `json:"drafts_included"`
+	AnalyticsDisabled bool   `json:"analytics_disabled"`
+	DurationMs        int64  `json:"duration_ms"`
 }
 
 func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
@@ -1081,12 +1082,13 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 
 	cfgPath := globalCfg
 	var outFlag, baseURLFlag string
-	var clean, drafts bool
+	var clean, drafts, noAnalytics bool
 	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, nil)
 	fs.StringVar(&outFlag, "out", "", "override build.out_dir (cwd-relative or absolute directory)")
 	fs.BoolVar(&clean, "clean", false, "prune stale files inside out_dir after writing fresh files")
 	fs.BoolVar(&drafts, "drafts", false, "include draft documents in output")
+	fs.BoolVar(&noAnalytics, "no-analytics", false, "suppress external analytics beacons in built HTML")
 	fs.StringVar(&baseURLFlag, "base-url", "", "override build.base_url (origin-only http:// or https://)")
 	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON summary")
 
@@ -1095,7 +1097,7 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 		return code
 	}
 	if len(posArgs) > 0 {
-		emitCLIError(stdout, stderr, asJSON, "build", "usage: meninx build [--out <dir>] [--clean] [--drafts] [--base-url <url>] [--json]")
+		emitCLIError(stdout, stderr, asJSON, "build", "usage: meninx build [--out <dir>] [--clean] [--drafts] [--no-analytics] [--base-url <url>] [--json]")
 		return 2
 	}
 
@@ -1138,8 +1140,9 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 
 	t0 := time.Now()
 	art, err := site.Build(cfg, v, g, site.Options{
-		IncludeDrafts: drafts,
-		BaseURL:       baseURLFlag,
+		IncludeDrafts:    drafts,
+		BaseURL:          baseURLFlag,
+		DisableAnalytics: noAnalytics,
 	})
 	if err != nil {
 		emitCLIError(stdout, stderr, asJSON, "build", err.Error())
@@ -1154,28 +1157,36 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 
 	if asJSON {
 		_ = writeJSON(stdout, buildJSONOutput{
-			OK:             true,
-			OutDir:         displayOut,
-			BaseURL:        art.Stats.BaseURL,
-			Posts:          art.Stats.Posts,
-			Pages:          art.Stats.Pages,
-			Tags:           art.Stats.Tags,
-			Assets:         art.Stats.Assets,
-			FilesWritten:   art.Stats.FilesWritten,
-			HasMath:        art.Stats.HasMath,
-			HasMermaid:     art.Stats.HasMermaid,
-			DraftsIncluded: art.Stats.DraftsIncluded,
-			DurationMs:     durationMs,
+			OK:                true,
+			OutDir:            displayOut,
+			BaseURL:           art.Stats.BaseURL,
+			Posts:             art.Stats.Posts,
+			Pages:             art.Stats.Pages,
+			Tags:              art.Stats.Tags,
+			Assets:            art.Stats.Assets,
+			FilesWritten:      art.Stats.FilesWritten,
+			HasMath:           art.Stats.HasMath,
+			HasMermaid:        art.Stats.HasMermaid,
+			DraftsIncluded:    art.Stats.DraftsIncluded,
+			AnalyticsDisabled: art.Stats.AnalyticsDisabled,
+			DurationMs:        durationMs,
 		})
 		return 0
 	}
 
-	draftSuffix := ""
+	var modeTags []string
 	if drafts {
-		draftSuffix = " [drafts]"
+		modeTags = append(modeTags, "drafts")
+	}
+	if noAnalytics {
+		modeTags = append(modeTags, "no-analytics")
+	}
+	modeSuffix := ""
+	if len(modeTags) > 0 {
+		modeSuffix = " [" + strings.Join(modeTags, ", ") + "]"
 	}
 	fmt.Fprintf(stdout, "built %d files -> %s (%d posts, %d pages, %d tags, %d assets, %dms)%s\n",
-		art.Stats.FilesWritten, displayOut, art.Stats.Posts, art.Stats.Pages, art.Stats.Tags, art.Stats.Assets, durationMs, draftSuffix)
+		art.Stats.FilesWritten, displayOut, art.Stats.Posts, art.Stats.Pages, art.Stats.Tags, art.Stats.Assets, durationMs, modeSuffix)
 	return 0
 }
 

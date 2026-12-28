@@ -533,6 +533,9 @@ func runConfig(args []string, globalCfg string, globalJSON bool, stdout, stderr 
 			strings.Join(out.Build.Collections, ","), out.Build.BaseURL, out.Build.OutDir)
 		if out.Build.CloudflareBeaconToken() != "" {
 			fmt.Fprint(stdout, " analytics=cloudflare")
+			if ep := out.Build.CloudflareBeaconEndpoint(); ep != "" {
+				fmt.Fprintf(stdout, " endpoint=%s", ep)
+			}
 		}
 		fmt.Fprintln(stdout)
 	}

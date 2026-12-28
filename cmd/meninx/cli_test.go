@@ -797,6 +797,81 @@ func TestCLIBuildAndServeSiteEndToEnd(t *testing.T) {
 			t.Fatalf("unexpected serve --site --drafts output (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
 		}
 	})
+
+	t.Run("build --no-analytics suppresses beacon and config surfaces endpoint", func(t *testing.T) {
+		analyticsRoot := makeSyntheticBuildCortex(t)
+		cfgPath := filepath.Join(analyticsRoot, ".config", "meninx", "config.yaml")
+		origCfg, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withAnalytics := string(origCfg) + `  analytics:
+    cloudflare:
+      token: "SYNTHETIC_TEST_CF_TOKEN_000001"
+      endpoint: "/cdn-cgi/rum"
+`
+		if err := os.WriteFile(cfgPath, []byte(withAnalytics), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// meninx config text output must surface analytics provider and endpoint.
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"config"}, &out, &errBuf, analyticsRoot); code != 0 {
+			t.Fatalf("config exited %d: %s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "analytics=cloudflare endpoint=/cdn-cgi/rum") {
+			t.Fatalf("config text output missing analytics endpoint:\n%s", out.String())
+		}
+
+		// Default build emits beacon with spa:false and send.to.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"build", "--clean", "--json"}, &out, &errBuf, analyticsRoot); code != 0 {
+			t.Fatalf("build exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var defaultPayload struct {
+			OK                bool `json:"ok"`
+			AnalyticsDisabled bool `json:"analytics_disabled"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &defaultPayload); err != nil {
+			t.Fatal(err)
+		}
+		if !defaultPayload.OK || defaultPayload.AnalyticsDisabled {
+			t.Fatalf("unexpected default build payload: %+v", defaultPayload)
+		}
+		indexHTML, err := os.ReadFile(filepath.Join(analyticsRoot, ".cache", "site", "index.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBeacon := `data-cf-beacon='{"token":"SYNTHETIC_TEST_CF_TOKEN_000001","spa":false,"send":{"to":"/cdn-cgi/rum"}}'`
+		if !strings.Contains(string(indexHTML), wantBeacon) {
+			t.Fatalf("default build index.html missing expected beacon %q:\n%s", wantBeacon, string(indexHTML))
+		}
+
+		// build --no-analytics suppresses beacon across all HTML files and reports analytics_disabled in JSON.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"build", "--clean", "--no-analytics", "--json"}, &out, &errBuf, analyticsRoot); code != 0 {
+			t.Fatalf("build --no-analytics exited %d: stdout=%s stderr=%s", code, out.String(), errBuf.String())
+		}
+		var noAnalyticsPayload struct {
+			OK                bool `json:"ok"`
+			AnalyticsDisabled bool `json:"analytics_disabled"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &noAnalyticsPayload); err != nil {
+			t.Fatal(err)
+		}
+		if !noAnalyticsPayload.OK || !noAnalyticsPayload.AnalyticsDisabled {
+			t.Fatalf("expected analytics_disabled=true in JSON payload, got %+v", noAnalyticsPayload)
+		}
+		noAnalyticsHTML, err := os.ReadFile(filepath.Join(analyticsRoot, ".cache", "site", "index.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(noAnalyticsHTML), "cloudflareinsights.com") || strings.Contains(string(noAnalyticsHTML), "data-cf-beacon") {
+			t.Fatalf("build --no-analytics leaked beacon into index.html:\n%s", string(noAnalyticsHTML))
+		}
+	})
 }
 
 func TestCLITagRefactorE2E(t *testing.T) {

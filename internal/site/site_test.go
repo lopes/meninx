@@ -1617,7 +1617,7 @@ build:
       token: "` + token + `"
 `
 
-	wantTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `"}'></script>`
+	wantTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `","spa":false}'></script>`
 
 	_, art, err := buildCortex(t, root, cfgYAML, Options{})
 	if err != nil {
@@ -1656,9 +1656,9 @@ build:
 		}
 	}
 
-	// Optional same-origin endpoint (e.g. /cdn-cgi/rum for Cloudflare-proxied zones) emits send.to JSON cleanly.
+	// Optional same-origin endpoint (e.g. /cdn-cgi/rum for Cloudflare-proxied zones) emits spa:false + send.to JSON cleanly.
 	cfgWithEndpoint := cfgYAML + "      endpoint: \"/cdn-cgi/rum\"\n"
-	wantEndpointTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `","send":{"to":"/cdn-cgi/rum"}}'></script>`
+	wantEndpointTag := `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"` + token + `","spa":false,"send":{"to":"/cdn-cgi/rum"}}'></script>`
 	_, epArt, err := buildCortex(t, root, cfgWithEndpoint, Options{})
 	if err != nil {
 		t.Fatalf("Build(endpoint) failed: %v", err)

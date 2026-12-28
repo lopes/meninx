@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path"
@@ -12,7 +13,9 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -216,11 +219,14 @@ func validateCFBeaconEndpoint(raw string) (string, error) {
 		return "", nil
 	}
 	for _, r := range trimmed {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
 			return "", fmt.Errorf("build.analytics.cloudflare.endpoint must not contain control characters")
 		}
+		if unicode.IsSpace(r) {
+			return "", fmt.Errorf("build.analytics.cloudflare.endpoint contains disallowed whitespace")
+		}
 	}
-	if strings.ContainsAny(trimmed, " \t'\"\\<>") {
+	if strings.ContainsAny(trimmed, "'\"\\<>") {
 		return "", fmt.Errorf("build.analytics.cloudflare.endpoint contains disallowed characters")
 	}
 	if strings.HasPrefix(trimmed, "/") {
@@ -233,7 +239,45 @@ func validateCFBeaconEndpoint(raw string) (string, error) {
 	if err != nil || strings.ToLower(u.Scheme) != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return "", fmt.Errorf("build.analytics.cloudflare.endpoint %q must be a clean root-relative path (e.g. /cdn-cgi/rum) or https:// URL", raw)
 	}
+	if err := validateHostPort(u.Host); err != nil {
+		return "", fmt.Errorf("build.analytics.cloudflare.endpoint %q has invalid port: %w", raw, err)
+	}
 	return trimmed, nil
+}
+
+func validateHostPort(host string) error {
+	hasPort := false
+	if strings.HasPrefix(host, "[") {
+		idx := strings.LastIndexByte(host, ']')
+		if idx == -1 {
+			return fmt.Errorf("malformed IPv6 host %q", host)
+		}
+		if idx+1 < len(host) {
+			if host[idx+1] != ':' {
+				return fmt.Errorf("malformed IPv6 host %q", host)
+			}
+			hasPort = true
+		}
+	} else if strings.Contains(host, ":") {
+		hasPort = true
+	}
+	if !hasPort {
+		return nil
+	}
+	_, portStr, err := net.SplitHostPort(host)
+	if err != nil || portStr == "" {
+		return fmt.Errorf("empty or malformed port")
+	}
+	for _, r := range portStr {
+		if r < '0' || r > '9' {
+			return fmt.Errorf("non-numeric port %q", portStr)
+		}
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("port %q out of range (1-65535)", portStr)
+	}
+	return nil
 }
 
 // BuildPageConfig maps a document from an existing collection to a standalone public URL.

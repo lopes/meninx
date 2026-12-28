@@ -384,15 +384,16 @@ func Build(cfg *config.Config, v *cortex.Cortex, g *graph.Graph, opts Options) (
 	return &Artifact{
 		Files: files,
 		Stats: BuildStats{
-			BaseURL:        plan.BaseURL,
-			Posts:          len(plan.Posts),
-			Pages:          len(plan.Pages),
-			Tags:           len(plan.Tags),
-			Assets:         assetCount,
-			FilesWritten:   len(files),
-			HasMath:        plan.HasMath,
-			HasMermaid:     plan.HasMermaid,
-			DraftsIncluded: opts.IncludeDrafts,
+			BaseURL:           plan.BaseURL,
+			Posts:             len(plan.Posts),
+			Pages:             len(plan.Pages),
+			Tags:              len(plan.Tags),
+			Assets:            assetCount,
+			FilesWritten:      len(files),
+			HasMath:           plan.HasMath,
+			HasMermaid:        plan.HasMermaid,
+			DraftsIncluded:    opts.IncludeDrafts,
+			AnalyticsDisabled: opts.DisableAnalytics,
 		},
 	}, nil
 }

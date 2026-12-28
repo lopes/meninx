@@ -39,15 +39,16 @@ type Options struct {
 
 // BuildStats captures deterministic build metrics for CLI text and --json reporting.
 type BuildStats struct {
-	BaseURL        string `json:"base_url"`
-	Posts          int    `json:"posts"`
-	Pages          int    `json:"pages"`
-	Tags           int    `json:"tags"`
-	Assets         int    `json:"assets"`
-	FilesWritten   int    `json:"files_written"`
-	HasMath        bool   `json:"has_math"`
-	HasMermaid     bool   `json:"has_mermaid"`
-	DraftsIncluded bool   `json:"drafts_included"`
+	BaseURL           string `json:"base_url"`
+	Posts             int    `json:"posts"`
+	Pages             int    `json:"pages"`
+	Tags              int    `json:"tags"`
+	Assets            int    `json:"assets"`
+	FilesWritten      int    `json:"files_written"`
+	HasMath           bool   `json:"has_math"`
+	HasMermaid        bool   `json:"has_mermaid"`
+	DraftsIncluded    bool   `json:"drafts_included"`
+	AnalyticsDisabled bool   `json:"analytics_disabled"`
 }
 
 // Artifact holds the complete deterministic in-memory output of a static site build.
