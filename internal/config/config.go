@@ -443,6 +443,7 @@ type TagRules struct {
 	Pattern       string   `yaml:"pattern" json:"pattern,omitempty"`
 	AllowedValues []string `yaml:"allowed_values" json:"allowed_values,omitempty"`
 	WorkflowTags  []string `yaml:"workflow_tags" json:"workflow_tags,omitempty"`
+	DraftTags     []string `yaml:"draft_tags" json:"draft_tags,omitempty"`
 	Min           *int     `yaml:"min" json:"min,omitempty"`
 	Max           *int     `yaml:"max" json:"max,omitempty"`
 }
@@ -1563,6 +1564,7 @@ func cloneRules(r RulesConfig) RulesConfig {
 
 	out.Tags.AllowedValues = slices.Clone(r.Tags.AllowedValues)
 	out.Tags.WorkflowTags = slices.Clone(r.Tags.WorkflowTags)
+	out.Tags.DraftTags = slices.Clone(r.Tags.DraftTags)
 	out.Tags.Min = cloneIntPtr(r.Tags.Min)
 	out.Tags.Max = cloneIntPtr(r.Tags.Max)
 
@@ -1634,6 +1636,7 @@ func mergeRules(base, ov RulesConfig) RulesConfig {
 		out.Tags.AllowedValues = slices.Clone(ov.Tags.AllowedValues)
 	}
 	out.Tags.WorkflowTags = unionStrings(out.Tags.WorkflowTags, ov.Tags.WorkflowTags)
+	out.Tags.DraftTags = unionStrings(out.Tags.DraftTags, ov.Tags.DraftTags)
 	if ov.Tags.Min != nil {
 		out.Tags.Min = cloneIntPtr(ov.Tags.Min)
 	}

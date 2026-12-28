@@ -605,6 +605,7 @@ collections:
     rules:
       tags:
         workflow_tags: ["status:draft"]
+        draft_tags: ["status:draft"]
 `), root)
 	if err != nil {
 		t.Fatal(err)
@@ -629,5 +630,61 @@ collections:
 	}
 	if reindexed.RelPath != orig.RelPath || reindexed.Collection != orig.Collection || reindexed.Slug != orig.Slug {
 		t.Fatalf("metadata not preserved: %+v", reindexed)
+	}
+}
+
+func TestDraftTagsDecoupledFromWorkflowTagsAndNoHardcodedDraft(t *testing.T) {
+	root := t.TempDir()
+	// 1. Default config (no draft_tags): "status:draft" must NOT hardcode IsDraft=true (Invariant #1).
+	writeCortexFile(t, root, "notes/hardcoded-check.md", "---\ntitle: Hardcoded Check\ntags: [eng:go, status:draft]\n---\nBody.\n")
+	// 2. Non-draft workflow tag (status:evergreen) must exclude from TopicTags without marking IsDraft=true.
+	writeCortexFile(t, root, "posts/evergreen.md", "---\ntitle: Evergreen\ntags: [eng:go, status:evergreen]\n---\nBody.\n")
+	// 3. Explicit draft_tags marks IsDraft=true (both collection-level and override-merged).
+	writeCortexFile(t, root, "posts/wip-tag.md", "---\ntitle: WIP\ntags: [eng:go, status:wip]\n---\nBody.\n")
+	writeCortexFile(t, root, "posts/special-override.md", "---\ntitle: Special Override\ntags: [eng:go, review:hold]\n---\nBody.\n")
+
+	cfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["notes/**", "posts/**"] }
+collections:
+  notes:
+    path: "notes"
+    layout: "flat"
+  posts:
+    path: "posts"
+    layout: "flat"
+    rules:
+      tags:
+        workflow_tags: ["status:evergreen", "status:wip"]
+        draft_tags: ["status:wip"]
+    overrides:
+      - match: "special-*.md"
+        rules:
+          tags:
+            draft_tags: ["review:hold"]
+`), root)
+	if err != nil {
+		t.Fatalf("config.Parse failed: %v", err)
+	}
+	v, err := Load(cfg)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if d := v.ByRelPath["notes/hardcoded-check.md"]; d == nil || d.IsDraft {
+		t.Fatalf("status:draft without configured draft_tags must not mark doc as draft: %+v", d)
+	}
+	evergreen := v.ByRelPath["posts/evergreen.md"]
+	if evergreen == nil || evergreen.IsDraft {
+		t.Fatalf("non-draft workflow tag status:evergreen must not mark doc as draft: %+v", evergreen)
+	}
+	if !slices.Equal(evergreen.TopicTags, []string{"eng:go"}) || !slices.Equal(evergreen.WorkflowTags, []string{"status:evergreen"}) {
+		t.Fatalf("unexpected tags on evergreen: topic=%v workflow=%v", evergreen.TopicTags, evergreen.WorkflowTags)
+	}
+	if wip := v.ByRelPath["posts/wip-tag.md"]; wip == nil || !wip.IsDraft {
+		t.Fatalf("configured draft_tags status:wip must mark doc as draft: %+v", wip)
+	}
+	if sp := v.ByRelPath["posts/special-override.md"]; sp == nil || !sp.IsDraft {
+		t.Fatalf("override-merged draft_tags review:hold must mark doc as draft: %+v", sp)
 	}
 }

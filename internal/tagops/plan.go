@@ -268,15 +268,35 @@ func detectConfigDrift(
 				ruleMentionsOld = true
 				var msg string
 				if m.action == ActionRemove {
-					msg = fmt.Sprintf("config lists removed tag %q in rules.tags.workflow_tags (may change draft status)", wf)
+					msg = fmt.Sprintf("config lists removed tag %q in rules.tags.workflow_tags", wf)
 				} else {
-					msg = fmt.Sprintf("config lists old tag %q in rules.tags.workflow_tags (consider updating to %q; affects draft status)", wf, repl)
+					msg = fmt.Sprintf("config lists old tag %q in rules.tags.workflow_tags (consider updating to %q)", wf, repl)
 				}
 				add(ConfigDrift{
 					Collection: colName,
 					Override:   overrideMatch,
 					Field:      "rules.tags.workflow_tags",
 					Value:      wf,
+					Message:    msg,
+				})
+			}
+		}
+
+		// 2b. rules.tags.draft_tags
+		for _, dt := range r.Tags.DraftTags {
+			if repl, ok := m.match(dt); ok {
+				ruleMentionsOld = true
+				var msg string
+				if m.action == ActionRemove {
+					msg = fmt.Sprintf("config lists removed tag %q in rules.tags.draft_tags (may change draft status)", dt)
+				} else {
+					msg = fmt.Sprintf("config lists old tag %q in rules.tags.draft_tags (consider updating to %q; affects draft status)", dt, repl)
+				}
+				add(ConfigDrift{
+					Collection: colName,
+					Override:   overrideMatch,
+					Field:      "rules.tags.draft_tags",
+					Value:      dt,
 					Message:    msg,
 				})
 			}

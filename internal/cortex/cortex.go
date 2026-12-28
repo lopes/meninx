@@ -952,7 +952,7 @@ func parseDocumentBytes(
 		}
 	}
 
-	// Draft detection: draft_field (or default "draft") OR status:draft / workflow_tags.
+	// Draft detection: draft_field (or default "draft") OR configured rules.tags.draft_tags.
 	draftField := effRules.Frontmatter.DraftField
 	if draftField == "" {
 		draftField = "draft"
@@ -960,9 +960,13 @@ func parseDocumentBytes(
 	if IsTruthyDraft(fm[draftField]) {
 		doc.IsDraft = true
 	}
-	if !doc.IsDraft {
+	if !doc.IsDraft && len(effRules.Tags.DraftTags) > 0 {
+		draftSet := make(map[string]bool, len(effRules.Tags.DraftTags))
+		for _, dt := range effRules.Tags.DraftTags {
+			draftSet[dt] = true
+		}
 		for _, tag := range allTags {
-			if tag == "status:draft" || wfSet[tag] {
+			if draftSet[tag] {
 				doc.IsDraft = true
 				break
 			}

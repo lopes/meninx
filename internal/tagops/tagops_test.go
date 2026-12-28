@@ -477,6 +477,7 @@ collections:
       tags:
         allowed_values: ["eng:old", "eng:keep"]
         workflow_tags: ["status:old"]
+        draft_tags: ["status:old"]
       orphans:
         exempt_tags: ["eng:*"]
     overrides:
@@ -527,6 +528,33 @@ collections:
 		if !slices.Contains(fields, want) {
 			t.Fatalf("missing expected drift %q in %v", want, fields)
 		}
+	}
+
+	// Renaming a tag listed in both workflow_tags and draft_tags surfaces drift on both fields.
+	draftPlan, err := tagops.BuildPlan(cfg, v, tagops.Options{
+		Action:     tagops.ActionRename,
+		Old:        "status:old",
+		New:        "status:new",
+		Collection: "notes",
+		Force:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wfDrift, draftDrift bool
+	for _, cd := range draftPlan.ConfigDrift {
+		if cd.Field == "rules.tags.workflow_tags" && cd.Value == "status:old" {
+			wfDrift = true
+			if strings.Contains(cd.Message, "draft status") {
+				t.Fatalf("workflow_tags drift should not mention draft status: %q", cd.Message)
+			}
+		}
+		if cd.Field == "rules.tags.draft_tags" && cd.Value == "status:old" {
+			draftDrift = true
+		}
+	}
+	if !wfDrift || !draftDrift {
+		t.Fatalf("expected both workflow_tags and draft_tags drift, got %+v", draftPlan.ConfigDrift)
 	}
 }
 

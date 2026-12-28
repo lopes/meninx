@@ -1751,3 +1751,43 @@ build:
 		t.Fatalf("root-relative logo mangled:\n%s", postHTML)
 	}
 }
+
+func TestBuildWorkflowTagDoesNotUnpublishAndDraftTagExcludes(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "posts/evergreen/index.md", "---\ntitle: Evergreen\ndate: 2026-02-01\ntags: [security, status:evergreen]\n---\nPublished evergreen post.\n")
+	writeFixture(t, root, "posts/wip/index.md", "---\ntitle: WIP\ndate: 2026-02-02\ntags: [security, status:wip]\n---\nDraft post.\n")
+
+	cfgYAML := `
+version: 1
+scope:
+  mode: allow
+  patterns: ["posts/**"]
+collections:
+  posts:
+    path: "posts"
+    layout: "bundle"
+    rules:
+      tags:
+        workflow_tags: ["status:evergreen", "status:wip"]
+        draft_tags: ["status:wip"]
+build:
+  collections: ["posts"]
+  base_url: "https://example.com/"
+`
+	_, art, err := buildCortex(t, root, cfgYAML, Options{})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	if art.Stats.Posts != 1 {
+		t.Fatalf("expected 1 published post (evergreen), got %d", art.Stats.Posts)
+	}
+	if _, ok := art.Files["posts/evergreen/index.html"]; !ok {
+		t.Fatalf("evergreen post with non-draft workflow tag was unexpectedly unpublished")
+	}
+	if _, ok := art.Files["posts/wip/index.html"]; ok {
+		t.Fatalf("wip post with draft_tags entry must be excluded without --drafts")
+	}
+	if _, ok := art.Files["tags/status-evergreen/index.html"]; ok {
+		t.Fatalf("workflow tag must still be excluded from public tag archives")
+	}
+}

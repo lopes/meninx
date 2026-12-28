@@ -48,6 +48,7 @@ collections:
       tags:
         pattern: "^(eng|sec):[a-z0-9]+(-[a-z0-9]+)*$"
         workflow_tags: ["status:draft"]
+        draft_tags: ["status:draft"]
         min: 1
       links:
         style: "markdown_only"
