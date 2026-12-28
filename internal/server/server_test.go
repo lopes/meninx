@@ -1495,3 +1495,28 @@ func TestServerUserStylesheetFontAssetsAndShellHooks(t *testing.T) {
 		}
 	})
 }
+
+func TestEmbeddedJSGuardsAllLocalStorageAccess(t *testing.T) {
+	cfg, _ := makeSyntheticServerCortex(t, "")
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for _, scriptPath := range []string{"/static/app.js", "/static/charts.js", "/static/theme-init.js"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLocalRequest(http.MethodGet, scriptPath))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", scriptPath, rec.Code)
+		}
+		for i, line := range strings.Split(rec.Body.String(), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "//") || !strings.Contains(trimmed, "localStorage.") {
+				continue
+			}
+			if !strings.Contains(trimmed, "try {") {
+				t.Errorf("%s:%d has unguarded localStorage access: %s", scriptPath, i+1, trimmed)
+			}
+		}
+	}
+}

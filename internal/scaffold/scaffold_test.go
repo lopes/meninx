@@ -82,7 +82,7 @@ collections:
 	writeTemplate(t, root, "templates/note.md", "---\ntitle: {{.Title}}\n---\nSlug: {{.Slug}}\n")
 	writeTemplate(t, root, "templates/post.md", "---\ntitle: \"{{.Title}}\"\ndate: {{.Date}}\n---\n")
 	writeTemplate(t, root, "templates/journal.md", "---\ntitle: \"{{.Period}} Journal\"\nperiod: \"{{.Period}}\"\n---\n")
-	writeTemplate(t, root, "templates/quarterly.md", "P={{.Period}} Y={{.Year}} NY={{.NextYear}} Q={{.Quarter}} W={{.TargetWindow}}\n")
+	writeTemplate(t, root, "templates/quarterly.md", "P={{.Period}} Y={{.Year}} NY={{.NextYear}} Q={{.Quarter}} C={{if eq .Quarter \"4\"}}Q4-{{.Year}}{{else}}Q{{.Quarter}}{{end}}\n")
 	writeTemplate(t, root, "templates/annual.md", "P={{.Period}} Y={{.Year}} NY={{.NextYear}}\n")
 
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
@@ -100,7 +100,7 @@ collections:
 		if res.RelPath != "career/checkpoints/2027-Q1.md" {
 			t.Fatalf("RelPath = %q", res.RelPath)
 		}
-		want := "P=2027-Q1 Y=2027 NY=2028 Q=1 W=~Mar 10-15 (EOQ - 2..3w)\n"
+		want := "P=2027-Q1 Y=2027 NY=2028 Q=1 C=Q1\n"
 		if res.Content != want {
 			t.Fatalf("Content = %q, want %q", res.Content, want)
 		}
@@ -115,8 +115,8 @@ collections:
 		if err != nil {
 			t.Fatalf("Q4 Create failed: %v", err)
 		}
-		if !strings.Contains(resQ4.Content, "W=~Dec 5-10 (before 2027 Annual review)") {
-			t.Fatalf("unexpected Q4 TargetWindow: %q", resQ4.Content)
+		if resQ4.Content != "P=2027-Q4 Y=2027 NY=2028 Q=4 C=Q4-2027\n" {
+			t.Fatalf("unexpected Q4 content: %q", resQ4.Content)
 		}
 
 		resAnn, err := Create(cfg, Options{Collection: "checkpoints", Target: "2027", DryRun: true, Now: now})
@@ -125,6 +125,27 @@ collections:
 		}
 		if resAnn.Content != "P=2027 Y=2027 NY=2028\n" {
 			t.Fatalf("unexpected annual content: %q", resAnn.Content)
+		}
+	})
+
+	t.Run("removed personal TargetWindow variable fails template execution", func(t *testing.T) {
+		badRoot := t.TempDir()
+		badCfg, err := config.Parse([]byte(`
+version: 1
+scope: { mode: allow, patterns: ["quarters/**"] }
+collections:
+  quarters:
+    path: "quarters"
+    layout: "flat"
+    template: "templates/bad.md"
+`), badRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTemplate(t, badRoot, "templates/bad.md", "{{.TargetWindow}}\n")
+		_, err = Create(badCfg, Options{Collection: "quarters", Target: "2027-Q1", DryRun: true, Now: now})
+		if !errors.Is(err, ErrTemplate) {
+			t.Fatalf("expected ErrTemplate for removed TargetWindow var, got %v", err)
 		}
 	})
 

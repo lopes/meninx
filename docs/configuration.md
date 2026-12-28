@@ -216,7 +216,6 @@ Even without rules, the scanner recognizes these YAML (`---`) frontmatter keys: 
 | `{{.NextYear}}` | `Year + 1`. |
 | `{{.Month}}` | 2-digit month from `Slug` if matched, else current month. |
 | `{{.Quarter}}` | `"1"`–`"4"` derived from `Slug` (or month), else current quarter. |
-| `{{.TargetWindow}}` | Non-empty for `YYYY-Q[1-4]` slugs (e.g., `~Mar 10-15 (EOQ - 2..3w)`). |
 
 ---
 

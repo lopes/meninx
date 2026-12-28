@@ -73,16 +73,15 @@ type Result struct {
 
 // TemplateVars are exposed to Go text/template files during `new`.
 type TemplateVars struct {
-	Slug         string
-	Title        string
-	Collection   string
-	Date         string
-	Period       string
-	Year         string
-	NextYear     string
-	Month        string
-	Quarter      string
-	TargetWindow string
+	Slug       string
+	Title      string
+	Collection string
+	Date       string
+	Period     string
+	Year       string
+	NextYear   string
+	Month      string
+	Quarter    string
 }
 
 const fallbackTemplate = `---
@@ -305,7 +304,6 @@ func buildTemplateVars(collection, slug string, titleMax int, now time.Time) Tem
 	monthStr := now.Format("01")
 	quarterNum := int(now.Month()-1)/3 + 1
 	period := now.Format("2006-01")
-	targetWindow := ""
 
 	switch {
 	case reQuarter.MatchString(slug):
@@ -313,7 +311,6 @@ func buildTemplateVars(collection, slug string, titleMax int, now time.Time) Tem
 		yearNum, _ = strconv.Atoi(m[1])
 		quarterNum, _ = strconv.Atoi(m[2])
 		period = slug
-		targetWindow = quarterlyTargetWindow(yearNum, quarterNum)
 	case reYearMon.MatchString(slug):
 		m := reYearMon.FindStringSubmatch(slug)
 		yearNum, _ = strconv.Atoi(m[1])
@@ -340,31 +337,15 @@ func buildTemplateVars(collection, slug string, titleMax int, now time.Time) Tem
 	}
 
 	return TemplateVars{
-		Slug:         slug,
-		Title:        title,
-		Collection:   collection,
-		Date:         now.Format("2006-01-02"),
-		Period:       period,
-		Year:         strconv.Itoa(yearNum),
-		NextYear:     strconv.Itoa(yearNum + 1),
-		Month:        monthStr,
-		Quarter:      strconv.Itoa(quarterNum),
-		TargetWindow: targetWindow,
-	}
-}
-
-func quarterlyTargetWindow(year, quarter int) string {
-	switch quarter {
-	case 1:
-		return "~Mar 10-15 (EOQ - 2..3w)"
-	case 2:
-		return "~Jun 10-15"
-	case 3:
-		return "~Sep 10-15"
-	case 4:
-		return fmt.Sprintf("~Dec 5-10 (before %d Annual review)", year)
-	default:
-		return ""
+		Slug:       slug,
+		Title:      title,
+		Collection: collection,
+		Date:       now.Format("2006-01-02"),
+		Period:     period,
+		Year:       strconv.Itoa(yearNum),
+		NextYear:   strconv.Itoa(yearNum + 1),
+		Month:      monthStr,
+		Quarter:    strconv.Itoa(quarterNum),
 	}
 }
 
