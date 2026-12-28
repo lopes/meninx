@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -228,12 +229,31 @@ func TestCLIVerbsEndToEnd(t *testing.T) {
 			Markers    []string `json:"markers"`
 			Links      []string `json:"links"`
 			Body       string   `json:"body"`
+			Line       int      `json:"line"`
 		}
 		if err := json.Unmarshal(out.Bytes(), &entries); err != nil {
 			t.Fatalf("invalid JSON: %v\n%s", err, out.String())
 		}
-		if len(entries) != 1 || entries[0].Date != "2026-12-01" || entries[0].Collection != "journal" {
+		if len(entries) != 1 || entries[0].Date != "2026-12-01" || entries[0].Collection != "journal" || entries[0].Line != 6 {
 			t.Fatalf("unexpected entries: %+v", entries)
+		}
+
+		// search --entries --json must also expose line.
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"search", "backpressure", "--entries", "--json"}, &out, &errBuf, root); code != 0 {
+			t.Fatalf("search --entries exited %d: stderr=%s", code, errBuf.String())
+		}
+		var searchEntries []struct {
+			File string `json:"file"`
+			Date string `json:"date"`
+			Line int    `json:"line"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &searchEntries); err != nil {
+			t.Fatalf("invalid search --entries JSON: %v\n%s", err, out.String())
+		}
+		if len(searchEntries) != 1 || searchEntries[0].Line != 6 {
+			t.Fatalf("expected search --entries line=6, got %+v", searchEntries)
 		}
 	})
 
@@ -825,6 +845,56 @@ func TestCLIBuildAndServeSiteEndToEnd(t *testing.T) {
 		if code != 0 || !strings.Contains(out.String(), "posts: 2") || !strings.Contains(out.String(), "drafts: true") {
 			t.Fatalf("unexpected serve --site --drafts output (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
 		}
+
+		// Leading and trailing --json on serve --dry-run (workspace & --site).
+		for _, args := range [][]string{
+			{"--json", "serve", "--dry-run", "--port", "1416"},
+			{"serve", "--dry-run", "--port", "1416", "--json"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if code := run(args, &out, &errBuf, freshRoot); code != 0 {
+				t.Fatalf("%v exited %d: stdout=%s stderr=%s", args, code, out.String(), errBuf.String())
+			}
+			var payload struct {
+				OK   bool   `json:"ok"`
+				Mode string `json:"mode"`
+				URL  string `json:"url"`
+				Docs int    `json:"docs"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+				t.Fatalf("%v invalid JSON: %v\n%s", args, err, out.String())
+			}
+			if !payload.OK || payload.Mode != "workspace" || payload.URL != "http://127.0.0.1:1416/" || payload.Docs == 0 {
+				t.Fatalf("%v unexpected payload: %+v", args, payload)
+			}
+		}
+
+		for _, args := range [][]string{
+			{"--json", "serve", "--site", "--drafts", "--dry-run", "--port", "1417"},
+			{"serve", "--site", "--drafts", "--dry-run", "--port", "1417", "--json"},
+		} {
+			out.Reset()
+			errBuf.Reset()
+			if code := run(args, &out, &errBuf, freshRoot); code != 0 {
+				t.Fatalf("%v exited %d: stdout=%s stderr=%s", args, code, out.String(), errBuf.String())
+			}
+			var payload struct {
+				OK     bool   `json:"ok"`
+				Mode   string `json:"mode"`
+				URL    string `json:"url"`
+				Posts  int    `json:"posts"`
+				Pages  int    `json:"pages"`
+				Files  int    `json:"files"`
+				Drafts bool   `json:"drafts"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+				t.Fatalf("%v invalid JSON: %v\n%s", args, err, out.String())
+			}
+			if !payload.OK || payload.Mode != "site" || payload.URL != "http://127.0.0.1:1417/" || payload.Posts != 2 || payload.Pages != 1 || payload.Files == 0 || !payload.Drafts {
+				t.Fatalf("%v unexpected site payload: %+v", args, payload)
+			}
+		}
 	})
 
 	t.Run("build --no-analytics suppresses beacon and config surfaces endpoint", func(t *testing.T) {
@@ -1020,4 +1090,70 @@ func TestCLITagRefactorE2E(t *testing.T) {
 			t.Fatalf("unexpected no-op payload: %+v", payload)
 		}
 	})
+}
+
+func TestResolveVersionFallback(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		bi   *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{
+			name: "ldflags override wins over build info",
+			raw:  "v0.4.2",
+			bi:   &debug.BuildInfo{Main: debug.Module{Version: "v0.4.1"}},
+			ok:   true,
+			want: "v0.4.2",
+		},
+		{
+			name: "go install module version used when version is default",
+			raw:  defaultVersion,
+			bi:   &debug.BuildInfo{Main: debug.Module{Version: "v0.4.1"}},
+			ok:   true,
+			want: "v0.4.1",
+		},
+		{
+			name: "devel build falls back to clean vcs revision",
+			raw:  defaultVersion,
+			bi: &debug.BuildInfo{
+				Main: debug.Module{Version: "(devel)"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "abcdef1234567890"},
+					{Key: "vcs.modified", Value: "false"},
+				},
+			},
+			ok:   true,
+			want: defaultVersion + "+abcdef1",
+		},
+		{
+			name: "devel build marks dirty vcs revision",
+			raw:  defaultVersion,
+			bi: &debug.BuildInfo{
+				Main: debug.Module{Version: "(devel)"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "abcdef1234567890"},
+					{Key: "vcs.modified", Value: "true"},
+				},
+			},
+			ok:   true,
+			want: defaultVersion + "+abcdef1-dirty",
+		},
+		{
+			name: "missing build info falls back to default",
+			raw:  defaultVersion,
+			bi:   nil,
+			ok:   false,
+			want: defaultVersion,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveVersion(tc.raw, tc.bi, tc.ok); got != tc.want {
+				t.Fatalf("resolveVersion() = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

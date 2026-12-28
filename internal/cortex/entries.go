@@ -20,7 +20,7 @@ type Entry struct {
 	Markers    []string `json:"markers"`
 	Links      []string `json:"links"`
 	Body       string   `json:"body"`
-	Line       int      `json:"-"`
+	Line       int      `json:"line"`
 }
 
 // EntryIssue describes a validation violation inside an entries-enabled document.

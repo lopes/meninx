@@ -1186,13 +1186,37 @@ func runBuild(args []string, globalCfg string, globalJSON bool, stdout, stderr i
 	return 0
 }
 
-func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir string) int {
+type serveDryRunJSON struct {
+	OK     bool   `json:"ok"`
+	Mode   string `json:"mode"`
+	URL    string `json:"url"`
+	Cortex string `json:"cortex"`
+	Config string `json:"config"`
+	Theme  string `json:"theme"`
+	Docs   int    `json:"docs"`
+}
+
+type serveSiteDryRunJSON struct {
+	OK     bool   `json:"ok"`
+	Mode   string `json:"mode"`
+	URL    string `json:"url"`
+	Cortex string `json:"cortex"`
+	Config string `json:"config"`
+	Theme  string `json:"theme"`
+	Posts  int    `json:"posts"`
+	Pages  int    `json:"pages"`
+	Files  int    `json:"files"`
+	Drafts bool   `json:"drafts"`
+}
+
+func runServe(args []string, globalCfg string, globalJSON bool, stdout, stderr io.Writer, workDir string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 
 	cfgPath := globalCfg
 	var host string
 	var port int
 	var openBrowser, dryRun, siteMode, drafts bool
+	asJSON := globalJSON
 	bindCommonFlags(fs, &cfgPath, nil)
 	fs.StringVar(&host, "host", "127.0.0.1", "bind host (loopback 127.0.0.1 by default)")
 	fs.IntVar(&port, "port", 0, "HTTP listen port (defaults to config serve.port or 1313)")
@@ -1200,24 +1224,29 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 	fs.BoolVar(&dryRun, "dry-run", false, "resolve config, target URL, and index cortex without binding socket")
 	fs.BoolVar(&siteMode, "site", false, "serve exact static site output from RAM (zero disk writes)")
 	fs.BoolVar(&drafts, "drafts", false, "include draft documents (only valid with --site)")
+	fs.BoolVar(&asJSON, "json", globalJSON, "emit deterministic JSON output (with --dry-run)")
 
-	posArgs, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, false, "serve")
+	posArgs, code, ok := parseSubcommandFlags(fs, args, stdout, stderr, globalJSON || hasJSONFlag(args), "serve")
 	if !ok {
 		return code
 	}
+	if asJSON && !dryRun {
+		emitCLIError(stdout, stderr, true, "serve", "--json is only supported with --dry-run")
+		return 2
+	}
 	if drafts && !siteMode {
-		fmt.Fprintln(stderr, "meninx serve: --drafts requires --site")
+		emitCLIError(stdout, stderr, asJSON, "serve", "--drafts requires --site")
 		return 2
 	}
 	if siteMode {
 		if len(posArgs) > 0 {
-			fmt.Fprintln(stderr, "usage: meninx serve --site [--drafts] [--port 1313] [--host 127.0.0.1] [--open] [--dry-run]")
+			emitCLIError(stdout, stderr, asJSON, "serve", "usage: meninx serve --site [--drafts] [--port 1313] [--host 127.0.0.1] [--open] [--dry-run] [--json]")
 			return 2
 		}
-		return runServeSite(cfgPath, host, port, openBrowser, dryRun, drafts, stdout, stderr, workDir)
+		return runServeSite(cfgPath, host, port, openBrowser, dryRun, drafts, asJSON, stdout, stderr, workDir)
 	}
 	if len(posArgs) > 1 {
-		fmt.Fprintln(stderr, "usage: meninx serve [file|dir] [--port 1313] [--open] [--dry-run]")
+		emitCLIError(stdout, stderr, asJSON, "serve", "usage: meninx serve [file|dir] [--port 1313] [--open] [--dry-run] [--json]")
 		return 2
 	}
 
@@ -1233,7 +1262,7 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 		absTarget = filepath.Clean(absTarget)
 		info, statErr := os.Stat(absTarget)
 		if statErr != nil {
-			fmt.Fprintf(stderr, "meninx serve: %v\n", statErr)
+			emitCLIError(stdout, stderr, asJSON, "serve", statErr.Error())
 			return 2
 		}
 		if info.IsDir() {
@@ -1249,7 +1278,7 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 
 	cfg, err := loadConfig(cfgPath, startDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "serve", err.Error())
 		return 2
 	}
 	// If target was inside workDir (e.g. `meninx serve notes/foo.md` in a non-git cortex),
@@ -1263,19 +1292,19 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 		port = cfg.Serve.Port
 	}
 	if port < 1 || port > 65535 {
-		fmt.Fprintf(stderr, "meninx serve: invalid port %d\n", port)
+		emitCLIError(stdout, stderr, asJSON, "serve", fmt.Sprintf("invalid port %d", port))
 		return 2
 	}
 
 	srv, err := server.New(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "serve", err.Error())
 		return 1
 	}
 
 	initialPath, err := srv.ResolveTargetURL(targetArg)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx serve: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "serve", err.Error())
 		return 1
 	}
 
@@ -1291,6 +1320,18 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 	}
 
 	if dryRun {
+		if asJSON {
+			_ = writeJSON(stdout, serveDryRunJSON{
+				OK:     true,
+				Mode:   "workspace",
+				URL:    url,
+				Cortex: cfg.CortexRoot,
+				Config: string(cfg.Source),
+				Theme:  themeDesc,
+				Docs:   srv.DocCount(),
+			})
+			return 0
+		}
 		fmt.Fprintf(stdout, "url: %s\ncortex: %s\nconfig: %s\ntheme: %s\ndocs: %d\n",
 			url, cfg.CortexRoot, cfg.Source, themeDesc, srv.DocCount())
 		return 0
@@ -1317,21 +1358,21 @@ func runServe(args []string, globalCfg string, stdout, stderr io.Writer, workDir
 	return 0
 }
 
-func runServeSite(cfgPath, host string, port int, openBrowser, dryRun, drafts bool, stdout, stderr io.Writer, workDir string) int {
+func runServeSite(cfgPath, host string, port int, openBrowser, dryRun, drafts, asJSON bool, stdout, stderr io.Writer, workDir string) int {
 	cfg, err := loadConfig(cfgPath, workDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx serve --site: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "serve", err.Error())
 		return 2
 	}
 	if cfg.Build == nil || len(cfg.Build.Collections) == 0 {
-		fmt.Fprintln(stderr, "meninx serve --site: build configuration is required: declare build.collections and build.base_url in config.yaml")
+		emitCLIError(stdout, stderr, asJSON, "serve", "build configuration is required: declare build.collections and build.base_url in config.yaml")
 		return 2
 	}
 	if port == 0 {
 		port = cfg.Serve.Port
 	}
 	if port < 1 || port > 65535 {
-		fmt.Fprintf(stderr, "meninx serve --site: invalid port %d\n", port)
+		emitCLIError(stdout, stderr, asJSON, "serve", fmt.Sprintf("invalid port %d", port))
 		return 2
 	}
 
@@ -1346,7 +1387,7 @@ func runServeSite(cfgPath, host string, port int, openBrowser, dryRun, drafts bo
 		BaseURL:       baseURL,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "meninx serve --site: %v\n", err)
+		emitCLIError(stdout, stderr, asJSON, "serve", err.Error())
 		return 1
 	}
 
@@ -1362,6 +1403,21 @@ func runServeSite(cfgPath, host string, port int, openBrowser, dryRun, drafts bo
 	st := siteSrv.Stats()
 
 	if dryRun {
+		if asJSON {
+			_ = writeJSON(stdout, serveSiteDryRunJSON{
+				OK:     true,
+				Mode:   "site",
+				URL:    baseURL,
+				Cortex: cfg.CortexRoot,
+				Config: string(cfg.Source),
+				Theme:  themeDesc,
+				Posts:  st.Posts,
+				Pages:  st.Pages,
+				Files:  st.FilesWritten,
+				Drafts: drafts,
+			})
+			return 0
+		}
 		fmt.Fprintf(stdout, "mode: site\nurl: %s\ncortex: %s\nconfig: %s\ntheme: %s\nposts: %d\npages: %d\nfiles: %d\ndrafts: %v\n",
 			baseURL, cfg.CortexRoot, cfg.Source, themeDesc, st.Posts, st.Pages, st.FilesWritten, drafts)
 		return 0

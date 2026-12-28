@@ -127,7 +127,7 @@ Every command supports `--config <path>`, collection-scoped commands support `-c
 
 | Command | Purpose | Key Flags |
 | :--- | :--- | :--- |
-| `meninx serve [file\|dir]` | Ephemeral offline HTML workspace (or `--site` RAM-only public preview) on `127.0.0.1` | `--site`, `--drafts`, `--host`, `--port 1313`, `--open`, `--dry-run` |
+| `meninx serve [file\|dir]` | Ephemeral offline HTML workspace (or `--site` RAM-only public preview) on `127.0.0.1` | `--site`, `--drafts`, `--host`, `--port 1313`, `--open`, `--dry-run`, `--json` |
 | `meninx build` | Build allowlisted public collections & pages into a deterministic static site | `--out`, `--clean`, `--drafts`, `--no-analytics`, `--base-url`, `--json` |
 | `meninx check` | Validate closed YAML rules (exit `0` clean, `1` errors, `2` config/usage) | `-c`, `--staged`, `--json` |
 | `meninx list` | Filterable, sortable document or dated-entry inventory | `-c`, `--entries`, `--since`, `--until`, `--tag`, `--draft`, `--orphan`, `--has-errors`, `--has-warnings`, `--has-markers`, `--min-links`, `--max-links`, `--limit`, `--sort`, `--json` |

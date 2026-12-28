@@ -632,12 +632,31 @@ func TestAdversarialBrokenPathsAndCLIJSONErrorEnvelope(t *testing.T) {
 			t.Fatalf("expected command=build in JSON envelope, got %+v", env)
 		}
 
-		// 8. serve --site with private link leak -> exit 1.
+		// 8. serve --site with private link leak -> exit 1 (plain and --json).
 		out.Reset()
 		errBuf.Reset()
 		if code := run([]string{"serve", "--site", "--dry-run"}, &out, &errBuf, buildRoot); code != 1 {
 			t.Fatalf("serve --site on private link leak exited %d, want 1", code)
 		}
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"--json", "serve", "--site", "--dry-run"}, &out, &errBuf, buildRoot)
+		env = assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 1, "private link leak")
+		if env.Command != "serve" {
+			t.Fatalf("expected command=serve in JSON envelope, got %+v", env)
+		}
+
+		// 9. serve --json without --dry-run -> exit 2 + JSON error envelope.
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"serve", "--json"}, &out, &errBuf, root)
+		assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 2, "--dry-run")
+
+		// 10. --json serve --site --dry-run without build: block -> exit 2 + JSON error envelope.
+		out.Reset()
+		errBuf.Reset()
+		code = run([]string{"--json", "serve", "--site", "--dry-run"}, &out, &errBuf, root)
+		assertJSONErrorEnvelope(t, out.String(), errBuf.String(), code, 2, "build configuration is required")
 	})
 
 	t.Run("tag adversarial flags, validation gating, and JSON envelopes", func(t *testing.T) {
